@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useRoomChannel } from "@/lib/roomChannel";
 import { trpc } from "@/lib/trpc";
 import {
   ArrowRight,
@@ -41,11 +42,33 @@ export default function GameBoard() {
   const guestSession = getGuestSession();
   const [feedback, setFeedback] = useState<"correct" | "wrong" | null>(null);
 
+  // Live channel to the room's Durable Object. It only signals *that* something
+  // changed; every number below still comes from the authoritative API.
+  const channel = useRoomChannel({
+    code,
+    playerId: playerId || null,
+    guestSession,
+    enabled: Boolean(code && playerId && guestSession),
+  });
+  const live = channel.status === "connected";
+
   const state = trpc.game.state.useQuery(
     { code, playerId, guestSession },
-    { enabled: Boolean(code && playerId && guestSession), refetchInterval: 2500 }
+    {
+      enabled: Boolean(code && playerId && guestSession),
+      // The socket is the primary trigger; polling is the fallback when it is down.
+      refetchInterval: live ? 15000 : 2500,
+    }
   );
   const utils = trpc.useUtils();
+
+  // Each `game:update` / `room:active` from the room channel refetches the
+  // authoritative snapshot. `gameRevision` increments once per event, so a
+  // duplicate or out-of-order frame cannot cause a second update.
+  useEffect(() => {
+    if (channel.gameRevision === 0) return;
+    void utils.game.state.invalidate();
+  }, [channel.gameRevision, utils]);
   const draw = trpc.game.drawCard.useMutation({
     onSuccess: result => {
       setFeedback(null);
@@ -99,7 +122,14 @@ export default function GameBoard() {
     <div className="game-shell">
       <header className="game-topbar">
         <Link href={`/join/${code}`} className="join-brand"><Sparkles size={18} /> StoryQuest</Link>
-        <div className="game-topbar__meta"><Badge>جاري اللعب</Badge><span>الغرفة {data.room.code}</span></div>
+        <div className="game-topbar__meta">
+          <span className={`status-dot status-dot--${live ? "teal" : "coral"}`} title={`${channel.presence.filter(p => p.connected).length} متصل`}>
+            <span className="status-dot__circle" />
+            {live ? "مباشر" : channel.status === "reconnecting" ? "جارٍ إعادة الاتصال" : "غير متصل"}
+          </span>
+          <Badge>جاري اللعب</Badge>
+          <span>الغرفة {data.room.code}</span>
+        </div>
       </header>
       <main className="game-layout">
         <section className="game-main-card">

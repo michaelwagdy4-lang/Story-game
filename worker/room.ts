@@ -5,21 +5,32 @@
 // cannot order safely: who is connected, who is ready, when the countdown ends,
 // and which snapshot every client sees next.
 //
-// Design notes:
-//   * One object instance per room code — `idFromName(code)` — so all sockets and
-//     all transitions for a room serialise through a single execution context.
-//   * Hibernation-friendly WebSocket API (`acceptWebSocket`), so idle rooms cost
-//     nothing and survive redeploys. Each socket carries its identity in a
-//     serialised attachment rather than in memory.
-//   * Reconnection is inherent: a socket that drops is marked offline and a new
-//     socket for the same player replaces it (the old one is closed).
-//   * Host recovery: host privileges are derived from `game_rooms.host_id`, not
-//     from "who connected first", so a host can reconnect from any device.
+// Protocol: `shared/realtime.ts` (validated on both ends, versioned, sequenced).
+//
+// Security posture:
+//   * a socket is authorised against the stored guest-session hash and the room
+//     code before it is accepted;
+//   * `ready` only ever applies to the socket's own player;
+//   * `start` / `cancel` require the room host's profile id, not a client flag;
+//   * frames are schema-validated, size-capped and rate-limited per socket;
+//   * the room's authoritative transition happens in `alarm()` exactly once —
+//     never because a client said "countdown finished".
 
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { hashGuestSession } from "./auth";
 import { adminClient } from "./supabase";
 import type { Env } from "./env";
+import {
+  PROTOCOL_VERSION,
+  gameUpdateSchema,
+  isRateLimited,
+  parseClientMessage,
+  recordMessage,
+  type CountdownState,
+  type PresenceEntry,
+  type ServerEvent,
+  type ServerEventInput,
+} from "../shared/realtime";
 
 type PlayerAttachment = {
   playerId: number;
@@ -28,15 +39,18 @@ type PlayerAttachment = {
   roomCode: string;
   hostProfileId: string | null;
   profileId: string | null;
-  joinedAt: string;
+  joinedAt: string | null;
+  ready: boolean;
 };
 
-type IncomingMessage =
-  | { type: "ping" }
-  | { type: "ready"; ready: boolean }
-  | { type: "start" }
-  | { type: "snapshot" }
-  | { type: "presence" };
+type PendingStart = {
+  roomId: number;
+  roomCode: string;
+  endsAt: number;
+  seconds: number;
+  startedBy: number | null;
+  hostProfileId: string | null;
+};
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -44,7 +58,12 @@ const json = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
 
+const PLAYER_COLUMNS = "id, room_id, team_id, profile_id, display_name, status, guest_session_hash, joined_at";
+
 export class RoomCoordinator {
+  /** In-memory only: a hibernation wake starts with an empty window. */
+  private messageHistory = new Map<number, number[]>();
+
   constructor(
     private readonly ctx: DurableObjectState,
     private readonly env: Env
@@ -55,6 +74,15 @@ export class RoomCoordinator {
   }
 
   async fetch(request: Request): Promise<Response> {
+    // Internal notification path (Worker → Durable Object only; the public
+    // router never forwards non-upgrade requests here, so clients cannot reach it).
+    if (request.method === "POST" && new URL(request.url).pathname === "/broadcast") {
+      return this.handleInternalBroadcast(request);
+    }
+    if (request.method === "POST" && new URL(request.url).pathname === "/start") {
+      return this.handleInternalStart(request);
+    }
+
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return json({ error: "Expected a WebSocket upgrade" }, 426);
     }
@@ -64,7 +92,7 @@ export class RoomCoordinator {
     const guestSession = url.searchParams.get("guestSession") ?? "";
     const roomCode = (url.searchParams.get("code") ?? url.pathname.split("/").pop() ?? "").toUpperCase();
 
-    if (!playerId || guestSession.length < 16 || !roomCode) {
+    if (!Number.isInteger(playerId) || playerId <= 0 || guestSession.length < 16 || !roomCode) {
       return json({ error: "playerId, guestSession and room code are required" }, 400);
     }
 
@@ -72,7 +100,7 @@ export class RoomCoordinator {
     const hash = await hashGuestSession(guestSession);
     const player = await this.db
       .from("room_players")
-      .select("id, room_id, team_id, profile_id, display_name, status, guest_session_hash, joined_at")
+      .select(PLAYER_COLUMNS)
       .eq("id", playerId)
       .maybeSingle();
 
@@ -99,7 +127,8 @@ export class RoomCoordinator {
       roomCode,
       hostProfileId: room.data.host_id ?? null,
       profileId: player.data.profile_id ?? null,
-      joinedAt: player.data.joined_at,
+      joinedAt: player.data.joined_at ?? null,
+      ready: player.data.status === "online",
     };
 
     // One live socket per player: a reconnect replaces the previous one.
@@ -114,79 +143,120 @@ export class RoomCoordinator {
     this.ctx.acceptWebSocket(server, [`player:${attachment.playerId}`, `room:${roomCode}`]);
     server.serializeAttachment(attachment);
 
+    // Connecting is presence, not consent: the player is present but not ready
+    // until they explicitly toggle it.
     await this.db
       .from("room_players")
-      .update({ status: "online", last_seen_at: new Date().toISOString() })
+      .update({ last_seen_at: new Date().toISOString() })
       .eq("id", attachment.playerId);
 
-    this.send(server, { type: "hello", you: attachment, presence: this.presence(), roomStatus: room.data.status });
-    this.broadcast({ type: "presence", presence: this.presence() });
+    const presence = await this.computePresence(roomCode);
+    const seq = await this.bumpSeq();
+    this.sendTo(server, {
+      v: PROTOCOL_VERSION,
+      seq,
+      serverTime: Date.now(),
+      type: "hello",
+      you: {
+        playerId: attachment.playerId,
+        isHost: this.isHost(attachment),
+        teamId: attachment.teamId,
+        displayName: attachment.displayName,
+      },
+      room: { code: roomCode, status: room.data.status },
+      presence,
+      countdown: await this.currentCountdown(),
+      protocolVersion: PROTOCOL_VERSION,
+    });
+    await this.emit({ type: "presence", presence });
 
     return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
-    if (typeof raw !== "string") return;
-    let message: IncomingMessage;
-    try {
-      message = JSON.parse(raw) as IncomingMessage;
-    } catch {
-      this.send(ws, { type: "error", message: "Invalid JSON" });
-      return;
-    }
-
     const attachment = ws.deserializeAttachment() as PlayerAttachment | null;
     if (!attachment) {
-      this.send(ws, { type: "error", message: "Unknown connection" });
+      this.sendError(ws, "UNKNOWN_CONNECTION", "Unknown connection");
       return;
     }
 
-    switch (message.type) {
+    const now = Date.now();
+    const history = this.messageHistory.get(attachment.playerId) ?? [];
+    if (isRateLimited(history, now)) {
+      this.sendError(ws, "RATE_LIMITED", "Too many messages; slow down");
+      return;
+    }
+    this.messageHistory.set(attachment.playerId, recordMessage(history, now));
+
+    const parsed = parseClientMessage(raw);
+    if (!parsed.ok) {
+      this.sendError(ws, parsed.code, parsed.message);
+      return;
+    }
+
+    switch (parsed.message.type) {
       case "ping":
-        this.send(ws, { type: "pong", at: Date.now() });
+        this.sendTo(ws, {
+          v: PROTOCOL_VERSION,
+          seq: await this.bumpSeq(),
+          serverTime: Date.now(),
+          type: "pong",
+          at: parsed.message.at,
+        });
         return;
 
-      case "ready": {
-        const ready = Boolean(message.ready);
-        await this.db
-          .from("room_players")
-          .update({
-            status: ready ? "online" : "waiting",
-            last_seen_at: new Date().toISOString(),
-          })
-          .eq("id", attachment.playerId);
-        this.broadcast({ type: "presence", presence: this.presence() });
+      case "ready":
+        await this.handleReady(ws, attachment, parsed.message.ready);
         return;
-      }
 
       case "start":
         await this.handleStart(ws, attachment);
         return;
 
-      case "snapshot":
-      case "presence":
-        this.send(ws, { type: "presence", presence: this.presence() });
+      case "cancel":
+        await this.handleCancel(ws, attachment);
         return;
 
-      default:
-        this.send(ws, { type: "error", message: "Unsupported message type" });
+      case "snapshot":
+        this.sendTo(ws, {
+          v: PROTOCOL_VERSION,
+          seq: await this.bumpSeq(),
+          serverTime: Date.now(),
+          type: "presence",
+          presence: await this.computePresence(attachment.roomCode),
+        });
+        return;
     }
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
     const attachment = ws.deserializeAttachment() as PlayerAttachment | null;
-    if (attachment) {
-      await this.db
-        .from("room_players")
-        .update({ status: "offline", last_seen_at: new Date().toISOString() })
-        .eq("id", attachment.playerId);
-      this.broadcast({ type: "presence", presence: this.presence() });
-    }
     try {
       ws.close(code === 4001 ? 4001 : 1000, reason);
     } catch {
       // already closed
     }
+    if (!attachment) return;
+
+    this.messageHistory.delete(attachment.playerId);
+    await this.db
+      .from("room_players")
+      .update({ status: "offline", last_seen_at: new Date().toISOString() })
+      .eq("id", attachment.playerId);
+
+    // A countdown is only valid while the room is actually ready. If the host
+    // or any player drops, cancel it instead of starting a broken game.
+    const pending = await this.getPendingStart();
+    if (pending) {
+      await this.cancelCountdown(
+        this.isHost(attachment) ? "host-disconnected" : "player-disconnected"
+      );
+    }
+
+    await this.emit({
+      type: "presence",
+      presence: await this.computePresence(attachment.roomCode),
+    });
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
@@ -194,50 +264,171 @@ export class RoomCoordinator {
   }
 
   /**
-   * The countdown is the Durable Object's job: one alarm decides when the room
-   * becomes active, and every client learns about it from the same broadcast.
+   * Countdown expiry. There is exactly one alarm per room, so the transition to
+   * the game can only happen once even if every client's timer fires.
    */
   async alarm(): Promise<void> {
-    const pending = await this.ctx.storage.get<{ roomId: number; roomCode: string }>("pendingStart");
+    const pending = await this.getPendingStart();
     if (!pending) return;
+
+    if (pending.endsAt > Date.now()) {
+      await this.ctx.storage.setAlarm(pending.endsAt);
+      return;
+    }
+
     await this.ctx.storage.delete("pendingStart");
 
     const room = await this.db
       .from("game_rooms")
-      .select("id, status, countdown_seconds")
+      .select("id, code, status, host_id")
       .eq("id", pending.roomId)
       .maybeSingle();
     if (room.error || !room.data) {
-      this.broadcast({ type: "error", message: "Room not found" });
+      await this.emit({ type: "error", code: "ROOM_NOT_FOUND", message: "Room not found" });
       return;
     }
     if (!["lobby", "open", "countdown"].includes(room.data.status)) {
-      this.broadcast({ type: "error", message: "Room cannot be started from its current state" });
+      await this.emit({
+        type: "error",
+        code: "ROOM_NOT_STARTABLE",
+        message: "Room cannot be started from its current state",
+      });
       return;
     }
 
-    await this.db.from("game_rooms").update({ status: "active" }).eq("id", pending.roomId);
-    this.broadcast({ type: "room:active", roomId: pending.roomId, roomCode: pending.roomCode });
+    // Authoritative activation: the same atomic function the HTTP API uses.
+    const hostId = pending.hostProfileId ?? room.data.host_id;
+    const { data, error } = await this.db.rpc("sq_activate_room", {
+      p_room_id: pending.roomId,
+      p_actor: hostId,
+    });
+
+    if (error) {
+      await this.db.from("game_rooms").update({ status: "lobby" }).eq("id", pending.roomId);
+      await this.emit({
+        type: "error",
+        code: error.code ?? "ACTIVATION_FAILED",
+        message: error.message ?? "Could not start the game",
+      });
+      await this.emit({
+        type: "presence",
+        presence: await this.computePresence(pending.roomCode),
+      });
+      return;
+    }
+
+    const sessionId = (data as { sessionId?: number } | null)?.sessionId ?? null;
+    await this.emit({ type: "room:active", roomId: pending.roomId, sessionId });
+    await this.emit({ type: "room:status", status: "active" });
+  }
+
+  // -------------------------------------------------------------------------
+  // Handlers
+  // -------------------------------------------------------------------------
+
+  private async handleReady(ws: WebSocket, attachment: PlayerAttachment, ready: boolean): Promise<void> {
+    // Authorisation: the attachment is the only identity this frame can touch.
+    await this.db
+      .from("room_players")
+      .update({ status: ready ? "online" : "waiting", last_seen_at: new Date().toISOString() })
+      .eq("id", attachment.playerId);
+
+    const updated: PlayerAttachment = { ...attachment, ready };
+    ws.serializeAttachment(updated);
+
+    await this.emit({
+      type: "presence",
+      presence: await this.computePresence(attachment.roomCode),
+    });
+
+    // Un-readying during a countdown breaks the start contract.
+    if (!ready && (await this.getPendingStart())) {
+      await this.cancelCountdown("player-unready");
+    }
+  }
+
+  private isHost(attachment: PlayerAttachment): boolean {
+    return Boolean(attachment.profileId) && attachment.profileId === attachment.hostProfileId;
   }
 
   private async handleStart(ws: WebSocket, attachment: PlayerAttachment): Promise<void> {
-    if (!attachment.profileId || attachment.profileId !== attachment.hostProfileId) {
-      this.send(ws, { type: "error", message: "Only the room host can start the game" });
+    if (!this.isHost(attachment)) {
+      this.sendError(ws, "FORBIDDEN", "Only the room host can start the game");
       return;
+    }
+    await this.beginCountdown({
+      roomCode: attachment.roomCode,
+      startedBy: attachment.playerId,
+      hostProfileId: attachment.hostProfileId,
+      fail: (code, message) => this.sendError(ws, code, message),
+    });
+  }
+
+  /**
+   * HTTP host console entry point (`rooms.start`). The Worker proves the caller
+   * is the host before calling; the Durable Object re-checks against the room
+   * row so a stale or spoofed profile id cannot start someone else's room.
+   */
+  private async handleInternalStart(request: Request): Promise<Response> {
+    let body: { roomCode?: string; hostProfileId?: string };
+    try {
+      body = (await request.json()) as { roomCode?: string; hostProfileId?: string };
+    } catch {
+      return json({ error: "Invalid JSON" }, 400);
+    }
+    if (!body.roomCode || !body.hostProfileId) return json({ error: "roomCode and hostProfileId are required" }, 400);
+
+    let failure: { code: string; message: string } | null = null;
+    const result = await this.beginCountdown({
+      roomCode: body.roomCode.toUpperCase(),
+      startedBy: null,
+      hostProfileId: body.hostProfileId,
+      fail: (code, message) => {
+        failure = { code, message };
+      },
+    });
+    if (failure) return json({ error: (failure as { message: string }).message }, 409);
+    return json(result ?? { ok: true });
+  }
+
+  /**
+   * The single countdown entry point used by the socket and the HTTP console.
+   * Duplicate requests replay the existing deadline instead of starting a
+   * second timer, so two hosts (or one double-click) cannot race.
+   */
+  private async beginCountdown(options: {
+    roomCode: string;
+    startedBy: number | null;
+    hostProfileId: string | null;
+    fail: (code: string, message: string) => void;
+  }): Promise<{ ok: true; endsAt: number; seconds: number } | null> {
+    const existing = await this.getPendingStart();
+    if (existing) {
+      await this.emit({
+        type: "countdown",
+        endsAt: existing.endsAt,
+        seconds: existing.seconds,
+        startedBy: existing.startedBy,
+      });
+      return { ok: true, endsAt: existing.endsAt, seconds: existing.seconds };
     }
 
     const room = await this.db
       .from("game_rooms")
-      .select("id, code, status, countdown_seconds")
-      .eq("code", attachment.roomCode)
+      .select("id, code, status, countdown_seconds, host_id")
+      .eq("code", options.roomCode)
       .maybeSingle();
     if (room.error || !room.data) {
-      this.send(ws, { type: "error", message: "Room not found" });
-      return;
+      options.fail("ROOM_NOT_FOUND", "Room not found");
+      return null;
     }
     if (!["open", "lobby"].includes(room.data.status)) {
-      this.send(ws, { type: "error", message: "Room cannot be started from its current state" });
-      return;
+      options.fail("ROOM_NOT_STARTABLE", "Room cannot be started from its current state");
+      return null;
+    }
+    if (options.hostProfileId !== room.data.host_id) {
+      options.fail("FORBIDDEN", "Only the room host can start the game");
+      return null;
     }
 
     const players = await this.db
@@ -246,54 +437,186 @@ export class RoomCoordinator {
       .eq("room_id", room.data.id)
       .neq("status", "removed");
     if (players.error) {
-      this.send(ws, { type: "error", message: "Could not read the lobby" });
-      return;
+      options.fail("LOBBY_UNAVAILABLE", "Could not read the lobby");
+      return null;
     }
     const rows = players.data ?? [];
     if (!rows.length || rows.some(player => player.status !== "online")) {
-      this.send(ws, { type: "error", message: "All players must be ready before starting" });
-      return;
+      options.fail("PLAYERS_NOT_READY", "All players must be ready before starting");
+      return null;
     }
     if (rows.some(player => player.team_id === null)) {
-      this.send(ws, { type: "error", message: "Every player needs a team" });
-      return;
+      options.fail("TEAM_MISSING", "Every player needs a team");
+      return null;
     }
 
     const seconds = Math.max(3, Number(room.data.countdown_seconds ?? 3));
-    await this.db.from("game_rooms").update({ status: "countdown" }).eq("id", room.data.id);
-    await this.ctx.storage.put("pendingStart", { roomId: room.data.id, roomCode: room.data.code });
-    await this.ctx.storage.setAlarm(Date.now() + seconds * 1000);
-
-    this.broadcast({
-      type: "room:countdown",
+    const endsAt = Date.now() + seconds * 1000;
+    const pending: PendingStart = {
       roomId: room.data.id,
+      roomCode: room.data.code,
+      endsAt,
       seconds,
-      endsAt: Date.now() + seconds * 1000,
+      startedBy: options.startedBy,
+      hostProfileId: room.data.host_id,
+    };
+
+    await this.db.from("game_rooms").update({ status: "countdown" }).eq("id", room.data.id);
+    await this.ctx.storage.put("pendingStart", pending);
+    await this.ctx.storage.setAlarm(endsAt);
+
+    await this.emit({ type: "countdown", endsAt, seconds, startedBy: options.startedBy });
+    await this.emit({ type: "room:status", status: "countdown" });
+    return { ok: true, endsAt, seconds };
+  }
+
+  private async handleCancel(ws: WebSocket, attachment: PlayerAttachment): Promise<void> {
+    if (!this.isHost(attachment)) {
+      this.sendError(ws, "FORBIDDEN", "Only the room host can cancel the countdown");
+      return;
+    }
+    if (!(await this.getPendingStart())) {
+      this.sendError(ws, "NO_COUNTDOWN", "There is no countdown to cancel");
+      return;
+    }
+    await this.cancelCountdown("host-cancelled");
+  }
+
+  /** Clears the countdown, restores the lobby and tells every client why. */
+  private async cancelCountdown(reason: string): Promise<void> {
+    const pending = await this.getPendingStart();
+    await this.ctx.storage.delete("pendingStart");
+    await this.ctx.storage.deleteAlarm();
+    if (pending) {
+      await this.db.from("game_rooms").update({ status: "lobby" }).eq("id", pending.roomId);
+    }
+    await this.emit({ type: "countdown:cancelled", reason });
+    if (pending) await this.emit({ type: "room:status", status: "lobby" });
+  }
+
+  private async handleInternalBroadcast(request: Request): Promise<Response> {
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return json({ error: "Invalid JSON" }, 400);
+    }
+
+    const parsed = gameUpdateSchema.safeParse(body);
+    if (!parsed.success) return json({ error: "Invalid event" }, 400);
+
+    await this.emit({
+      type: "game:update",
+      reason: parsed.data.reason,
+      playerId: parsed.data.playerId,
+      claimId: parsed.data.claimId,
+    });
+    return json({ ok: true });
+  }
+
+  // -------------------------------------------------------------------------
+  // State
+  // -------------------------------------------------------------------------
+
+  private async bumpSeq(): Promise<number> {
+    const current = (await this.ctx.storage.get<number>("seq")) ?? 0;
+    const next = current + 1;
+    await this.ctx.storage.put("seq", next);
+    return next;
+  }
+
+  private async emit(event: ServerEventInput): Promise<void> {
+    const payload = {
+      v: PROTOCOL_VERSION,
+      seq: await this.bumpSeq(),
+      serverTime: Date.now(),
+      ...event,
+    } as ServerEvent;
+    for (const ws of this.ctx.getWebSockets()) this.sendTo(ws, payload);
+  }
+
+  private async getPendingStart(): Promise<PendingStart | null> {
+    return (await this.ctx.storage.get<PendingStart>("pendingStart")) ?? null;
+  }
+
+  private async currentCountdown(): Promise<CountdownState | null> {
+    const pending = await this.getPendingStart();
+    if (!pending) return null;
+    return { endsAt: pending.endsAt, seconds: pending.seconds, startedBy: pending.startedBy };
+  }
+
+  /**
+   * Presence is the union of the authoritative player rows and the live sockets,
+   * keyed by playerId: a reconnecting player updates one entry rather than
+   * creating a second one, and a player who left the room cannot linger.
+   */
+  private async computePresence(roomCode: string): Promise<PresenceEntry[]> {
+    const sockets = new Map<number, PlayerAttachment>();
+    for (const ws of this.ctx.getWebSockets()) {
+      const attachment = ws.deserializeAttachment() as PlayerAttachment | null;
+      if (attachment) sockets.set(attachment.playerId, attachment);
+    }
+
+    const room = await this.db
+      .from("game_rooms")
+      .select("id, host_id")
+      .eq("code", roomCode)
+      .maybeSingle();
+    if (room.error || !room.data) return this.presenceFromSockets(sockets);
+    const roomRow = room.data;
+
+    const players = await this.db
+      .from("room_players")
+      .select("id, display_name, team_id, profile_id, status, joined_at")
+      .eq("room_id", roomRow.id)
+      .neq("status", "removed")
+      .order("joined_at");
+    if (players.error) return this.presenceFromSockets(sockets);
+
+    return (players.data ?? []).map(row => {
+      const playerId = Number(row.id);
+      return {
+        playerId,
+        displayName: row.display_name,
+        teamId: row.team_id === null ? null : Number(row.team_id),
+        profileId: row.profile_id ?? null,
+        isHost: Boolean(row.profile_id) && row.profile_id === roomRow.host_id,
+        connected: sockets.has(playerId),
+        ready: row.status === "online",
+        joinedAt: row.joined_at ?? null,
+      };
     });
   }
 
-  private presence() {
-    return this.ctx
-      .getWebSockets()
-      .map(socket => socket.deserializeAttachment() as PlayerAttachment | null)
-      .filter((attachment): attachment is PlayerAttachment => Boolean(attachment))
-      .map(attachment => ({
-        playerId: attachment.playerId,
-        teamId: attachment.teamId,
-        displayName: attachment.displayName,
-        joinedAt: attachment.joinedAt,
-      }));
+  private presenceFromSockets(sockets: Map<number, PlayerAttachment>): PresenceEntry[] {
+    return [...sockets.values()].map(attachment => ({
+      playerId: attachment.playerId,
+      displayName: attachment.displayName,
+      teamId: attachment.teamId,
+      profileId: attachment.profileId,
+      isHost: this.isHost(attachment),
+      connected: true,
+      ready: attachment.ready,
+      joinedAt: attachment.joinedAt,
+    }));
   }
 
-  private send(ws: WebSocket, payload: unknown): void {
+  private sendError(ws: WebSocket, code: string, message: string): void {
+    this.sendTo(ws, {
+      v: PROTOCOL_VERSION,
+      seq: Date.now(),
+      serverTime: Date.now(),
+      type: "error",
+      code,
+      message,
+    });
+  }
+
+  private sendTo(ws: WebSocket, payload: ServerEvent): void {
     try {
       ws.send(JSON.stringify(payload));
     } catch {
-      // socket already closed; the close handler will reconcile presence
+      // socket already closed; the close handler reconciles presence
     }
-  }
-
-  private broadcast(payload: unknown): void {
-    for (const ws of this.ctx.getWebSockets()) this.send(ws, payload);
   }
 }

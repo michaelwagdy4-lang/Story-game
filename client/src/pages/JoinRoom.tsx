@@ -1,16 +1,23 @@
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useRoomChannel } from "@/lib/roomChannel";
 import { trpc } from "@/lib/trpc";
 import {
   ArrowRight,
   Check,
+  Crown,
   DoorOpen,
   Loader2,
   LockKeyhole,
+  Play,
   RadioTower,
+  Timer,
   Users,
+  Wifi,
+  WifiOff,
+  X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useRoute } from "wouter";
 import { toast } from "sonner";
 
@@ -33,6 +40,17 @@ const colors: Record<string, string> = {
   pink: "#c16c91",
 };
 
+const connectionLabel = (status: string) =>
+  status === "connected"
+    ? "متصل مباشر"
+    : status === "reconnecting"
+      ? "جارٍ إعادة الاتصال"
+      : status === "connecting"
+        ? "جارٍ الاتصال"
+        : status === "replaced"
+          ? "فُتحت الجلسة في جهاز آخر"
+          : "غير متصل";
+
 export default function JoinRoom() {
   const [, params] = useRoute("/join/:code");
   const [, navigate] = useLocation();
@@ -45,6 +63,8 @@ export default function JoinRoom() {
   const [password, setPassword] = useState("");
   const [playerId, setPlayerId] = useState<number | null>(null);
   const [selectedTeam, setSelectedTeam] = useState<number | undefined>();
+  const navigatedRef = useRef(false);
+
   const join = trpc.rooms.join.useMutation({
     onSuccess: result => {
       setPlayerId(result.playerId);
@@ -57,18 +77,64 @@ export default function JoinRoom() {
     onSuccess: () => void lobby.refetch(),
     onError: error => toast.error(error.message),
   });
-  const player = useMemo(
-    () => lobby.data?.players.find(item => item.id === playerId),
-    [lobby.data, playerId]
-  );
-  const team = lobby.data?.teams.find(
-    item => item.id === (player?.teamId ?? selectedTeam)
-  );
-  useEffect(() => {
-    if (playerId && lobby.data?.room.status === "active") {
-      navigate(`/play/${code}/${playerId}`);
+
+  // Live channel: drives presence, the ready state and the host countdown.
+  const channel = useRoomChannel({
+    code,
+    playerId,
+    guestSession: getGuestSession(),
+    enabled: Boolean(code && playerId),
+  });
+
+  const live = channel.status === "connected";
+
+  const presence = useMemo(() => {
+    if (channel.presence.length) {
+      return channel.presence.map(entry => ({
+        id: entry.playerId,
+        displayName: entry.displayName,
+        teamId: entry.teamId,
+        status: entry.ready ? "online" : entry.connected ? "waiting" : "offline",
+        isHost: entry.isHost,
+        connected: entry.connected,
+      }));
     }
-  }, [code, lobby.data?.room.status, navigate, playerId]);
+    // Before the socket is up (or if it is unavailable) the HTTP lobby is the
+    // fallback, so the screen is never empty while connecting.
+    return (lobby.data?.players ?? []).map(player => ({
+      id: player.id,
+      displayName: player.displayName,
+      teamId: player.teamId,
+      status: player.status,
+      isHost: false,
+      connected: player.status !== "offline",
+    }));
+  }, [channel.presence, lobby.data?.players]);
+
+  const me = presence.find(item => item.id === playerId);
+  const team = lobby.data?.teams.find(
+    item => item.id === (me?.teamId ?? selectedTeam)
+  );
+
+  // The authoritative transition: the Durable Object broadcasts `room:active`
+  // after its alarm fires. Navigate exactly once.
+  useEffect(() => {
+    const active = channel.roomStatus === "active" || lobby.data?.room.status === "active";
+    if (!playerId || !active || navigatedRef.current) return;
+    navigatedRef.current = true;
+    navigate(`/play/${code}/${playerId}`);
+  }, [channel.roomStatus, code, lobby.data?.room.status, navigate, playerId]);
+
+  const toggleReady = () => {
+    if (!playerId) return;
+    const nextReady = !(me?.status === "online");
+    if (live) {
+      channel.sendReady(nextReady);
+      return;
+    }
+    ready.mutate({ playerId, guestSession: getGuestSession(), ready: nextReady });
+  };
+
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     join.mutate({
@@ -78,14 +144,7 @@ export default function JoinRoom() {
       guestSession: getGuestSession(),
     });
   };
-  const toggleReady = () => {
-    if (!playerId) return;
-    ready.mutate({
-      playerId,
-      guestSession: getGuestSession(),
-      ready: player?.status !== "online",
-    });
-  };
+
   if (lobby.isLoading)
     return (
       <div className="loading-screen">
@@ -106,6 +165,7 @@ export default function JoinRoom() {
         </div>
       </div>
     );
+
   const room = lobby.data.room;
   if (!playerId)
     return (
@@ -119,8 +179,7 @@ export default function JoinRoom() {
           <p className="join-story">{lobby.data.storyTitle}</p>
           <div className="join-room-summary">
             <span>
-              <Users size={16} /> {lobby.data.players.length}/{room.maxPlayers}{" "}
-              لاعب
+              <Users size={16} /> {presence.length}/{room.maxPlayers} لاعب
             </span>
             <span>
               <RadioTower size={16} /> {lobby.data.teams.length} فرق
@@ -151,65 +210,103 @@ export default function JoinRoom() {
                 />
               </label>
             )}
-            <Button
-              className="button-gold"
-              type="submit"
-              disabled={join.isPending}
-            >
-              {join.isPending ? (
-                <Loader2 className="animate-spin" size={17} />
-              ) : (
-                <DoorOpen size={17} />
-              )}{" "}
-              دخول اللوبي
+            <Button className="button-gold" type="submit" disabled={join.isPending}>
+              {join.isPending ? <Loader2 className="animate-spin" size={17} /> : <DoorOpen size={17} />} دخول اللوبي
             </Button>
           </form>
         </div>
       </div>
     );
+
+  const connectedCount = presence.filter(item => item.connected).length;
+  const readyCount = presence.filter(item => item.status === "online").length;
+
   return (
     <div className="join-shell">
       <header className="join-topbar">
         <Link href="/" className="join-brand">
           <RadioTower size={18} /> StoryQuest
         </Link>
-        <Badge>
-          {room.status === "active"
-            ? "الجلسة بدأت"
-            : room.status === "countdown"
-              ? "تبدأ الآن"
-              : "اللوبي مفتوح"}
-        </Badge>
+        <div className="game-topbar__meta">
+          <span
+            className={`status-dot status-dot--${live ? "teal" : channel.status === "reconnecting" ? "gold" : "coral"}`}
+            title={connectionLabel(channel.status)}
+          >
+            <span className="status-dot__circle" />
+            {connectionLabel(channel.status)}
+          </span>
+          {!live && (
+            <Button variant="outline" onClick={channel.reconnect}>
+              إعادة الاتصال
+            </Button>
+          )}
+          <Badge>
+            {room.status === "active"
+              ? "الجلسة بدأت"
+              : room.status === "countdown"
+                ? "تبدأ الآن"
+                : "اللوبي مفتوح"}
+          </Badge>
+        </div>
       </header>
+
+      {channel.lastError && (
+        <div className="join-card join-card--center" role="alert">
+          <X size={16} /> {channel.lastError.message}
+        </div>
+      )}
+
+      {channel.countdown && (
+        <section className="join-lobby__hero" aria-live="polite">
+          <div>
+            <span className="studio-kicker">STARTING / {code}</span>
+            <h1>
+              <Timer size={26} /> تبدأ الرحلة خلال {channel.secondsLeft}…
+            </h1>
+            <p>العد التنازلي يدار من الخادم؛ كل اللاعبين يرون نفس الوقت.</p>
+          </div>
+          {channel.you?.isHost && (
+            <Button variant="outline" onClick={channel.cancel} className="ready-button">
+              <X size={16} /> إلغاء البدء
+            </Button>
+          )}
+        </section>
+      )}
+
       <main className="join-lobby">
         <section className="join-lobby__hero">
           <div>
             <span className="studio-kicker">WAITING LOBBY / {room.code}</span>
-            <h1>أهلًا {player?.displayName}</h1>
+            <h1>
+              أهلًا {me?.displayName}
+              {me?.isHost && <Crown size={20} />}
+            </h1>
             <p>
               {room.status === "active"
                 ? "بدأت الرحلة. استعد لاكتشاف الصورة مع فريقك."
-                : "اختر الاستعداد وانتظر قائد اللعبة لبدء الرحلة."}
+                : live
+                  ? "اختر الاستعداد وانتظر قائد اللعبة لبدء الرحلة."
+                  : "انقطع الاتصال المباشر — نعرض الحالة عبر الاستطلاع الدوري حتى يعود."}
             </p>
+            <div className="join-room-summary">
+              <span>
+                <Wifi size={16} /> {connectedCount} متصل
+              </span>
+              <span>
+                <Check size={16} /> {readyCount} مستعد
+              </span>
+              {channel.latencyMs !== null && <span>زمن الاستجابة {channel.latencyMs}ms</span>}
+            </div>
           </div>
           <div className="join-ready-card">
             <span>فريقك</span>
-            <strong style={{ color: colors[team?.color ?? "gold"] }}>
-              {team?.name ?? "جارٍ التوزيع"}
-            </strong>
+            <strong style={{ color: colors[team?.color ?? "gold"] }}>{team?.name ?? "جارٍ التوزيع"}</strong>
             <Button
-              className={
-                player?.status === "online"
-                  ? "ready-button ready-button--on"
-                  : "button-gold"
-              }
+              className={me?.status === "online" ? "ready-button ready-button--on" : "button-gold"}
               onClick={toggleReady}
-              disabled={
-                ready.isPending ||
-                (room.status !== "open" && room.status !== "lobby")
-              }
+              disabled={ready.isPending || (room.status !== "open" && room.status !== "lobby")}
             >
-              {player?.status === "online" ? (
+              {me?.status === "online" ? (
                 <>
                   <Check size={16} /> مستعد
                 </>
@@ -217,8 +314,18 @@ export default function JoinRoom() {
                 "أنا مستعد"
               )}
             </Button>
+            {channel.you?.isHost && (
+              <Button
+                className="button-gold"
+                onClick={channel.start}
+                disabled={Boolean(channel.countdown) || readyCount === 0}
+              >
+                <Play size={16} /> ابدأ العد التنازلي
+              </Button>
+            )}
           </div>
         </section>
+
         <section className="join-teams">
           <div className="room-panel-heading">
             <div>
@@ -226,7 +333,7 @@ export default function JoinRoom() {
               <h2>الفرق</h2>
             </div>
             <span className="studio-count">
-              {lobby.data.players.length}/{room.maxPlayers}
+              {presence.length}/{room.maxPlayers}
             </span>
           </div>
           <div className="join-team-grid">
@@ -236,36 +343,37 @@ export default function JoinRoom() {
                 key={item.id}
               >
                 <div className="room-team__title">
-                  <span
-                    style={{ background: colors[item.color] ?? "#d6a64a" }}
-                  />
+                  <span style={{ background: colors[item.color] ?? "#d6a64a" }} />
                   <strong>{item.name}</strong>
                   <small>
-                    {
-                      lobby.data?.players.filter(
-                        playerItem => playerItem.teamId === item.id
-                      ).length
-                    }
-                    /{item.maxPlayers}
+                    {presence.filter(playerItem => playerItem.teamId === item.id).length}/{item.maxPlayers}
                   </small>
                 </div>
                 <div className="room-team__players">
-                  {lobby.data.players
+                  {presence
                     .filter(playerItem => playerItem.teamId === item.id)
                     .map(playerItem => (
                       <span
                         key={playerItem.id}
-                        className={
-                          playerItem.status === "online" ? "is-ready" : ""
+                        className={playerItem.status === "online" ? "is-ready" : ""}
+                        title={
+                          playerItem.connected
+                            ? playerItem.status === "online"
+                              ? "متصل ومستعد"
+                              : "متصل"
+                            : "غير متصل"
                         }
+                        style={{ opacity: playerItem.connected ? 1 : 0.55 }}
                       >
+                        {playerItem.connected ? <Wifi size={12} /> : <WifiOff size={12} />}
                         {playerItem.displayName}
+                        {playerItem.isHost ? <Crown size={12} /> : null}
                         {playerItem.status === "online" ? " ✓" : ""}
                       </span>
                     ))}
-                  {!lobby.data.players.some(
-                    playerItem => playerItem.teamId === item.id
-                  ) && <small>في انتظار اللاعبين…</small>}
+                  {!presence.some(playerItem => playerItem.teamId === item.id) && (
+                    <small>في انتظار اللاعبين…</small>
+                  )}
                 </div>
               </div>
             ))}

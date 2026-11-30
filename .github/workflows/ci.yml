@@ -56,6 +56,18 @@ jobs:
       - name: Production build
         run: pnpm build
 
+      # Validates the Worker bundle and its Durable Object configuration on
+      # workerd, including the ROOM_COORDINATOR binding and the v1 migration.
+      # Credential-free and deterministic: it never contacts Cloudflare.
+      - name: Worker bundle and Durable Object dry run
+        run: pnpm worker:dry-run
+
+      # Real two-client test: real workerd, real Durable Object, real WebSocket
+      # protocol. The database is a local PostgREST stand-in so the job needs no
+      # Supabase credentials; live integration runs separately with real keys.
+      - name: Realtime two-player verification
+        run: pnpm realtime:verify
+
       # Runs the Pages Function, the SPA fallback, the security headers and the
       # missing-API_ORIGIN path on workerd (the Workers runtime). No Cloudflare
       # credentials are involved, so the Pages layer is covered on every push.

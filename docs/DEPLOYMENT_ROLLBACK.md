@@ -140,18 +140,39 @@ legacy backend without explicit approval.
 
 ## 4. CI/CD
 
-`.github/workflows/ci.yml` runs: install → `pnpm check` → `pnpm lint` →
-`pnpm test` → `pnpm build` → `pnpm cf:verify`. Add `pnpm db:verify` (already
-covered) and `pnpm worker:dry-run` to gate Worker bundling:
+`.github/workflows/ci.yml` runs on every push to `main`, every pull request and
+`workflow_dispatch`:
 
-```yaml
-- run: pnpm db:verify
-- run: pnpm worker:dry-run
+```text
+pnpm install --frozen-lockfile
+pnpm lint
+pnpm check                     # SPA + server + Worker contract, Worker platform
+pnpm db:check                  # migration chain consistency
+pnpm db:verify                 # migrations, RLS, atomic functions (PGlite)
+pnpm test                      # unit + API + realtime protocol
+pnpm build                     # SPA + server bundle
+pnpm worker:dry-run            # workerd bundle + ROOM_COORDINATOR + migration v1
+pnpm cf:verify                 # Pages layer on workerd
+pnpm realtime:verify           # two clients, real workerd + real Durable Object
 ```
 
-A deploy workflow needs the repository secrets `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID`, plus the Worker secrets above. Never echo them; use
-`wrangler secret put` or the dashboard.
+Every step is deterministic and credential-free; a failure fails the job (no
+`continue-on-error`, no conditional skipping). `pnpm db:verify` needs no
+Supabase project (in-process PostgreSQL) and `pnpm worker:dry-run` bundles
+locally without a Cloudflare account, so a missing secret can never silently
+disable either gate.
+
+`pnpm realtime:verify` runs the real Worker and Durable Object against a local
+PostgREST stand-in. It proves presence, readiness, host authorization, countdown
+authority, exactly-once activation, reconnect recovery, schema rejection and
+rate limiting without needing live credentials. Live-database behaviour is a
+separate, explicitly reported run (`wrangler dev` with real secrets, or a
+deployed preview).
+
+**CI does not deploy.** No workflow runs `wrangler deploy`. Publishing stays a
+manual, approved action; the deploy workflow would need the repository secrets
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` plus the Worker secrets above.
+Never echo them; use `wrangler secret put` or the dashboard.
 
 ---
 

@@ -143,37 +143,102 @@ extracts the code so the mapping never depends on prose.
 
 `GET /api/ws/room/:code?playerId=<id>&guestSession=<token>` (upgrade required).
 
-The Durable Object:
+Protocol version **2**, defined once in `shared/realtime.ts` and imported by
+both the Durable Object and the SPA (`client/src/lib/roomChannel.ts`). Every
+server event carries `v`, a monotonic `seq` and `serverTime`. A client applies
+an event only when `seq` is newer than the last one it saw; `hello` resets that
+baseline after a reconnect.
 
-1. verifies the guest hash against `room_players` and that the room code matches;
-2. replaces any existing socket for the same player (closes it with `4001`);
-3. marks the player `online` and broadcasts presence;
-4. sends `hello` to the new socket.
+The handshake:
 
-Client → server:
+1. validates `playerId`, `guestSession` (≥16 chars) and the room code;
+2. hashes the guest session and compares it with `room_players.guest_session_hash`,
+   rejects `status='removed'` and mismatched room codes (`403`/`404`);
+3. replaces any existing socket for that player (closes it with `4001`);
+4. updates `last_seen_at` — connecting is *presence*, not consent: the player is
+   present but **not ready** until they toggle it;
+5. sends `hello` to the new socket and broadcasts `presence`.
+
+Client → server (schema-validated, unknown keys stripped):
 
 ```jsonc
-{ "type": "ping" }
-{ "type": "ready", "ready": true }   // marks online/waiting, persists last_seen_at
-{ "type": "start" }                  // host only
-{ "type": "snapshot" }               // ask for presence
+{ "v": 2, "type": "ping", "at": 1700000000000 }
+{ "v": 2, "type": "ready", "ready": true }   // own player only
+{ "v": 2, "type": "start" }                  // host only
+{ "v": 2, "type": "cancel" }                 // host only
+{ "v": 2, "type": "snapshot" }               // ask for authoritative presence
 ```
 
 Server → client:
 
 ```jsonc
-{ "type": "hello", "you": {...}, "presence": [...], "roomStatus": "lobby" }
-{ "type": "presence", "presence": [{ "playerId", "teamId", "displayName", "joinedAt" }] }
-{ "type": "room:countdown", "roomId": 1, "seconds": 3, "endsAt": 1700000000000 }
-{ "type": "room:active", "roomId": 1, "roomCode": "ABC123" }
-{ "type": "pong", "at": 1700000000000 }
-{ "type": "error", "message": "Only the room host can start the game" }
+{ "v": 2, "seq": 1, "serverTime": 1700000000000, "type": "hello",
+  "you": { "playerId": 7, "isHost": true, "teamId": 1, "displayName": "…" },
+  "room": { "code": "ABC123", "status": "lobby" },
+  "protocolVersion": 2, "countdown": null,
+  "presence": [{ "playerId", "displayName", "teamId", "profileId", "isHost", "connected", "ready", "joinedAt" }] }
+{ "v": 2, "seq": 2, "serverTime": …, "type": "presence", "presence": [...] }
+{ "v": 2, "seq": 3, "serverTime": …, "type": "countdown", "endsAt": 1700000003000, "seconds": 3, "startedBy": 7 }
+{ "v": 2, "seq": 4, "serverTime": …, "type": "countdown:cancelled", "reason": "host-cancelled" }
+{ "v": 2, "seq": 5, "serverTime": …, "type": "room:status", "status": "countdown" }
+{ "v": 2, "seq": 6, "serverTime": …, "type": "room:active", "roomId": 1, "sessionId": 7 }
+{ "v": 2, "seq": 7, "serverTime": …, "type": "game:update", "reason": "placeCard", "playerId": 7, "claimId": 12 }
+{ "v": 2, "seq": 8, "serverTime": …, "type": "pong", "at": 1700000000000 }
+{ "v": 2, "seq": 9, "serverTime": …, "type": "error", "code": "FORBIDDEN", "message": "Only the room host can start the game" }
 ```
 
-The countdown is a Durable Object **alarm**: one authority decides when the room
-becomes active, and every client is told from the same broadcast. Scores and
-pieces still come from PostgreSQL, never from a socket message.
+Error codes: `BAD_FRAME`, `BAD_JSON`, `FRAME_TOO_LARGE`, `INVALID_MESSAGE`,
+`RATE_LIMITED`, `FORBIDDEN`, `NO_COUNTDOWN`, `ROOM_NOT_FOUND`,
+`ROOM_NOT_STARTABLE`, `PLAYERS_NOT_READY`, `TEAM_MISSING`, `LOBBY_UNAVAILABLE`.
 
-Sockets that drop mark the player `offline`; a reconnect (same player id and
-guest session) is accepted and replaces the old socket. Host rights are derived
-from `game_rooms.host_id`, so a host can reconnect from another device.
+### Countdown authority
+
+The countdown is a Durable Object **alarm**. `start` (socket) and
+`rooms.start` (HTTP, host console) both funnel into one `beginCountdown`:
+
+* host identity is re-checked against `game_rooms.host_id`, never a client flag;
+* every player must be `online` and assigned a team;
+* a duplicate `start` replays the existing `endsAt` instead of creating a
+  second timer;
+* `cancel`, a host disconnect, a player disconnect or an un-ready cancels the
+  alarm and broadcasts `countdown:cancelled`;
+* at `endsAt` the alarm calls `sq_activate_room` (the same atomic SQL function
+  the HTTP API uses) and then broadcasts `room:active` — one alarm, one
+  transition, independent of client clocks.
+
+### Gameplay synchronisation
+
+Gameplay numbers never travel over the socket. After a committed mutation the
+Worker calls the room object through its binding (`worker/notify.ts`), which
+broadcasts `game:update`; `GameBoard` then refetches `game.state`. Because the
+broadcast is an invalidation rather than state, a missed, duplicated or
+out-of-order event can only cause a refetch, never a wrong score. The internal
+routes (`/broadcast`, `/start`) are not reachable over HTTP: `worker/index.ts`
+forwards **only** WebSocket upgrades to the object and answers everything else
+with `426`.
+
+### Reliability
+
+* per-socket sliding-window rate limit: 40 messages / 10 s, then `RATE_LIMITED`;
+* heartbeat: client pings every 20 s and forces a reconnect after 50 s of silence;
+* reconnect: exponential backoff (0.5 s → 8 s), `hello` restores presence, room
+  status and any live countdown;
+* presence is the union of `room_players` and live sockets, keyed by `playerId`,
+  so reconnects update one entry and stale sockets cannot linger;
+* a replaced socket (`4001`) is not retried by the old tab.
+
+### Client integration
+
+`useRoomChannel({ code, playerId, guestSession })` in
+`client/src/lib/roomChannel.ts` returns connection status, presence, the
+countdown deadline with a server-clock offset (`remainingSeconds(endsAt, offset)`)
+and a `gameRevision` counter.
+
+* `JoinRoom` renders presence, ready/host state, connection status, the host's
+  start/cancel controls, and navigates to `/play/:code/:playerId` once on
+  `room:active` (or when the lobby reports `active`).
+* `GameBoard` refetches `game.state` on every `gameRevision` and falls back to
+  2.5 s polling only while the socket is down (15 s when live).
+
+Host rights are derived from `game_rooms.host_id`, so a host can reconnect from
+another device.

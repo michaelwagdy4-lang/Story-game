@@ -157,11 +157,16 @@ export default {
           endpoint: "/api/trpc",
           req: request,
           router: appRouter,
-          createContext: async (): Promise<{ db: ReturnType<typeof adminClient>; user: Awaited<ReturnType<typeof resolveUser>> }> => {
+          createContext: async (): Promise<{
+            db: ReturnType<typeof adminClient>;
+            user: Awaited<ReturnType<typeof resolveUser>>;
+            env: Env;
+          }> => {
             assertConfigured(env);
             return {
               db: adminClient(env),
               user: await resolveUser(request, env),
+              env,
             };
           },
           onError({ error, path }) {
@@ -178,6 +183,11 @@ export default {
 
     const roomMatch = /^\/api\/ws\/room\/([A-Za-z0-9]{4,16})$/.exec(url.pathname);
     if (roomMatch) {
+      // Only an upgrade reaches the Durable Object. Without this guard a client
+      // could POST to the same path and reach the internal broadcast routes.
+      if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+        return json({ error: "Expected a WebSocket upgrade" }, 426);
+      }
       const namespace = env.ROOM_COORDINATOR as unknown as DurableObjectNamespace;
       const id = namespace.idFromName(roomMatch[1].toUpperCase());
       return namespace.get(id).fetch(request);

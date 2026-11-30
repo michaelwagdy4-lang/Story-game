@@ -274,7 +274,8 @@ functions, buckets and publication intact.
 
 | Item | Status | Why |
 | --- | --- | --- |
-| Cloudflare preview/production deployment | BLOCKED – CREDENTIALS REQUIRED | `CLOUDFLARE_API_TOKEN` is not present in this session (also checked `CF_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) |
+| Cloudflare preview/production deployment | READY BUT NOT EXECUTED | `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID` are now present in this session; a deploy needs the Supabase secrets on the Worker plus explicit approval. Nothing was published |
+| Supabase secrets on the Worker (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`) | BLOCKED – CREDENTIALS REQUIRED | Not present in this session or in `.env.local` (which holds only Cloudflare values), so `wrangler dev` against the real database and any working deployment cannot run yet |
 | Real authenticated sign-in (Supabase Auth → Worker JWT → `profiles`) | BLOCKED – CREDENTIALS REQUIRED | No test user exists; creating one needs the project's auth settings/e-mail confirmation |
 | Two-player end-to-end game on a deployment | BLOCKED – CREDENTIALS REQUIRED | Depends on the preview deployment above |
 | Browser Realtime subscription | CONFIGURED BUT NOT TESTED | Publication is live (8 tables); no authenticated browser session to observe it |
@@ -290,11 +291,75 @@ database and locally) and successful real multiplayer tests (blocked).
 
 ### What is needed to finish
 
-1. Add `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit, Durable Objects: Edit) and
-   `CLOUDFLARE_ACCOUNT_ID` as project secrets, then run `pnpm worker:deploy` (or
-   `npx wrangler versions upload` for a preview URL).
+1. Add `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_ANON_KEY` as
+   Worker secrets, then run `npx wrangler deploy --config wrangler.worker.jsonc`
+   for a preview. The Cloudflare token is already available.
 2. Create the first administrator:
    `update public.profiles set role = 'super_admin' where email = '…';`
 3. Run the acceptance game: two signed-in/guest players in one room, draw,
    place, observe synchronized updates and final results; repeat with two rooms
    in parallel.
+
+---
+
+## Realtime multiplayer: Durable Object → UI (2026-11-30)
+
+### What was already working (inspected, not rebuilt)
+
+The Worker, the tRPC contract, the `sq_*` atomic functions, H1/H3, the
+`RoomCoordinator` class and its binding/migration all existed from `fd35bf3`.
+`JoinRoom` and `GameBoard` still polled `trpc` every 2.5 s and never opened
+`/api/ws/room/:code`, and CI had no `pnpm worker:dry-run` step. Those were the
+actual gaps.
+
+### What changed
+
+| Area | Change |
+| --- | --- |
+| `shared/realtime.ts` | **New.** Protocol v2: zod schema for every client frame, server-event union, `seq` freshness, server-clock offset, deadline maths, presence merge, rate-limit helpers, socket URL |
+| `worker/room.ts` | Schema validation + size cap + 40 msg/10 s per socket, host-authorised `start`/`cancel`, one `beginCountdown`, countdown cancel on host/player disconnect or un-ready, single `alarm()` activation via `sq_activate_room`, `hello` snapshot with countdown, presence as room rows ∪ sockets, `seq` on every event, internal `/broadcast` + `/start` |
+| `worker/notify.ts` | **New.** `notifyRoom()` after each gameplay mutation, `startRoomCountdown()` for the HTTP host console |
+| `worker/router.ts` | Game mutations broadcast `game:update`; `rooms.start` delegates the countdown to the Durable Object (HTTP fallback kept when the binding is absent) |
+| `worker/index.ts` | Durable Object reachable **only** on WebSocket upgrade (`426` otherwise); `env` added to the tRPC context |
+| `client/src/lib/roomChannel.ts` | **New.** `useRoomChannel`: backoff reconnect, heartbeat, stale timeout, `seq` dedupe, server-clock offset, `gameRevision` |
+| `client/src/pages/JoinRoom.tsx` | Wired to the channel: live presence (name/team/ready/host/connected), own ready toggle, host start/cancel, countdown seconds from the server deadline, connection states, single navigation on `room:active` |
+| `client/src/pages/GameBoard.tsx` | Wired to the same channel: live indicator + presence count, `gameRevision` refetch of `game.state`, polling only as fallback (15 s live / 2.5 s offline) |
+| `.github/workflows/ci.yml` | `pnpm worker:dry-run` and `pnpm realtime:verify` added; lint, check, `db:check`, `db:verify`, test, build, `cf:verify` kept; no deploy step |
+| `scripts/verify-realtime.mjs` | **New.** Two-client acceptance on real workerd + Durable Object |
+| `shared/realtime.test.ts`, `vitest.config.ts` | Protocol unit tests; `shared/**/*.test.ts` included |
+
+### Protocol (v2)
+
+Client: `ping`, `ready`, `start`, `cancel`, `snapshot`.
+Server: `hello`, `presence`, `countdown`, `countdown:cancelled`, `room:status`,
+`room:active`, `game:update`, `pong`, `error`.
+Every server event carries `v`, `seq`, `serverTime`; the countdown is
+`{ endsAt, seconds, startedBy }` in server time.
+
+### Verification actually run
+
+| Check | Result |
+| --- | --- |
+| `pnpm check` | clean (SPA + server + Worker contract + Worker platform) |
+| `pnpm lint` | clean |
+| `pnpm test` | 43 passed, 3 skipped (databases-dependent legacy tests) |
+| `pnpm realtime:verify` | **28/28** two-client checks on real workerd + Durable Object |
+| `pnpm db:verify` | 47/47 |
+| `pnpm worker:dry-run` | ok (13 assets, `ROOM_COORDINATOR` + migration `v1`) |
+
+The two-client run proves: forged guest session `403`; foreign room `404`;
+internal routes `426` over HTTP; host flag from the server; both players appear
+once; ready syncs and cannot be set for another player; non-host start/cancel
+`FORBIDDEN`; start blocked until everyone is ready; identical `endsAt` on both
+clients; duplicate start replays the same deadline; activation exactly once;
+clients cannot inject `game:update`; disconnect updates presence; reconnect
+restores authoritative state without duplicates; 60-message flood rate limited.
+
+### Not claimed
+
+* No deployment was made (production needs explicit approval; Supabase secrets
+  are also missing).
+* The two-client run uses a local PostgREST stand-in, not the live database, so
+  "two authenticated players against Supabase" is still **not** executed. The
+  harness runs unchanged once the three Supabase secrets exist.
+* The UI was typechecked and built, not clicked through in a browser.

@@ -131,6 +131,54 @@ does not change. `client/src/lib/trpc.ts` now imports its `AppRouter` type from
 The legacy files remain in `server/` during the cutover; nothing in `worker/`
 imports them.
 
+### 2.4 Realtime room channel (Durable Object → UI)
+
+`shared/realtime.ts` is the single protocol definition: zod schemas for every
+client frame, a discriminated union for server events, and the pure helpers
+(`isFreshEvent`, `serverClockOffset`, `remainingSeconds`, `mergePresence`,
+`isRateLimited`, `roomSocketUrl`). Both the Durable Object and the SPA import
+it, so a shape change is a compile error on both sides.
+
+```
+JoinRoom / GameBoard
+   │  useRoomChannel (client/src/lib/roomChannel.ts)
+   │   • backoff reconnect 0.5s→8s, heartbeat 20s, stale after 50s
+   │   • drops seq ≤ lastSeq (duplicates / out-of-order)
+   ▼
+GET /api/ws/room/:code  ──upgrade only──▶  RoomCoordinator (worker/room.ts)
+   • guest-session hash + room membership check
+   • ready / start / cancel / snapshot / ping, schema-validated, 40 msg/10s
+   • presence = room_players ∪ live sockets, keyed by playerId
+   • countdown = storage alarm + server deadline
+   ▼
+sq_activate_room (same SQL function as HTTP)  →  room:active
+
+Worker mutations (draw / return / place / submitAnswer)
+   └── notifyRoom(env, code, { reason })  ──binding only──▶  game:update
+```
+
+UI wiring:
+
+| Screen | Driven by the channel | Still authoritative from HTTP |
+| --- | --- | --- |
+| `JoinRoom` | presence, ready, host badge, connection state, countdown seconds, start/cancel controls | room status fallback, join/ready fallback while offline |
+| `GameBoard` | presence + connection strip, `gameRevision` → refetch | every score, claim, piece, turn and stage (`game.state`) |
+
+Design rules enforced here:
+
+* the countdown is a **deadline** (`endsAt` + server-clock offset), never a
+  client-side timer — a device with a wrong clock still shows the same seconds;
+* only the host's profile id (`game_rooms.host_id`) may start or cancel; the
+  socket's own attachment is the only player a `ready` frame can touch;
+* gameplay messages are invalidations, not state, so duplicate/lost/reordered
+  frames can only cause an extra refetch;
+* the internal `/broadcast` and `/start` object routes are unreachable over
+  HTTP because the public router forwards only WebSocket upgrades (others get
+  `426`), so a browser cannot fabricate a `game:update` or a countdown.
+
+H1/H3 are untouched by this layer: no card field, answer or score crosses the
+socket. `game:update` carries only `reason`/`playerId`/`claimId`.
+
 ---
 
 ## 3. Security fixes
@@ -206,9 +254,35 @@ the stage had completed returned `alreadyProcessed: true`, left the score at
 | Worker bundle for workerd | `pnpm worker:dry-run` | ok (13 assets, DO migration `v1` accepted) |
 | Worker runtime smoke | `wrangler dev` | `/api/config` 200, `/api/health` 503 without a reachable DB, `/` and `/play/ABC123/1` 200 HTML, `/api/trpc/system.health` 200, unknown API 404 |
 | Live-database gameplay | SQL inside the Supabase project | join, activate, draw, place, duplicate, answer-submit all executed |
+| Realtime protocol unit tests | `pnpm test` (`shared/realtime.test.ts`) | 10 checks: schema rejection, seq dedupe, clock offset, presence dedupe, rate window, socket URL |
+| **Two-client realtime acceptance** | `pnpm realtime:verify` | 28 checks pass on real workerd + real Durable Object (see §5.1) |
 
 Not yet covered (see status table): real authenticated browser sign-in, a live
-two-player room, browser Realtime subscriptions, and any Cloudflare deployment.
+two-player room **backed by the real database**, browser Realtime
+subscriptions, and any Cloudflare deployment.
+
+### 5.1 Real two-client acceptance (`pnpm realtime:verify`)
+
+The script boots `wrangler dev` (real workerd) with a local PostgREST stand-in
+for the two tables and the one SQL function the room coordinator uses, then
+drives two WebSocket clients through the real Durable Object. Everything except
+PostgreSQL is production code.
+
+Verified end-to-end: forged guest session → `403`; player attaching to another
+room → `404`; internal routes unreachable over HTTP (`426`); host flag derived
+server-side; protocol version negotiation; both players appear once each;
+ready broadcast to the other player; a player cannot ready another player;
+non-host `start`/`cancel` → `FORBIDDEN`; start blocked until every player is
+ready (`PLAYERS_NOT_READY`); both clients receive the same `endsAt`; duplicate
+`start` replays the same deadline; countdown expiry activates the room **exactly
+once** and both clients get `room:active`; a client cannot inject
+`game:update`; disconnect updates presence immediately; reconnect restores the
+authoritative room status without duplicating the player; a 60-message flood is
+rate limited; `pong` carries a server timestamp; events carry monotonic `seq`.
+
+What it does **not** prove: gameplay SQL under real RLS (covered by
+`pnpm db:verify` against PGlite and by the earlier live-database probes), real
+Supabase Auth sign-in in a browser, or behaviour on a deployed origin.
 
 ---
 
@@ -222,4 +296,7 @@ two-player room, browser Realtime subscriptions, and any Cloudflare deployment.
    with a role that owns `storage.objects` (dashboard SQL editor as `postgres`
    on a project where the role owns the table, or via the Storage API).
 4. Data backfill from MySQL (only if existing rows must be preserved).
-5. Retire `server/`, `drizzle/`, `mysql2` and the Manus helpers after acceptance.
+5. Run `pnpm realtime:verify` against a deployment (or a local `wrangler dev`
+   with real Supabase secrets) to repeat the two-client acceptance on the real
+   database and on a real origin.
+6. Retire `server/`, `drizzle/`, `mysql2` and the Manus helpers after acceptance.

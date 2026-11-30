@@ -50,13 +50,25 @@ import {
 } from "./repo";
 import { buildGridPuzzlePieces, validateStoryForPublishing } from "./validation";
 import { hasRole } from "./auth";
+import type { Env } from "./env";
+import { notifyRoom, startRoomCountdown } from "./notify";
 import { publicCard, publicStage, publicStory } from "./dto";
 import { DbError, toDbError } from "./supabase";
 
 export type Context = {
   db: Db;
   user: AuthUser | null;
+  /** Present on the Worker; omitted by unit tests that build a caller directly. */
+  env?: Env;
 };
+
+/** Room code for a player, used to address the realtime channel. */
+async function roomCodeForPlayer(db: Db, playerId: number): Promise<string | null> {
+  const player = await getPlayer(db, playerId);
+  if (!player) return null;
+  const room = await getRoomById(db, player.room_id);
+  return room?.code ?? null;
+}
 
 const t = initTRPC.context<Context>().create({ transformer: superjson });
 
@@ -929,14 +941,29 @@ export const appRouter = router({
           if (lobby.teams.some(team => !lobby.players.some(player => player.teamId === team.id))) {
             throw new TRPCError({ code: "BAD_REQUEST", message: "Every team needs at least one player" });
           }
-          await updateRoom(ctx.db, input.roomId, { status: "countdown" });
+          // The countdown belongs to the Durable Object so every client sees the
+          // same deadline. Without the binding (unit tests) fall back to the
+          // previous status flip.
+          const startedAt = await startRoomCountdown(ctx.env, {
+            roomCode: room.code,
+            hostProfileId: room.host_id,
+          });
+          if (startedAt && startedAt.ok === false) {
+            throw new TRPCError({ code: "CONFLICT", message: startedAt.message });
+          }
+          if (!startedAt) {
+            await updateRoom(ctx.db, input.roomId, { status: "countdown" });
+          }
           await recordAuditEvent(ctx.db, {
             actorId: ctx.user.id,
             action: "room.started",
             entityType: "room",
             entityId: String(input.roomId),
           });
-          return { countdownSeconds: room.countdown_seconds };
+          return {
+            countdownSeconds:
+              startedAt && startedAt.ok ? startedAt.seconds : room.countdown_seconds,
+          };
         } catch (error) {
           return fail(error);
         }
@@ -1090,6 +1117,12 @@ export const appRouter = router({
           p_player_id: input.playerId,
           p_guest_session_hash: await sha256(input.guestSession),
         });
+        await notifyRoom(ctx.env, input.code, {
+          type: "game:update",
+          reason: "drawCard",
+          playerId: input.playerId,
+          claimId: Number(result.claimId),
+        });
         // Belt and braces: the SQL function already projects through
         // sq_public_card, and the DTO re-projects through PUBLIC_CARD_FIELDS.
         return { claimId: Number(result.claimId), card: publicCard(result.card as never) };
@@ -1130,6 +1163,12 @@ export const appRouter = router({
             .eq("id", input.claimId)
             .eq("status", "claimed");
           if (error) throw new DbError(error.code ?? "CLAIM_ERROR", error.message);
+          await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
+            type: "game:update",
+            reason: "returnCard",
+            playerId: input.playerId,
+            claimId: input.claimId,
+          });
           return { success: true } as const;
         } catch (error) {
           return fail(error);
@@ -1154,6 +1193,12 @@ export const appRouter = router({
             p_claim_id: input.claimId,
             p_player_id: input.playerId,
             p_guest_session_hash: await sha256(input.guestSession),
+          });
+          await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
+            type: "game:update",
+            reason: "placeCard",
+            playerId: input.playerId,
+            claimId: input.claimId,
           });
           return {
             correct: result.correct,
@@ -1193,6 +1238,12 @@ export const appRouter = router({
             p_player_id: input.playerId,
             p_guest_session_hash: await sha256(input.guestSession),
             p_answer: input.answer,
+          });
+          await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
+            type: "game:update",
+            reason: "submitAnswer",
+            playerId: input.playerId,
+            claimId: input.claimId,
           });
           return {
             correct: result.correct,

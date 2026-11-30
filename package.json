@@ -21,6 +21,7 @@
     "worker:dev": "wrangler dev --config wrangler.worker.jsonc --port 8787",
     "worker:deploy": "wrangler deploy --config wrangler.worker.jsonc",
     "worker:dry-run": "wrangler deploy --config wrangler.worker.jsonc --dry-run --outdir .wrangler/dry-run",
+    "realtime:verify": "node scripts/verify-realtime.mjs",
     "cf:preflight": "node scripts/cloudflare-preflight.mjs",
     "dev:static": "vite --host 0.0.0.0 --port ${PORT:-3000} --strictPort",
     "build:static": "vite build"
