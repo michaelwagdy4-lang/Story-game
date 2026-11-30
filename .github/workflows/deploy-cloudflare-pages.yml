@@ -1,0 +1,59 @@
+name: Deploy client to Cloudflare Pages
+
+# Manual only: a production deploy must be triggered deliberately.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Pages environment to publish to
+        type: choice
+        required: true
+        default: preview
+        options: [preview, production]
+
+concurrency:
+  group: pages-${{ github.event.inputs.environment }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  deploy:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ${{ github.event.inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Build (public platform config is baked in here)
+        run: pnpm build
+        env:
+          NODE_ENV: production
+          MANUS_PROJECT_ID: ${{ secrets.MANUS_PROJECT_ID }}
+          MANUS_OAUTH_PORTAL_URL: ${{ secrets.MANUS_OAUTH_PORTAL_URL }}
+          MANUS_API_URL: ${{ secrets.MANUS_API_URL }}
+          MANUS_API_BROWSER_KEY: ${{ secrets.MANUS_API_BROWSER_KEY }}
+
+      - name: Publish to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: >-
+            pages deploy dist/public
+            --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+            --branch=${{ github.event.inputs.environment == 'production' && 'main' || github.ref_name }}

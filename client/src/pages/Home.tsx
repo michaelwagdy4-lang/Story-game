@@ -1,0 +1,635 @@
+import { startLogin } from "@/const";
+import { useAuth } from "@/_core/hooks/useAuth";
+import { useTheme } from "@/contexts/ThemeContext";
+import { trpc } from "@/lib/trpc";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  BookOpenCheck,
+  Check,
+  ChevronLeft,
+  CircleHelp,
+  Compass,
+  DoorOpen,
+  FileStack,
+  KeyRound,
+  Layers3,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  RadioTower,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Users,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link } from "wouter";
+
+const roleInfo: Record<
+  string,
+  { label: string; labelEn: string; description: string; color: string }
+> = {
+  super_admin: {
+    label: "المشرف العام",
+    labelEn: "Super administrator",
+    description: "إدارة المنصة والمستخدمين وكل القصص والغرف.",
+    color: "gold",
+  },
+  content_admin: {
+    label: "مسؤول المحتوى",
+    labelEn: "Content administrator",
+    description: "إنشاء القصص والمراحل والكروت وإرسالها للاعتماد.",
+    color: "teal",
+  },
+  game_host: {
+    label: "قائد اللعبة",
+    labelEn: "Game host",
+    description: "إنشاء الغرف ومتابعة الفرق وتشغيل الرحلة.",
+    color: "blue",
+  },
+  player: {
+    label: "لاعب",
+    labelEn: "Player",
+    description: "المشاركة في الرحلات واكتشاف القصة مع الفريق.",
+    color: "ivory",
+  },
+};
+
+function BrandMark({ compact = false }: { compact?: boolean }) {
+  return (
+    <div
+      className={compact ? "brand-mark brand-mark--compact" : "brand-mark"}
+      aria-label="StoryQuest"
+    >
+      <span className="brand-mark__icon">
+        <Compass size={compact ? 18 : 22} strokeWidth={2.1} />
+      </span>
+      {!compact && (
+        <span className="brand-mark__text">
+          <strong>Story</strong>
+          <span>Quest</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+function StatusDot({
+  label,
+  tone = "teal",
+}: {
+  label: string;
+  tone?: "teal" | "gold" | "coral";
+}) {
+  return (
+    <span className={`status-dot status-dot--${tone}`}>
+      <span className="status-dot__circle" />
+      {label}
+    </span>
+  );
+}
+
+function ThemeDirectionControls() {
+  const { theme, toggleTheme } = useTheme();
+  const [direction, setDirection] = useState<"rtl" | "ltr">(() => {
+    if (typeof window === "undefined") return "rtl";
+    return (
+      (localStorage.getItem("storyquest-direction") as "rtl" | "ltr") || "rtl"
+    );
+  });
+
+  useEffect(() => {
+    document.documentElement.dir = direction;
+    document.documentElement.lang = direction === "rtl" ? "ar" : "en";
+    localStorage.setItem("storyquest-direction", direction);
+  }, [direction]);
+
+  return (
+    <div className="header-controls">
+      <button
+        className="control-button"
+        type="button"
+        onClick={() =>
+          setDirection(current => (current === "rtl" ? "ltr" : "rtl"))
+        }
+        aria-label={
+          direction === "rtl"
+            ? "Switch to English layout"
+            : "التبديل إلى العربية"
+        }
+        title={direction === "rtl" ? "English layout" : "الواجهة العربية"}
+      >
+        {direction === "rtl" ? "EN" : "ع"}
+      </button>
+      <button
+        className="control-button"
+        type="button"
+        onClick={toggleTheme}
+        aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"}
+        title={theme === "dark" ? "Light theme" : "Dark theme"}
+      >
+        {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+      </button>
+    </div>
+  );
+}
+
+function LoginLanding() {
+  return (
+    <main className="landing-page">
+      <div className="landing-glow landing-glow--one" />
+      <div className="landing-glow landing-glow--two" />
+      <header className="landing-header">
+        <BrandMark />
+        <div className="landing-header__right">
+          <ThemeDirectionControls />
+          <span className="landing-header__label">منصة ورش التعليم الكنسي</span>
+        </div>
+      </header>
+
+      <section className="landing-hero">
+        <div className="landing-hero__copy">
+          <div className="eyebrow">
+            <Sparkles size={15} /> تعلّم بالاكتشاف، وافهم بالربط
+          </div>
+          <h1>
+            كل قصة تبدأ
+            <br />
+            <em>بقطعة واحدة.</em>
+          </h1>
+          <p className="landing-hero__lead">
+            StoryQuest يحوّل ورشة التعليم إلى رحلة جماعية: يكتشف اللاعبون
+            المعلومة، يربطون الكروت، ويكشفون الصورة الكاملة مع فريقهم.
+          </p>
+          <div className="landing-hero__actions">
+            <Button
+              className="button-gold button-large"
+              onClick={() => startLogin()}
+            >
+              دخول المشرفين والقادة <ArrowLeft size={18} />
+            </Button>
+            <span className="landing-hero__note">
+              <ShieldCheck size={16} /> دخول آمن بحساب Manus
+            </span>
+          </div>
+        </div>
+        <div className="landing-hero__visual" aria-label="رحلة اكتشاف تفاعلية">
+          <div className="story-orbit story-orbit--outer" />
+          <div className="story-orbit story-orbit--inner" />
+          <div className="quest-card quest-card--main">
+            <div className="quest-card__top">
+              <span>الرحلة 01</span>
+              <span className="quest-card__dot" />
+            </div>
+            <div className="quest-card__image">
+              <Layers3 size={38} strokeWidth={1.4} />
+              <span>
+                الصورة الكاملة
+                <br />
+                تنتظر اكتشافك
+              </span>
+            </div>
+            <div className="quest-card__bottom">
+              <span>5 مراحل</span>
+              <span>24 كارت</span>
+              <span>∞ معنى</span>
+            </div>
+          </div>
+          <div className="floating-token floating-token--one">
+            <BookOpenCheck size={19} />
+          </div>
+          <div className="floating-token floating-token--two">
+            <Users size={18} />
+          </div>
+          <div className="floating-token floating-token--three">
+            <Check size={18} />
+          </div>
+        </div>
+      </section>
+
+      <section className="landing-principles">
+        <div>
+          <span>01</span>
+          <strong>اكتشف</strong>
+          <p>المعلومة تظهر عندما تبحث عنها.</p>
+        </div>
+        <div>
+          <span>02</span>
+          <strong>اربط</strong>
+          <p>كل كارت يقربك من الصورة.</p>
+        </div>
+        <div>
+          <span>03</span>
+          <strong>تشارك</strong>
+          <p>الفهم يصبح أقوى مع الفريق.</p>
+        </div>
+      </section>
+      <footer className="landing-footer">
+        <span>StoryQuest / foundation v1</span>
+        <span>صُممت لورش الأحد، دراسات الكتاب، وخدمة الشباب</span>
+      </footer>
+    </main>
+  );
+}
+
+function StatCard({
+  label,
+  value,
+  icon: Icon,
+  tone,
+  detail,
+}: {
+  label: string;
+  value: string | number;
+  icon: typeof Users;
+  tone: string;
+  detail: string;
+}) {
+  return (
+    <div className="stat-card">
+      <div className={`stat-card__icon stat-card__icon--${tone}`}>
+        <Icon size={20} />
+      </div>
+      <div className="stat-card__content">
+        <span>{label}</span>
+        <strong>{value}</strong>
+        <small>{detail}</small>
+      </div>
+      <ArrowUpRight className="stat-card__arrow" size={16} />
+    </div>
+  );
+}
+
+function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
+  const { user } = useAuth();
+  const bootstrap = trpc.foundation.bootstrap.useQuery(undefined, {
+    enabled: Boolean(user),
+  });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const role = bootstrap.data?.user.role ?? "player";
+  const info = roleInfo[role] ?? roleInfo.player;
+  const stats = bootstrap.data?.stats;
+
+  if (bootstrap.isLoading) {
+    return (
+      <div className="loading-screen">
+        <div className="loading-spinner" />
+        <span>نجهّز مساحة الرحلة…</span>
+      </div>
+    );
+  }
+
+  if (bootstrap.error || !bootstrap.data) {
+    return (
+      <div className="loading-screen">
+        <CircleHelp size={28} />
+        <span>تعذر تحميل مساحة العمل. جرّب تحديث الصفحة.</span>
+        <Button variant="outline" onClick={() => bootstrap.refetch()}>
+          إعادة المحاولة
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="workspace-shell">
+      <aside
+        className={`workspace-sidebar ${sidebarOpen ? "workspace-sidebar--open" : ""}`}
+      >
+        <div className="workspace-sidebar__top">
+          <BrandMark compact />
+          <button
+            className="sidebar-close"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="إغلاق القائمة"
+          >
+            <ArrowLeft size={19} />
+          </button>
+        </div>
+        <div className="workspace-sidebar__brand">
+          <BrandMark />
+          <span className="workspace-sidebar__tag">مساحة الإدارة والتجهيز</span>
+        </div>
+        <nav className="workspace-nav" aria-label="التنقل الرئيسي">
+          <div className="workspace-nav__label">مساحتك</div>
+          <a
+            className="workspace-nav__item workspace-nav__item--active"
+            href="#overview"
+          >
+            <LayoutDashboard size={18} />
+            <span>نظرة عامة</span>
+            <ChevronLeft size={15} />
+          </a>
+          <div className="workspace-nav__label">إدارة الرحلة</div>
+          {bootstrap.data.permissions.canManageContent ? (
+            <Link className="workspace-nav__item" href="/workspace/content">
+              <BookOpenCheck size={18} />
+              <span>القصص والمراحل</span>
+              <ChevronLeft size={15} />
+            </Link>
+          ) : (
+            <span className="workspace-nav__item workspace-nav__item--muted">
+              <BookOpenCheck size={18} />
+              <span>القصص والمراحل</span>
+              <small>قريبًا</small>
+            </span>
+          )}
+          {bootstrap.data.permissions.canManageContent ? (
+            <Link className="workspace-nav__item" href="/workspace/content">
+              <FileStack size={18} />
+              <span>مكتبة الكروت</span>
+              <small>مفتوحة</small>
+            </Link>
+          ) : (
+            <span className="workspace-nav__item workspace-nav__item--muted">
+              <FileStack size={18} />
+              <span>مكتبة الكروت</span>
+              <small>قريبًا</small>
+            </span>
+          )}
+          {bootstrap.data.permissions.canManageRooms ? (
+            <Link className="workspace-nav__item" href="/workspace/rooms">
+              <RadioTower size={18} />
+              <span>غرف اللعب</span>
+              <ChevronLeft size={15} />
+            </Link>
+          ) : (
+            <span className="workspace-nav__item workspace-nav__item--muted">
+              <RadioTower size={18} />
+              <span>غرف اللعب</span>
+              <small>قريبًا</small>
+            </span>
+          )}
+          <div className="workspace-nav__label">النظام</div>
+          <span className="workspace-nav__item workspace-nav__item--muted">
+            <ShieldCheck size={18} />
+            <span>الأدوار والصلاحيات</span>
+            <small>أساس</small>
+          </span>
+          <span className="workspace-nav__item workspace-nav__item--muted">
+            <CircleHelp size={18} />
+            <span>مركز المساعدة</span>
+            <small>قريبًا</small>
+          </span>
+        </nav>
+        <div className="workspace-sidebar__bottom">
+          <div className="sidebar-user">
+            <div className="avatar avatar--gold">
+              {(user?.name || "S").slice(0, 1).toUpperCase()}
+            </div>
+            <div>
+              <strong>{user?.name || "مستخدم StoryQuest"}</strong>
+              <span>{info.label}</span>
+            </div>
+          </div>
+          <button className="logout-link" onClick={() => void onLogout()}>
+            <LogOut size={16} /> تسجيل الخروج
+          </button>
+        </div>
+      </aside>
+
+      <main className="workspace-main" id="overview">
+        <header className="workspace-header">
+          <button
+            className="mobile-menu"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="فتح القائمة"
+          >
+            <Menu size={21} />
+          </button>
+          <div>
+            <span className="workspace-breadcrumb">StoryQuest / لوحة الإدارة</span>
+            <h1>أهلًا بك في مركز StoryQuest</h1>
+          </div>
+          <div className="workspace-header__actions">
+            <StatusDot label="النظام جاهز" />
+            <ThemeDirectionControls />
+          </div>
+        </header>
+
+        <section className="workspace-intro">
+          <div>
+            <span className="eyebrow eyebrow--dark">
+              <Compass size={15} /> المرحلة الخامسة
+            </span>
+            <h2>
+              ندير الرحلة من الفكرة إلى
+              <br />
+              <em>النتيجة الكاملة.</em>
+            </h2>
+            <p>
+              من هنا تتابع القصص والمراحل والكروت، تفتح غرف اللعب، وتراجع
+              ترتيب الفرق ونتائج الرحلات في مكان واحد.
+            </p>
+          </div>
+          <div className="intro-stamp">
+            <span className="intro-stamp__line" />
+            <span>CONTROL CENTER</span>
+            <strong>05</strong>
+            <small>READY TO LEAD</small>
+          </div>
+        </section>
+
+        <section className="workspace-section">
+          <div className="section-heading">
+            <div>
+              <span className="section-kicker">لمحة سريعة</span>
+              <h2>نبض المنصة</h2>
+            </div>
+            <span className="section-caption">
+              أرقام حقيقية من قاعدة البيانات
+            </span>
+          </div>
+          <div className="stats-grid">
+            <StatCard
+              label="المستخدمون"
+              value={stats ? stats.users : "—"}
+              icon={Users}
+              tone="gold"
+              detail={
+                stats?.databaseAvailable
+                  ? "حسابات مسجلة"
+                  : "قاعدة البيانات غير متاحة"
+              }
+            />
+            <StatCard
+              label="القصص"
+              value={stats ? stats.stories : "—"}
+              icon={BookOpenCheck}
+              tone="teal"
+              detail="رحلات قيد البناء"
+            />
+            <StatCard
+              label="المراحل"
+              value={stats ? stats.stages : "—"}
+              icon={Layers3}
+              tone="blue"
+              detail="محطات تعليمية"
+            />
+            <StatCard
+              label="الغرف النشطة"
+              value={stats ? stats.rooms : "—"}
+              icon={RadioTower}
+              tone="coral"
+              detail={
+                stats ? `${stats.activePlayers} لاعب متصل` : "ستظهر هنا لاحقًا"
+              }
+            />
+          </div>
+        </section>
+
+        <section className="workspace-columns">
+          <div className="workspace-panel workspace-panel--role">
+            <div className="panel-heading">
+              <div>
+                <span className="section-kicker">هويتك في الرحلة</span>
+                <h2>{info.label}</h2>
+              </div>
+              <Badge className={`role-badge role-badge--${info.color}`}>
+                {info.labelEn}
+              </Badge>
+            </div>
+            <p className="panel-lead">{info.description}</p>
+            <div className="permission-list">
+              <div>
+                <span className="permission-icon permission-icon--yes">
+                  <Check size={15} />
+                </span>
+                <span>الوصول إلى مساحة StoryQuest الخاصة بك</span>
+              </div>
+              {bootstrap.data.permissions.canManageContent && (
+                <div>
+                  <span className="permission-icon permission-icon--yes">
+                    <Check size={15} />
+                  </span>
+                  <span>تجهيز القصص والمحتوى التعليمي</span>
+                </div>
+              )}
+              {bootstrap.data.permissions.canManageRooms && (
+                <div>
+                  <span className="permission-icon permission-icon--yes">
+                    <Check size={15} />
+                  </span>
+                  <span>إعداد الغرف وقيادة الجلسات</span>
+                </div>
+              )}
+              {bootstrap.data.permissions.canManageUsers && (
+                <div>
+                  <span className="permission-icon permission-icon--yes">
+                    <Check size={15} />
+                  </span>
+                  <span>إدارة الأدوار والمستخدمين</span>
+                </div>
+              )}
+              {!bootstrap.data.permissions.canManageContent &&
+                !bootstrap.data.permissions.canManageRooms && (
+                  <div>
+                    <span className="permission-icon permission-icon--soft">
+                      <KeyRound size={15} />
+                    </span>
+                    <span>ستظهر رحلاتك عند دعوتك إلى غرفة</span>
+                  </div>
+                )}
+            </div>
+          </div>
+          <div className="workspace-panel workspace-panel--journey">
+            <div className="panel-heading">
+              <div>
+                <span className="section-kicker">خريطة البناء</span>
+                <h2>من الفكرة إلى الرحلة</h2>
+              </div>
+              <Sparkles size={21} className="panel-sparkle" />
+            </div>
+            <div className="journey-line">
+              <div className="journey-step journey-step--complete">
+                <span>01</span>
+                <div>
+                  <strong>الأساس</strong>
+                  <small>مكتمل</small>
+                </div>
+              </div>
+              <div className="journey-step">
+                <span>02</span>
+                <div>
+                  <strong>القصص</strong>
+                  <small>المراحل والكروت</small>
+                </div>
+              </div>
+              <div className="journey-step">
+                <span>03</span>
+                <div>
+                  <strong>الغرف</strong>
+                  <small>QR والفرق واللوبي</small>
+                </div>
+              </div>
+              <div className="journey-step">
+                <span>04</span>
+                <div>
+                  <strong>اللعب</strong>
+                  <small>كشف الصورة والنقاط</small>
+                </div>
+              </div>
+              <div className="journey-step journey-step--active">
+                <span>05</span>
+                <div>
+                  <strong>النتائج</strong>
+                  <small>المتصدرون والإحصائيات</small>
+                </div>
+              </div>
+            </div>
+            <div className="journey-footer">
+              <span>
+                <Check size={14} /> بياناتك محمية بالصلاحيات
+              </span>
+              <span>كل مرحلة تقرّب الصورة الكاملة</span>
+            </div>
+          </div>
+        </section>
+
+        {bootstrap.data.permissions.canManageContent && (
+          <section className="next-step-banner">
+            <div className="next-step-banner__icon">
+              <DoorOpen size={22} />
+            </div>
+            <div>
+              <span className="section-kicker">الخطوة التالية</span>
+              <h2>محرر القصص جاهز لبناء الرحلة.</h2>
+              <p>
+                أنشئ القصة، رتّب مراحلها، واربط الكروت التعليمية بأجزاء الصورة.
+              </p>
+            </div>
+            <Link href="/workspace/content" className="next-step-banner__link">
+              <ArrowLeft className="next-step-banner__arrow" size={22} />
+            </Link>
+          </section>
+        )}
+        <footer className="workspace-footer">
+          <span>StoryQuest / Control Center 05</span>
+          <span>
+            آخر دخول:{" "}
+            {user?.lastSignedIn
+              ? new Date(user.lastSignedIn).toLocaleDateString("ar-EG")
+              : "الآن"}
+          </span>
+        </footer>
+      </main>
+    </div>
+  );
+}
+
+export default function Home() {
+  const auth = useAuth();
+  if (auth.loading)
+    return (
+      <div className="loading-screen">
+        <div className="loading-spinner" />
+        <span>نفتح باب الرحلة…</span>
+      </div>
+    );
+  if (!auth.isAuthenticated) return <LoginLanding />;
+  return <Workspace onLogout={auth.logout} />;
+}
