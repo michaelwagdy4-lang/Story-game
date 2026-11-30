@@ -11,31 +11,53 @@ an append-only ledger that ranks teams and players at the end.
 | Layer | Technology |
 | --- | --- |
 | Client | React 19, Vite 7, Tailwind CSS 4, shadcn/ui + Radix, wouter, TanStack Query |
-| API | Express 4 + tRPC 11 (server-authoritative game rules) |
-| Data | Drizzle ORM over MySQL 8 / MariaDB (mysql2) |
-| Platform | Manus OAuth login, S3-backed object storage, media/AI helpers |
-| Tests | Vitest 2 |
-| CI/CD | GitHub Actions, Cloudflare Pages configuration |
+| API | Cloudflare Worker + tRPC 11 (`worker/`) — same procedure names and payloads as the legacy Express API |
+| Data | Supabase PostgreSQL 17 with Row Level Security, `sq_*` atomic gameplay functions |
+| Identity | Supabase Auth (JWT), with an `auth.users` → `profiles` trigger |
+| Storage | Supabase Storage buckets (`story-artwork`, `card-images`, `puzzle-images`, `avatars`) |
+| Realtime | Cloudflare Durable Object per room (`RoomCoordinator`); Supabase Realtime publication available for reads |
+| Legacy (kept until acceptance) | Express 4 + tRPC + Drizzle + MySQL + Manus OAuth (`server/`, `drizzle/`) |
+| Tests | Vitest 2, PGlite-backed migration/RLS suite, Worker API regressions |
+| CI/CD | GitHub Actions; Worker deployment via Wrangler |
 
-> **Backend status.** The running application talks to MySQL through Drizzle and
-> authenticates with the Manus platform. A complete Supabase (PostgreSQL) schema
-> with Row Level Security, storage buckets and a realtime publication is prepared
-> and verified in [`supabase/`](supabase/README.md), but the Express runtime does
-> not consume it yet — the cutover is tracked in
-> [MISSING_FEATURES.md](MISSING_FEATURES.md). Cloudflare Pages hosting is
-> configured for the SPA; the API still needs a Node host. Read
-> [DEPLOYMENT_PLAN.md](DEPLOYMENT_PLAN.md) before deploying.
+> **Migration status.** The backend has been ported to **Cloudflare Workers +
+> Supabase**; the SPA is unchanged because the tRPC contract is identical.
+> PostgreSQL, RLS, storage buckets, the realtime publication and the atomic
+> gameplay functions are **deployed and executed on a live Supabase project**,
+> and H1/H3 are verified there. The Cloudflare **deployment is still blocked on
+> `CLOUDFLARE_API_TOKEN`**, so no live two-player acceptance run has happened
+> yet. Read [docs/ARCHITECTURE_MIGRATION.md](docs/ARCHITECTURE_MIGRATION.md) for
+> the matrix and [PROJECT_SETUP_REPORT.md](PROJECT_SETUP_REPORT.md) for exact
+> statuses. The legacy backend is intentionally untouched until acceptance.
 
 ## Quick start
 
+### New architecture (Worker + Supabase)
+
 ```bash
-pnpm install            # pnpm 10, Node >= 20.19
+pnpm install                     # pnpm 10, Node >= 20.19
+pnpm build:static                # build the SPA to dist/public
+pnpm worker:dry-run              # bundle the Worker for workerd (no credentials)
+
+cp .env.example .env             # then fill SUPABASE_* (service role is server-only)
+pnpm worker:dev                  # http://127.0.0.1:8787
+```
+
+For local `vite dev` (no Worker in front), set `VITE_SUPABASE_URL` and
+`VITE_SUPABASE_ANON_KEY` so `/api/config` is served by the dev plugin.
+
+Deployment, secrets and rollback: [docs/DEPLOYMENT_ROLLBACK.md](docs/DEPLOYMENT_ROLLBACK.md).
+API reference: [docs/WORKER_API.md](docs/WORKER_API.md).
+
+### Legacy backend (still runnable)
+
+```bash
 cp .env.example .env    # then fill DATABASE_URL and the MANUS_* values
 pnpm db:migrate         # create the schema in your MySQL database
 pnpm dev                # http://localhost:3000
 ```
 
-Requirements:
+Requirements for the legacy runtime:
 
 - **MySQL 8+ or MariaDB 10.6+** reachable through `DATABASE_URL`.
 - **`MANUS_JWT_SECRET`** (32+ random bytes) for session signing.
@@ -54,7 +76,7 @@ and marked server-side vs. public.
 | `pnpm dev` | Express + Vite dev server (honours `PORT`, default 3000) |
 | `pnpm build` | Build the client to `dist/public` and bundle the server to `dist/index.js` |
 | `pnpm start` | Serve the production build |
-| `pnpm check` | `tsc --noEmit` |
+| `pnpm check` | `tsc --noEmit` for the SPA/server/worker contract, then `tsc -p worker/tsconfig.json` for the Workers platform code |
 | `pnpm lint` | ESLint 9 flat config |
 | `pnpm test` | Vitest unit tests (skips DB integration tests without `TEST_DATABASE_URL`) |
 | `pnpm test:integration` | Only the opt-in gameplay database suite |
@@ -64,6 +86,9 @@ and marked server-side vs. public.
 | `pnpm db:verify` | Execute the Supabase migrations and RLS checks in-process (PGlite) |
 | `pnpm cf:verify` | Run the Pages Function, SPA fallback, headers and 503 path on the local Workers runtime (no credentials needed) |
 | `pnpm cf:preflight` | Read-only check of `CLOUDFLARE_API_TOKEN`: account, Pages project and permissions |
+| `pnpm worker:dev` | Worker + Durable Object + SPA assets on the local Workers runtime (port 8787) |
+| `pnpm worker:dry-run` | Bundle the Worker for workerd and validate the Durable Object migration (no credentials) |
+| `pnpm worker:deploy` | Deploy the Worker (requires `CLOUDFLARE_API_TOKEN`) |
 | `pnpm dev:static` / `pnpm build:static` | Static client only (no API) |
 
 ## Project structure

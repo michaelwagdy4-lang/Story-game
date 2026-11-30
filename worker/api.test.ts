@@ -1,0 +1,319 @@
+// API-layer security regressions (H1 + H3 surface).
+//
+// These call the real tRPC procedures with an in-memory database, so a leak in
+// the router or a repo join fails the test even if the DTOs are correct.
+
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { appRouter } from "./router";
+import { FakeSupabase, type Tables } from "./testing/fake-supabase";
+
+const GUEST_TOKEN = "guest-session-token-1234567890";
+const guestHash = createHash("sha256").update(GUEST_TOKEN).digest("hex");
+const HOST_ID = "11111111-1111-4111-8111-111111111111";
+
+const cardRow = {
+  id: 7,
+  story_id: 3,
+  stage_id: 1,
+  title: "The Prodigal Son",
+  body: "A father runs to meet his son.",
+  detail: null,
+  card_type: "event",
+  difficulty: "medium",
+  is_distractor: false,
+  educational_explanation: "God's grace meets us before we arrive.",
+  biblical_reference: "Luke 15:20",
+  question: "Who ran first?",
+  answer: "The father",
+  active: true,
+  created_at: "2026-11-30T10:00:00.000Z",
+  updated_at: "2026-11-30T10:00:00.000Z",
+};
+
+function fixtures(): Tables {
+  return {
+    stories: [
+      {
+        id: 3,
+        slug: "prodigal",
+        title: "The Prodigal Son",
+        subtitle: null,
+        description: null,
+        category: null,
+        educational_objective: "Grace",
+        story_language: "ar",
+        cover_image_path: null,
+        status: "published",
+        version: 1,
+        created_by: HOST_ID,
+        created_at: "2026-11-30T09:00:00.000Z",
+        updated_at: "2026-11-30T09:00:00.000Z",
+      },
+    ],
+    story_stages: [
+      {
+        id: 1,
+        story_id: 3,
+        stage_number: 1,
+        title: "The Return",
+        subtitle: null,
+        description: null,
+        hint: "Look at who moves first.",
+        educational_explanation: "Repentance is met by grace.",
+        learning_objective: null,
+        image_path: "https://example.test/stage-1.jpg",
+        blurred_image_path: null,
+      },
+    ],
+    cards: [cardRow],
+    game_rooms: [
+      {
+        id: 9,
+        code: "ABC123",
+        name: "Room",
+        description: null,
+        story_id: 3,
+        host_id: HOST_ID,
+        password_hash: null,
+        status: "active",
+        max_players: 8,
+        team_count: 2,
+        players_per_team: 4,
+        countdown_seconds: 3,
+        correct_points: 1,
+        wrong_penalty: 1,
+        completion_bonus: 10,
+        created_at: "2026-11-30T09:00:00.000Z",
+        updated_at: "2026-11-30T09:00:00.000Z",
+      },
+    ],
+    room_teams: [
+      {
+        id: 1,
+        room_id: 9,
+        name: "Gold",
+        color: "gold",
+        max_players: 4,
+        assigned_stage_id: null,
+        status: "playing",
+        created_at: "2026-11-30T09:00:00.000Z",
+        updated_at: "2026-11-30T09:00:00.000Z",
+      },
+    ],
+    room_players: [
+      {
+        id: 5,
+        room_id: 9,
+        team_id: 1,
+        profile_id: null,
+        display_name: "Player",
+        guest_session_hash: guestHash,
+        status: "playing",
+        individual_score: 0,
+        joined_at: "2026-11-30T09:10:00.000Z",
+        last_seen_at: "2026-11-30T09:10:00.000Z",
+      },
+    ],
+    game_sessions: [
+      {
+        id: 2,
+        room_id: 9,
+        status: "active",
+        started_at: "2026-11-30T09:15:00.000Z",
+        completed_at: null,
+      },
+    ],
+    team_stage_progress: [
+      {
+        id: 4,
+        session_id: 2,
+        team_id: 1,
+        stage_id: 1,
+        revealed_pieces: 0,
+        total_pieces: 1,
+        correct_cards: 0,
+        wrong_cards: 0,
+        status: "playing",
+        completed_at: null,
+      },
+    ],
+    puzzle_pieces: [
+      {
+        id: 21,
+        stage_id: 1,
+        piece_index: 0,
+        row_index: 0,
+        column_index: 0,
+        x_percent: 0,
+        y_percent: 0,
+        width_percent: 100,
+        height_percent: 100,
+      },
+    ],
+    team_puzzle_discoveries: [],
+    score_ledger: [],
+    card_claims: [
+      {
+        id: 33,
+        session_id: 2,
+        card_id: 7,
+        team_id: 1,
+        player_id: 5,
+        status: "claimed",
+        active_card_key: "session:2:card:7",
+        active_team_key: "session:2:team:1",
+        claimed_at: "2026-11-30T09:20:00.000Z",
+        resolved_at: null,
+      },
+    ],
+  };
+}
+
+function callerFor(fake: FakeSupabase) {
+  return appRouter.createCaller({ db: fake as never, user: null });
+}
+
+describe("game.state (H1)", () => {
+  it("never returns card answers or explanations", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const state = await callerFor(fake).game.state({
+      code: "ABC123",
+      playerId: 5,
+      guestSession: GUEST_TOKEN,
+    });
+
+    const serialised = JSON.stringify(state);
+    expect(state.activeTeamClaims[0]?.card.title).toBe("The Prodigal Son");
+    expect(serialised).not.toContain('"answer"');
+    expect(serialised).not.toContain('"educationalExplanation"');
+    expect(serialised).not.toContain("God's grace meets us");
+    expect(serialised).not.toContain('"guestSessionHash"');
+  });
+
+  it("rejects a wrong guest session", async () => {
+    const fake = new FakeSupabase(fixtures());
+    await expect(
+      callerFor(fake).game.state({ code: "ABC123", playerId: 5, guestSession: "another-session-token-0000" })
+    ).rejects.toThrow(/Player session is invalid/);
+  });
+});
+
+describe("game.drawCard (H1)", () => {
+  it("returns the drawn card without hidden fields, even if SQL returned them", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.rpcHandlers.sq_draw_card = () => ({
+      claimId: 44,
+      card: {
+        id: 7,
+        story_id: 3,
+        stage_id: 1,
+        title: "The Prodigal Son",
+        body: "Body",
+        detail: null,
+        card_type: "event",
+        difficulty: "medium",
+        is_distractor: false,
+        biblical_reference: null,
+        question: "Who ran first?",
+        active: true,
+        answer: "The father",
+        educational_explanation: "God's grace meets us before we arrive.",
+      },
+    });
+
+    const result = await callerFor(fake).game.drawCard({
+      code: "ABC123",
+      playerId: 5,
+      guestSession: GUEST_TOKEN,
+    });
+
+    expect(result.claimId).toBe(44);
+    expect(result.card.title).toBe("The Prodigal Son");
+    expect(JSON.stringify(result)).not.toContain('"answer"');
+    expect(JSON.stringify(result)).not.toContain("educational_explanation");
+    expect(JSON.stringify(result)).not.toContain("God's grace");
+  });
+});
+
+describe("game.placeCard / submitAnswer (H3)", () => {
+  it("surfaces the idempotent replay instead of scoring again", async () => {
+    const fake = new FakeSupabase(fixtures());
+    let calls = 0;
+    fake.rpcHandlers.sq_place_card = () => {
+      calls += 1;
+      return calls === 1
+        ? { alreadyProcessed: false, correct: true, score: 1, completed: false, puzzlePiece: { pieceIndex: 0 } }
+        : { alreadyProcessed: true, correct: true, score: 1, completed: false };
+    };
+
+    const caller = callerFor(fake);
+    const first = await caller.game.placeCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN });
+    const second = await caller.game.placeCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN });
+
+    expect(first.score).toBe(1);
+    expect(second.score).toBe(1);
+    expect(fake.rpcCalls.filter(call => call.name === "sq_place_card")).toHaveLength(2);
+  });
+
+  it("maps a database conflict code onto a CONFLICT tRPC error", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.rpcHandlers.sq_place_card = () => {
+      throw new Error("CLAIM_RESOLVED: This card has already been returned");
+    };
+
+    await expect(
+      callerFor(fake).game.placeCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("reveals the stored answer only through submitAnswer", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.rpcHandlers.sq_submit_answer = () => ({
+      alreadyProcessed: false,
+      correct: true,
+      score: 1,
+      completed: false,
+      expectedAnswer: "The father",
+      educationalExplanation: "God's grace meets us before we arrive.",
+      biblicalReference: "Luke 15:20",
+    });
+
+    const result = await callerFor(fake).game.submitAnswer({
+      claimId: 33,
+      playerId: 5,
+      guestSession: GUEST_TOKEN,
+      answer: "the father",
+    });
+
+    expect(result.answer).toBe("The father");
+    expect(result.educationalExplanation).toContain("grace");
+  });
+});
+
+describe("authorisation", () => {
+  it("refuses write procedures for anonymous callers", async () => {
+    const fake = new FakeSupabase(fixtures());
+    await expect(callerFor(fake).content.createStory({
+      title: "Blocked",
+      storyLanguage: "ar",
+    })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("refuses player-role callers for content procedures", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const caller = appRouter.createCaller({
+      db: fake as never,
+      user: {
+        id: HOST_ID,
+        name: "Player",
+        email: "player@example.test",
+        role: "player",
+        lastSignedIn: null,
+      },
+    });
+    await expect(caller.content.createStory({ title: "Blocked", storyLanguage: "ar" })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+});

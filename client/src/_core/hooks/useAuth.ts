@@ -1,7 +1,8 @@
 import { startLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
+import { primeAuth, signOut } from "@/lib/supabase";
 import { TRPCClientError } from "@trpc/client";
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 type UseAuthOptions = {
   redirectOnUnauthenticated?: boolean;
@@ -15,10 +16,24 @@ export function useAuth(options?: UseAuthOptions) {
   // desync it from an in-flight login's `state`.
   const { redirectOnUnauthenticated = false, redirectPath } = options ?? {};
   const utils = trpc.useUtils();
+  const [authReady, setAuthReady] = useState(false);
+
+  // Read the stored Supabase session before the first `auth.me` call, otherwise
+  // the request would go out without a bearer token and look like a guest.
+  useEffect(() => {
+    let cancelled = false;
+    primeAuth().finally(() => {
+      if (!cancelled) setAuthReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const meQuery = trpc.auth.me.useQuery(undefined, {
     retry: false,
     refetchOnWindowFocus: false,
+    enabled: authReady,
   });
 
   const logoutMutation = trpc.auth.logout.useMutation({
@@ -39,12 +54,9 @@ export function useAuth(options?: UseAuthOptions) {
       }
       throw error;
     } finally {
-      // Clear the Preview auto-login token mirrored into sessionStorage, so
-      // header-based sessions (Safari ITP / WebView) are logged out too. The
-      // backend cookie is cleared by the logout mutation.
-      try {
-        sessionStorage.removeItem("manus-cookie");
-      } catch {}
+      // Supabase keeps the session in browser storage; signing out there is what
+      // actually ends it, so do it even when the server call failed.
+      await signOut();
       utils.auth.me.setData(undefined, null);
       await utils.auth.me.invalidate();
     }
@@ -57,11 +69,12 @@ export function useAuth(options?: UseAuthOptions) {
     );
     return {
       user: meQuery.data ?? null,
-      loading: meQuery.isLoading || logoutMutation.isPending,
+      loading: !authReady || meQuery.isLoading || logoutMutation.isPending,
       error: meQuery.error ?? logoutMutation.error ?? null,
       isAuthenticated: Boolean(meQuery.data),
     };
   }, [
+    authReady,
     meQuery.data,
     meQuery.error,
     meQuery.isLoading,

@@ -1,0 +1,250 @@
+// Serialisers: the only place database rows become API payloads.
+//
+// H1 (answer leakage) is enforced here by allow-lists. A card field that is not
+// named in `PUBLIC_CARD_FIELDS` cannot reach a player, even if the query selects
+// it, because `publicCard` builds a brand-new object instead of spreading the
+// row. The regression tests in worker/dto.test.ts fail if a hidden field shows
+// up in a serialised player payload.
+//
+// Rows come from PostgREST in snake_case; the SPA (and the previous tRPC
+// contract) uses camelCase, so every mapper renames explicitly.
+
+export type CardRow = {
+  id: number | string;
+  story_id: number | string;
+  stage_id: number | string | null;
+  title: string;
+  body: string;
+  detail: string | null;
+  card_type: string;
+  difficulty: string;
+  is_distractor: boolean;
+  educational_explanation?: string | null;
+  biblical_reference: string | null;
+  question: string | null;
+  answer?: string | null;
+  active: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+/** Fields a player is allowed to receive. */
+export const PUBLIC_CARD_FIELDS = [
+  "id",
+  "storyId",
+  "stageId",
+  "title",
+  "body",
+  "detail",
+  "cardType",
+  "difficulty",
+  "isDistractor",
+  "biblicalReference",
+  "question",
+  "active",
+] as const;
+
+/**
+ * Fields that must never appear in a player payload.
+ * `answer` and `educationalExplanation` are the spoilers H1 is about.
+ */
+export const HIDDEN_CARD_FIELDS = [
+  "answer",
+  "educationalExplanation",
+  "educational_explanation",
+] as const;
+
+export type PublicCard = {
+  id: number;
+  storyId: number;
+  stageId: number | null;
+  title: string;
+  body: string;
+  detail: string | null;
+  cardType: string;
+  difficulty: string;
+  isDistractor: boolean;
+  biblicalReference: string | null;
+  question: string | null;
+  active: boolean;
+};
+
+const toNumber = (value: number | string | null | undefined): number =>
+  value === null || value === undefined ? 0 : Number(value);
+const toNullableNumber = (value: number | string | null | undefined): number | null =>
+  value === null || value === undefined ? null : Number(value);
+
+/** Player-facing card. Never includes answers or explanations. */
+export function publicCard(row: CardRow): PublicCard {
+  return {
+    id: toNumber(row.id),
+    storyId: toNumber(row.story_id),
+    stageId: toNullableNumber(row.stage_id),
+    title: row.title,
+    body: row.body,
+    detail: row.detail ?? null,
+    cardType: row.card_type,
+    difficulty: row.difficulty,
+    isDistractor: row.is_distractor,
+    biblicalReference: row.biblical_reference ?? null,
+    question: row.question ?? null,
+    active: row.active,
+  };
+}
+
+/** Content-admin card, including the answer. Only reachable through adminProcedure. */
+export function adminCard(row: CardRow) {
+  return {
+    ...publicCard(row),
+    educationalExplanation: row.educational_explanation ?? null,
+    answer: row.answer ?? null,
+    // Always a valid timestamp string: the SPA feeds these straight to `new Date`.
+    createdAt: row.created_at ?? new Date(0).toISOString(),
+    updatedAt: row.updated_at ?? new Date(0).toISOString(),
+  };
+}
+
+export type StageRow = {
+  id: number | string;
+  story_id: number | string;
+  stage_number: number;
+  title: string;
+  subtitle: string | null;
+  description: string | null;
+  hint: string | null;
+  educational_explanation?: string | null;
+  learning_objective?: string | null;
+  image_path?: string | null;
+  blurred_image_path?: string | null;
+};
+
+/**
+ * Player-facing stage. `educational_explanation` is withheld from players; it
+ * is the same spoiler class as a card explanation and only admins need it.
+ */
+export function publicStage(row: StageRow) {
+  return {
+    id: toNumber(row.id),
+    storyId: toNumber(row.story_id),
+    stageNumber: row.stage_number,
+    title: row.title,
+    subtitle: row.subtitle ?? null,
+    description: row.description ?? null,
+    hint: row.hint ?? null,
+    imageUrl: row.image_path ?? null,
+    blurredImageUrl: row.blurred_image_path ?? null,
+  };
+}
+
+export function adminStage(row: StageRow) {
+  return {
+    ...publicStage(row),
+    educationalExplanation: row.educational_explanation ?? null,
+    learningObjective: row.learning_objective ?? null,
+  };
+}
+
+export type StoryRow = {
+  id: number | string;
+  slug: string;
+  title: string;
+  subtitle: string | null;
+  description: string | null;
+  category: string | null;
+  educational_objective?: string | null;
+  story_language: string;
+  cover_image_path: string | null;
+  status: string;
+  version: number;
+  created_by: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export function publicStory(row: StoryRow) {
+  return {
+    id: toNumber(row.id),
+    slug: row.slug,
+    title: row.title,
+    subtitle: row.subtitle ?? null,
+    description: row.description ?? null,
+    category: row.category ?? null,
+    storyLanguage: row.story_language,
+    coverImageUrl: row.cover_image_path ?? null,
+    status: row.status,
+    version: row.version,
+  };
+}
+
+export function adminStory(row: StoryRow) {
+  return {
+    ...publicStory(row),
+    educationalObjective: row.educational_objective ?? null,
+    createdBy: row.created_by,
+    createdAt: row.created_at ?? new Date(0).toISOString(),
+    updatedAt: row.updated_at ?? new Date(0).toISOString(),
+  };
+}
+
+export type PuzzlePieceRow = {
+  id: number | string;
+  stage_id: number | string;
+  piece_index: number;
+  row_index: number;
+  column_index: number;
+  x_percent: number | string;
+  y_percent: number | string;
+  width_percent: number | string;
+  height_percent: number | string;
+};
+
+export function puzzlePiece(row: PuzzlePieceRow) {
+  return {
+    id: toNumber(row.id),
+    stageId: toNumber(row.stage_id),
+    pieceIndex: row.piece_index,
+    rowIndex: row.row_index,
+    columnIndex: row.column_index,
+    xPercent: Number(row.x_percent),
+    yPercent: Number(row.y_percent),
+    widthPercent: Number(row.width_percent),
+    heightPercent: Number(row.height_percent),
+  };
+}
+
+export type ClaimRow = {
+  id: number | string;
+  session_id: number | string;
+  card_id: number | string;
+  team_id: number | string;
+  player_id: number | string;
+  status: string;
+  claimed_at: string;
+  resolved_at: string | null;
+  cards?: CardRow | null;
+};
+
+/**
+ * An active team claim. The embedded card goes through `publicCard`, so even a
+ * `select=*,cards(*)` that pulls `answer` out of Postgres cannot leak it.
+ */
+export function claimWithCard(row: ClaimRow) {
+  return {
+    id: toNumber(row.id),
+    sessionId: toNumber(row.session_id),
+    cardId: toNumber(row.card_id),
+    teamId: toNumber(row.team_id),
+    playerId: toNumber(row.player_id),
+    status: row.status,
+    claimedAt: row.claimed_at,
+    resolvedAt: row.resolved_at ?? null,
+    card: row.cards ? publicCard(row.cards) : null,
+  };
+}
+
+/** Shape returned by the SQL RPCs (already camelCase and already filtered). */
+export function rpcCard(value: unknown): PublicCard {
+  return publicCard(value as CardRow);
+}
+
+export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

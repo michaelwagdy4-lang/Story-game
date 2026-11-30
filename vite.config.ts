@@ -161,6 +161,23 @@ function vitePluginPublicPlatformConfig(): Plugin {
         res.setHeader("Cache-Control", "no-store");
         res.end(publicPlatformScript());
       });
+
+      // The Worker serves this in production. In `vite dev` there is no Worker,
+      // so mirror it from the environment to keep Supabase Auth usable locally.
+      // Only publishable values (URL + anon key) are exposed.
+      server.middlewares.use("/api/config", (_req, res) => {
+        const supabaseUrl = process.env.VITE_SUPABASE_URL ?? process.env.SUPABASE_URL ?? "";
+        const supabaseAnonKey =
+          process.env.VITE_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY ?? "";
+        res.setHeader("Content-Type", "application/json");
+        res.setHeader("Cache-Control", "no-store");
+        if (!supabaseUrl || !supabaseAnonKey) {
+          res.statusCode = 503;
+          res.end(JSON.stringify({ error: "Supabase auth is not configured for local dev" }));
+          return;
+        }
+        res.end(JSON.stringify({ supabaseUrl, supabaseAnonKey, realtimePath: "/api/ws/room" }));
+      });
     },
     generateBundle() {
       this.emitFile({ type: "asset", fileName: "api/platform/config.js", source: publicPlatformScript() });

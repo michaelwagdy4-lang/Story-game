@@ -1,0 +1,754 @@
+// Data access for the Worker. Every row that leaves this module is a DTO;
+// database column names never cross into the API.
+
+import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  adminCard,
+  adminStage,
+  adminStory,
+  claimWithCard,
+  publicCard,
+  publicStage,
+  publicStory,
+  puzzlePiece,
+  type CardRow,
+  type ClaimRow,
+  type PuzzlePieceRow,
+  type StageRow,
+  type StoryRow,
+} from "./dto";
+import { unwrap } from "./supabase";
+
+export type Db = SupabaseClient;
+
+export type RoomRow = {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  story_id: number;
+  host_id: string;
+  password_hash: string | null;
+  status: string;
+  max_players: number;
+  team_count: number;
+  players_per_team: number;
+  countdown_seconds: number;
+  correct_points: number;
+  wrong_penalty: number;
+  completion_bonus: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TeamRow = {
+  id: number;
+  room_id: number;
+  name: string;
+  color: string;
+  max_players: number;
+  assigned_stage_id: number | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PlayerRow = {
+  id: number;
+  room_id: number;
+  team_id: number | null;
+  profile_id: string | null;
+  display_name: string;
+  guest_session_hash: string | null;
+  status: string;
+  individual_score: number;
+  joined_at: string;
+  last_seen_at: string;
+};
+
+export type SessionRow = {
+  id: number;
+  room_id: number;
+  status: string;
+  started_at: string;
+  completed_at: string | null;
+};
+
+export type ProgressRow = {
+  id: number;
+  session_id: number;
+  team_id: number;
+  stage_id: number;
+  revealed_pieces: number;
+  total_pieces: number;
+  correct_cards: number;
+  wrong_cards: number;
+  status: string;
+  completed_at: string | null;
+};
+
+export type LedgerRow = {
+  id: number;
+  session_id: number;
+  room_id: number;
+  player_id: number | null;
+  team_id: number | null;
+  stage_id: number | null;
+  event_type: string;
+  points_delta: number;
+  idempotency_key: string;
+  created_at: string;
+};
+
+// ---------------------------------------------------------------------------
+// Serialisers
+// ---------------------------------------------------------------------------
+
+/** Room as the browser sees it. `password_hash` never leaves the server. */
+export function roomDto(row: RoomRow, storyTitle?: string | null) {
+  return {
+    id: Number(row.id),
+    code: row.code,
+    name: row.name,
+    description: row.description ?? null,
+    storyId: Number(row.story_id),
+    hostUserId: row.host_id,
+    status: row.status,
+    maxPlayers: row.max_players,
+    teamCount: row.team_count,
+    playersPerTeam: row.players_per_team,
+    countdownSeconds: row.countdown_seconds,
+    correctPoints: row.correct_points,
+    wrongPenalty: row.wrong_penalty,
+    completionBonus: row.completion_bonus,
+    requiresPassword: Boolean(row.password_hash),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    ...(storyTitle ? { storyTitle } : {}),
+  };
+}
+
+export function teamDto(row: TeamRow) {
+  return {
+    id: Number(row.id),
+    roomId: Number(row.room_id),
+    name: row.name,
+    color: row.color,
+    maxPlayers: row.max_players,
+    assignedStageId: row.assigned_stage_id === null ? null : Number(row.assigned_stage_id),
+    status: row.status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** Player as the browser sees it. `guest_session_hash` is deliberately absent. */
+export function playerDto(row: PlayerRow) {
+  return {
+    id: Number(row.id),
+    roomId: Number(row.room_id),
+    teamId: row.team_id === null ? null : Number(row.team_id),
+    profileId: row.profile_id,
+    displayName: row.display_name,
+    status: row.status,
+    individualScore: row.individual_score,
+    joinedAt: row.joined_at,
+    lastSeenAt: row.last_seen_at,
+  };
+}
+
+export function progressDto(row: ProgressRow, stage: StageRow) {
+  return {
+    id: Number(row.id),
+    sessionId: Number(row.session_id),
+    teamId: Number(row.team_id),
+    stageId: Number(row.stage_id),
+    revealedPieces: row.revealed_pieces,
+    totalPieces: row.total_pieces,
+    correctCards: row.correct_cards,
+    wrongCards: row.wrong_cards,
+    status: row.status,
+    completedAt: row.completed_at,
+    stage: publicStage(stage),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Foundation
+// ---------------------------------------------------------------------------
+
+export async function foundationStats(db: Db) {
+  const countOf = async (table: string, filter?: { column: string; value: string }) => {
+    let query = db.from(table).select("*", { count: "exact", head: true });
+    if (filter) query = query.eq(filter.column, filter.value);
+    const { count, error } = await query;
+    if (error) throw error;
+    return count ?? 0;
+  };
+
+  const [users, stories, stages, cards, rooms, activePlayers, auditEvents] = await Promise.all([
+    countOf("profiles"),
+    countOf("stories"),
+    countOf("story_stages"),
+    countOf("cards"),
+    countOf("game_rooms"),
+    countOf("room_players", { column: "status", value: "online" }),
+    countOf("audit_events"),
+  ]);
+
+  return { users, stories, stages, cards, rooms, activePlayers, auditEvents, databaseAvailable: true };
+}
+
+export const ROLE_DIRECTORY = [
+  {
+    id: "super_admin",
+    label: "المشرف العام",
+    labelEn: "Super administrator",
+    description: "إدارة المنصة والمستخدمين وكل القصص والغرف.",
+    color: "gold",
+  },
+  {
+    id: "content_admin",
+    label: "مسؤول المحتوى",
+    labelEn: "Content administrator",
+    description: "إنشاء القصص والمراحل والكروت وإرسالها للاعتماد.",
+    color: "teal",
+  },
+  {
+    id: "game_host",
+    label: "قائد اللعبة",
+    labelEn: "Game host",
+    description: "إنشاء الغرف ومتابعة الفرق وتشغيل الرحلة.",
+    color: "blue",
+  },
+  {
+    id: "player",
+    label: "لاعب",
+    labelEn: "Player",
+    description: "المشاركة في الرحلات واكتشاف القصة مع الفريق.",
+    color: "ivory",
+  },
+] as const;
+
+export async function recordAuditEvent(
+  db: Db,
+  input: { actorId?: string | null; action: string; entityType: string; entityId?: string; metadata?: unknown }
+) {
+  await db.from("audit_events").insert({
+    actor_id: input.actorId ?? null,
+    action: input.action,
+    entity_type: input.entityType,
+    entity_id: input.entityId ?? null,
+    metadata: input.metadata ?? null,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Content
+// ---------------------------------------------------------------------------
+
+export async function listStories(db: Db) {
+  const rows = await unwrap<StoryRow[]>(
+    db.from("stories").select("*").order("updated_at", { ascending: false })
+  );
+  const withCounts = await Promise.all(
+    rows.map(async story => {
+      const [stages, cards] = await Promise.all([
+        db.from("story_stages").select("*", { count: "exact", head: true }).eq("story_id", story.id),
+        db.from("cards").select("*", { count: "exact", head: true }).eq("story_id", story.id),
+      ]);
+      return { ...adminStory(story), stageCount: stages.count ?? 0, cardCount: cards.count ?? 0 };
+    })
+  );
+  return withCounts;
+}
+
+export async function getStoryWorkspace(db: Db, storyId: number) {
+  const story = await unwrap<StoryRow | null>(
+    db.from("stories").select("*").eq("id", storyId).maybeSingle()
+  );
+  if (!story) return null;
+
+  const [stages, cards, configs] = await Promise.all([
+    unwrap<StageRow[]>(
+      db.from("story_stages").select("*").eq("story_id", storyId).order("stage_number")
+    ),
+    unwrap<CardRow[]>(
+      db.from("cards").select("*").eq("story_id", storyId).order("updated_at", { ascending: false })
+    ),
+    unwrap<
+      {
+        id: number;
+        stage_id: number;
+        puzzle_type: string;
+        grid_rows: number;
+        grid_columns: number;
+        total_pieces: number;
+        reveal_strategy: string;
+        difficulty: string;
+        aspect_ratio: string;
+        focal_point_x: number;
+        focal_point_y: number;
+      }[]
+    >(
+      db
+        .from("stage_puzzle_configs")
+        .select("*, story_stages!inner(story_id)")
+        .eq("story_stages.story_id", storyId)
+    ),
+  ]);
+
+  return {
+    story: adminStory(story),
+    stages: stages.map(adminStage),
+    cards: cards.map(adminCard),
+    puzzleConfigs: configs.map(puzzleConfigDto),
+  };
+}
+
+/** Player-facing story workspace: no answers, no explanations, published only. */
+export async function getPlayableStory(db: Db, storyId: number) {
+  const story = await unwrap<StoryRow | null>(
+    db.from("stories").select("*").eq("id", storyId).maybeSingle()
+  );
+  if (!story) return null;
+
+  const [stages, cards] = await Promise.all([
+    unwrap<StageRow[]>(
+      db.from("story_stages").select("*").eq("story_id", storyId).order("stage_number")
+    ),
+    unwrap<CardRow[]>(db.from("cards").select("*").eq("story_id", storyId)),
+  ]);
+
+  return {
+    story: publicStory(story),
+    stages: stages.map(publicStage),
+    cards: cards.map(publicCard),
+  };
+}
+
+export type StoryInsert = {
+  slug: string;
+  title: string;
+  subtitle?: string | null;
+  description?: string | null;
+  category?: string | null;
+  educational_objective?: string | null;
+  story_language: string;
+  cover_image_path?: string | null;
+  status?: string;
+  version?: number;
+  created_by: string;
+};
+
+export async function createStoryRow(db: Db, input: StoryInsert) {
+  const row = await unwrap<{ id: number }>(
+    db.from("stories").insert(input).select("id").single()
+  );
+  return Number(row.id);
+}
+
+export async function updateStoryRow(db: Db, id: number, patch: Record<string, unknown>) {
+  await unwrap(db.from("stories").update(patch).eq("id", id).select("id"));
+}
+
+export async function createStageRow(db: Db, input: Record<string, unknown>) {
+  const row = await unwrap<{ id: number }>(
+    db.from("story_stages").insert(input).select("id").single()
+  );
+  return Number(row.id);
+}
+
+export async function updateStageRow(db: Db, id: number, patch: Record<string, unknown>) {
+  await unwrap(db.from("story_stages").update(patch).eq("id", id).select("id"));
+}
+
+export async function deleteStageRow(db: Db, id: number) {
+  await unwrap(db.from("story_stages").delete().eq("id", id).select("id"));
+}
+
+export async function createCardRow(db: Db, input: Record<string, unknown>) {
+  const row = await unwrap<{ id: number }>(
+    db.from("cards").insert(input).select("id").single()
+  );
+  return Number(row.id);
+}
+
+export async function updateCardRow(db: Db, id: number, patch: Record<string, unknown>) {
+  await unwrap(db.from("cards").update(patch).eq("id", id).select("id"));
+}
+
+export async function deleteCardRow(db: Db, id: number) {
+  await unwrap(db.from("cards").delete().eq("id", id).select("id"));
+}
+
+export type PuzzleConfigRow = {
+  id: number;
+  stage_id: number;
+  puzzle_type: string;
+  grid_rows: number;
+  grid_columns: number;
+  total_pieces: number;
+  reveal_strategy: string;
+  difficulty: string;
+  aspect_ratio: string;
+  focal_point_x: number;
+  focal_point_y: number;
+};
+
+export function puzzleConfigDto(row: PuzzleConfigRow) {
+  return {
+    id: Number(row.id),
+    stageId: Number(row.stage_id),
+    puzzleType: row.puzzle_type,
+    rows: row.grid_rows,
+    columns: row.grid_columns,
+    totalPieces: row.total_pieces,
+    revealStrategy: row.reveal_strategy,
+    difficulty: row.difficulty,
+    aspectRatio: row.aspect_ratio,
+    focalPointX: row.focal_point_x,
+    focalPointY: row.focal_point_y,
+  };
+}
+
+export async function getPuzzleConfig(db: Db, stageId: number) {
+  const row = await unwrap<PuzzleConfigRow | null>(
+    db.from("stage_puzzle_configs").select("*").eq("stage_id", stageId).maybeSingle()
+  );
+  return row ? puzzleConfigDto(row) : null;
+}
+
+export async function listPuzzlePieces(db: Db, stageId: number) {
+  const rows = await unwrap<PuzzlePieceRow[]>(
+    db.from("puzzle_pieces").select("*").eq("stage_id", stageId).order("piece_index")
+  );
+  return rows.map(puzzlePiece);
+}
+
+export async function savePuzzleConfig(
+  db: Db,
+  stageId: number,
+  config: Omit<PuzzleConfigRow, "id" | "stage_id">,
+  pieces: { piece_index: number; row_index: number; column_index: number; x_percent: number; y_percent: number; width_percent: number; height_percent: number }[]
+) {
+  await db.from("stage_puzzle_configs").upsert(
+    { stage_id: stageId, ...config },
+    { onConflict: "stage_id" }
+  );
+  await db.from("puzzle_pieces").delete().eq("stage_id", stageId);
+  if (pieces.length) {
+    const { error } = await db.from("puzzle_pieces").insert(
+      pieces.map(piece => ({ stage_id: stageId, ...piece }))
+    );
+    if (error) throw error;
+  }
+  return { config: await getPuzzleConfig(db, stageId), pieceCount: pieces.length };
+}
+
+// ---------------------------------------------------------------------------
+// Rooms
+// ---------------------------------------------------------------------------
+
+export async function listRooms(db: Db, hostId?: string) {
+  let query = db.from("game_rooms").select("*, stories(title)");
+  if (hostId) query = query.eq("host_id", hostId);
+  const rows = await unwrap<(RoomRow & { stories: { title: string } | null })[]>(
+    query.order("updated_at", { ascending: false })
+  );
+
+  return Promise.all(
+    rows.map(async row => {
+      const [players, teams] = await Promise.all([
+        db.from("room_players").select("*", { count: "exact", head: true }).eq("room_id", row.id).neq("status", "removed"),
+        db.from("room_teams").select("*", { count: "exact", head: true }).eq("room_id", row.id),
+      ]);
+      return {
+        ...roomDto(row, row.stories?.title ?? null),
+        storyTitle: row.stories?.title ?? null,
+        playerCount: players.count ?? 0,
+        teamCount: teams.count ?? 0,
+      };
+    })
+  );
+}
+
+export async function getRoomByCode(db: Db, code: string) {
+  const row = await unwrap<(RoomRow & { stories: { title: string } | null }) | null>(
+    db
+      .from("game_rooms")
+      .select("*, stories(title)")
+      .eq("code", code.trim().toUpperCase())
+      .maybeSingle()
+  );
+  return row;
+}
+
+export async function getRoomById(db: Db, roomId: number) {
+  return unwrap<RoomRow | null>(db.from("game_rooms").select("*").eq("id", roomId).maybeSingle());
+}
+
+export async function getLobby(db: Db, roomId: number) {
+  const room = await unwrap<(RoomRow & { stories: { title: string } | null }) | null>(
+    db.from("game_rooms").select("*, stories(title)").eq("id", roomId).maybeSingle()
+  );
+  if (!room) return null;
+
+  const [teams, players] = await Promise.all([
+    unwrap<TeamRow[]>(db.from("room_teams").select("*").eq("room_id", roomId).order("id")),
+    unwrap<PlayerRow[]>(
+      db.from("room_players").select("*").eq("room_id", roomId).neq("status", "removed").order("joined_at")
+    ),
+  ]);
+
+  return {
+    room: roomDto(room, room.stories?.title ?? null),
+    storyTitle: room.stories?.title ?? null,
+    teams: teams.map(teamDto),
+    players: players.map(playerDto),
+  };
+}
+
+export type RoomCreateInput = {
+  code: string;
+  name: string;
+  description: string | null;
+  storyId: number;
+  hostId: string;
+  passwordHash: string | null;
+  teamCount: number;
+  playersPerTeam: number;
+  countdownSeconds: number;
+  correctPoints: number;
+  wrongPenalty: number;
+  completionBonus: number;
+};
+
+export async function createRoom(
+  db: Db,
+  input: RoomCreateInput,
+  teams: { name: string; color: string; maxPlayers: number }[]
+) {
+  const room = await unwrap<{ id: number }>(
+    db
+      .from("game_rooms")
+      .insert({
+        code: input.code,
+        name: input.name,
+        description: input.description,
+        story_id: input.storyId,
+        host_id: input.hostId,
+        password_hash: input.passwordHash,
+        status: "open",
+        max_players: input.teamCount * input.playersPerTeam,
+        team_count: input.teamCount,
+        players_per_team: input.playersPerTeam,
+        countdown_seconds: input.countdownSeconds,
+        correct_points: input.correctPoints,
+        wrong_penalty: input.wrongPenalty,
+        completion_bonus: input.completionBonus,
+      })
+      .select("id")
+      .single()
+  );
+
+  const { error } = await db.from("room_teams").insert(
+    teams.map(team => ({
+      room_id: room.id,
+      name: team.name,
+      color: team.color,
+      max_players: team.maxPlayers,
+      status: "waiting",
+    }))
+  );
+  if (error) throw error;
+  return Number(room.id);
+}
+
+export async function updateRoom(db: Db, roomId: number, patch: Record<string, unknown>) {
+  await unwrap(db.from("game_rooms").update(patch).eq("id", roomId).select("id"));
+}
+
+export async function getPlayer(db: Db, playerId: number) {
+  return unwrap<PlayerRow | null>(db.from("room_players").select("*").eq("id", playerId).maybeSingle());
+}
+
+export async function updatePlayer(db: Db, playerId: number, patch: Record<string, unknown>) {
+  await unwrap(db.from("room_players").update(patch).eq("id", playerId).select("id"));
+}
+
+// ---------------------------------------------------------------------------
+// Sessions, claims, scoring
+// ---------------------------------------------------------------------------
+
+export async function getSessionByRoom(db: Db, roomId: number) {
+  return unwrap<SessionRow | null>(
+    db.from("game_sessions").select("*").eq("room_id", roomId).maybeSingle()
+  );
+}
+
+export async function getTeamProgress(db: Db, sessionId: number, teamId: number) {
+  const row = await unwrap<(ProgressRow & { story_stages: StageRow | null }) | null>(
+    db
+      .from("team_stage_progress")
+      .select("*, story_stages(*)")
+      .eq("session_id", sessionId)
+      .eq("team_id", teamId)
+      .neq("status", "completed")
+      .order("stage_id")
+      .limit(1)
+      .maybeSingle()
+  );
+  if (!row || !row.story_stages) return null;
+  return progressDto(row, row.story_stages);
+}
+
+export async function listTeamProgress(db: Db, sessionId: number) {
+  const rows = await unwrap<(ProgressRow & { story_stages: StageRow | null })[]>(
+    db
+      .from("team_stage_progress")
+      .select("*, story_stages(*)")
+      .eq("session_id", sessionId)
+      .order("team_id")
+  );
+  return rows.filter(row => row.story_stages).map(row => progressDto(row, row.story_stages!));
+}
+
+export async function listSessionClaims(db: Db, sessionId: number) {
+  const rows = await unwrap<ClaimRow[]>(
+    db.from("card_claims").select("*, cards(*)").eq("session_id", sessionId)
+  );
+  return rows.map(claimWithCard);
+}
+
+export async function listDiscoveries(db: Db, sessionId: number, teamId: number, stageId: number) {
+  return unwrap<{ id: number; piece_id: number; discovered_at: string }[]>(
+    db
+      .from("team_puzzle_discoveries")
+      .select("id, piece_id, discovered_at")
+      .eq("session_id", sessionId)
+      .eq("team_id", teamId)
+      .eq("stage_id", stageId)
+      .order("discovered_at")
+  );
+}
+
+export async function listScoreLedger(db: Db, sessionId: number) {
+  return unwrap<LedgerRow[]>(
+    db.from("score_ledger").select("*").eq("session_id", sessionId).order("id")
+  );
+}
+
+/**
+ * Port of the previous `buildLeaderboard`. Scores come from the ledger (the
+ * authoritative record), falling back to player rows for sessions created
+ * before the ledger existed.
+ */
+export async function buildLeaderboard(db: Db, roomId: number, sessionId: number) {
+  const [lobby, sessionProgress, ledger, session] = await Promise.all([
+    getLobby(db, roomId),
+    listTeamProgress(db, sessionId),
+    listScoreLedger(db, sessionId),
+    getSessionByRoom(db, roomId),
+  ]);
+  if (!lobby) return { teams: [], players: [], stages: [] };
+
+  const playerPoints = new Map<number, number>();
+  const teamPoints = new Map<number, number>();
+  const stageStats = new Map<number, { correct: number; wrong: number; points: number }>();
+  for (const player of lobby.players) playerPoints.set(player.id, 0);
+  for (const team of lobby.teams) teamPoints.set(team.id, 0);
+
+  for (const entry of ledger) {
+    if (entry.player_id) playerPoints.set(entry.player_id, (playerPoints.get(entry.player_id) ?? 0) + entry.points_delta);
+    if (entry.team_id) teamPoints.set(entry.team_id, (teamPoints.get(entry.team_id) ?? 0) + entry.points_delta);
+    if (entry.stage_id) {
+      const current = stageStats.get(entry.stage_id) ?? { correct: 0, wrong: 0, points: 0 };
+      if (entry.event_type === "correct_card") current.correct += 1;
+      if (entry.event_type === "wrong_card") current.wrong += 1;
+      current.points += entry.points_delta;
+      stageStats.set(entry.stage_id, current);
+    }
+  }
+
+  if (!ledger.length) {
+    for (const player of lobby.players) playerPoints.set(player.id, player.individualScore);
+    for (const team of lobby.teams) {
+      teamPoints.set(
+        team.id,
+        lobby.players.filter(player => player.teamId === team.id).reduce((sum, player) => sum + player.individualScore, 0)
+      );
+    }
+  }
+
+  const teamCompletion = new Map<number, string>();
+  for (const progress of sessionProgress) {
+    if (progress.status === "completed" && progress.completedAt) {
+      const current = teamCompletion.get(progress.teamId);
+      if (!current || current < progress.completedAt) teamCompletion.set(progress.teamId, progress.completedAt);
+    }
+  }
+
+  const teams = lobby.teams
+    .map(team => {
+      const completedAt = teamCompletion.get(team.id) ?? null;
+      return {
+        id: team.id,
+        name: team.name,
+        color: team.color,
+        score: teamPoints.get(team.id) ?? 0,
+        completedStages: sessionProgress.filter(p => p.teamId === team.id && p.status === "completed").length,
+        totalStages: sessionProgress.filter(p => p.teamId === team.id).length,
+        completedAt,
+        completionSeconds:
+          completedAt && session
+            ? Math.max(0, Math.round((new Date(completedAt).getTime() - new Date(session.started_at).getTime()) / 1000))
+            : null,
+        players: lobby.players.filter(player => player.teamId === team.id).length,
+      };
+    })
+    .sort((a, b) => b.score - a.score || b.completedStages - a.completedStages || a.id - b.id)
+    .map((team, index) => ({ ...team, rank: index + 1 }));
+
+  const players = lobby.players
+    .map(player => ({
+      id: player.id,
+      displayName: player.displayName,
+      teamId: player.teamId,
+      score: playerPoints.get(player.id) ?? 0,
+    }))
+    .sort((a, b) => b.score - a.score || a.id - b.id)
+    .map((player, index) => ({ ...player, rank: index + 1 }));
+
+  const seen = new Set<number>();
+  const stages = sessionProgress
+    .filter(progress => {
+      if (seen.has(progress.stageId)) return false;
+      seen.add(progress.stageId);
+      return true;
+    })
+    .map(progress => ({
+      stageId: progress.stageId,
+      stageNumber: progress.stage.stageNumber,
+      title: progress.stage.title,
+      correct: stageStats.get(progress.stageId)?.correct ?? 0,
+      wrong: stageStats.get(progress.stageId)?.wrong ?? 0,
+      points: stageStats.get(progress.stageId)?.points ?? 0,
+    }));
+
+  return { teams, players, stages, eventCount: ledger.length };
+}
+
+// ---------------------------------------------------------------------------
+// Storage
+// ---------------------------------------------------------------------------
+
+export async function uploadArtwork(db: Db, path: string, bytes: Uint8Array, contentType: string) {
+  const { error } = await db.storage.from("story-artwork").upload(path, bytes, {
+    contentType,
+    upsert: false,
+  });
+  if (error) throw error;
+  const { data } = db.storage.from("story-artwork").getPublicUrl(path);
+  return data.publicUrl;
+}

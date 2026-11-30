@@ -70,7 +70,7 @@ async function expectRejected(db, label, sql, reason) {
     failures.push(`${label} — expected rejection but the statement succeeded`);
   } catch (error) {
     const message = String(error?.message ?? error);
-    if (reason && !message.toLowerCase().includes(reason)) {
+    if (reason && !message.toLowerCase().includes(reason.toLowerCase())) {
       failures.push(`${label} — rejected for an unexpected reason: ${message}`);
       return;
     }
@@ -300,6 +300,191 @@ try {
 
   const buckets = await db.query("select id from storage.buckets order by 1");
   check("four storage buckets exist", buckets.rows.length === 4, buckets.rows.map((b) => b.id).join(", "));
+
+  // =========================================================================
+  // Atomic gameplay functions (H1 projection, H3 single scoring)
+  // =========================================================================
+  await resetRole(db);
+
+  const joined = await db.query(
+    "select public.sq_join_room('abc123', 'hash-guest-2', 'Guest Two') as result"
+  );
+  check("sq_join_room places a new player", joined.rows[0].result.rejoined === false);
+  const rejoined = await db.query(
+    "select public.sq_join_room('ABC123', 'hash-guest-2', 'Guest Two') as result"
+  );
+  check(
+    "sq_join_room is idempotent for the same guest session",
+    rejoined.rows[0].result.rejoined === true &&
+      String(rejoined.rows[0].result.playerId) === String(joined.rows[0].result.playerId)
+  );
+
+  for (let piece = 0; piece < 4; piece += 1) {
+    await db.query(
+      `insert into public.puzzle_pieces
+         (stage_id, piece_index, row_index, column_index, x_percent, y_percent, width_percent, height_percent)
+       values ($1, $2, $3, $4, 0, 0, 50, 50)`,
+      [stageId, piece, Math.floor(piece / 2), piece % 2]
+    );
+  }
+
+  const activated = await db.query("select public.sq_activate_room($1::bigint, $2::uuid) as result", [
+    roomId,
+    hostId,
+  ]);
+  const sessionId = activated.rows[0].result.sessionId;
+  check("sq_activate_room creates the session", Number(sessionId) > 0);
+  check(
+    "sq_activate_room seeds one progress row per team and stage",
+    (await count(db, `select count(*) from public.team_stage_progress where session_id = ${sessionId}`)) === 1
+  );
+
+  const drawn = await db.query("select public.sq_draw_card('ABC123', $1::bigint, $2) as result", [
+    playerRowId,
+    "hash-player",
+  ]);
+  const drawResult = drawn.rows[0].result;
+  check("sq_draw_card claims a card", Number(drawResult.claimId) > 0 && Boolean(drawResult.card?.title));
+  check("H1: draw payload has no answer", !("answer" in drawResult.card));
+  check(
+    "H1: draw payload has no educational explanation",
+    !("educational_explanation" in drawResult.card) && !("educationalExplanation" in drawResult.card)
+  );
+  await expectRejected(
+    db,
+    "a second draw for the same team is rejected",
+    `select public.sq_draw_card('ABC123', ${playerRowId}, 'hash-player')`,
+    "CLAIM_ACTIVE"
+  );
+  await expectRejected(
+    db,
+    "a draw with a wrong guest session is rejected",
+    `select public.sq_draw_card('ABC123', ${playerRowId}, 'not-the-session')`,
+    "INVALID_PLAYER_SESSION"
+  );
+
+  const claimedAt = await db.query("select public.sq_place_card($1::bigint, $2::bigint, $3) as result", [
+    drawResult.claimId,
+    playerRowId,
+    "hash-player",
+  ]);
+  const placed = claimedAt.rows[0].result;
+  check("placing the stage card is correct", placed.correct === true && placed.completed === false);
+  check("correct placement scores once", Number(placed.score) === 1);
+  check(
+    "correct placement reveals the next puzzle piece",
+    Number(placed.revealedPieces) === 1 && Number(placed.puzzlePiece?.pieceIndex) === 0
+  );
+
+  const replay = await db.query("select public.sq_place_card($1::bigint, $2::bigint, $3) as result", [
+    drawResult.claimId,
+    playerRowId,
+    "hash-player",
+  ]);
+  check("H3: replaying a placement is idempotent", replay.rows[0].result.alreadyProcessed === true);
+  check(
+    "H3: a duplicate placement does not score twice",
+    Number(replay.rows[0].result.score) === 1 &&
+      (await count(
+        db,
+        `select count(*) from public.score_ledger where session_id = ${sessionId} and event_type = 'correct_card'`
+      )) === 1
+  );
+  check(
+    "H3: a duplicate placement does not reveal a second piece",
+    (await count(
+      db,
+      `select count(*) from public.team_puzzle_discoveries where session_id = ${sessionId}`
+    )) === 1
+  );
+
+  // A distractor on the active stage must be scored as wrong.
+  const distractor = await db.query(
+    `insert into public.cards (story_id, stage_id, title, body, is_distractor, answer, educational_explanation)
+     values ($1, $2, 'Distractor', 'Body', true, 'Grace', 'Grace alone saves.') returning id`,
+    [storyId, stageId]
+  );
+  const wrongClaim = await db.query(
+    `insert into public.card_claims (session_id, card_id, team_id, player_id, status, active_card_key, active_team_key)
+     values ($1, $2, $3, $4, 'claimed', 'probe-card', 'probe-team') returning id`,
+    [sessionId, distractor.rows[0].id, teamId, playerRowId]
+  );
+  const wrong = await db.query("select public.sq_place_card($1::bigint, $2::bigint, $3) as result", [
+    wrongClaim.rows[0].id,
+    playerRowId,
+    "hash-player",
+  ]);
+  check("a distractor placement is scored as wrong", wrong.rows[0].result.correct === false);
+  check(
+    "a wrong placement subtracts the penalty but never goes negative",
+    Number(wrong.rows[0].result.score) === 0
+  );
+
+  // Authorised reveal: the answer is only returned by the submit call, and a
+  // distractor with matching text must not score.
+  const distractorClaim = await db.query(
+    `insert into public.card_claims (session_id, card_id, team_id, player_id, status, active_card_key, active_team_key)
+     values ($1, $2, $3, $4, 'claimed', 'reveal-card', 'reveal-team') returning id`,
+    [sessionId, distractor.rows[0].id, teamId, playerRowId]
+  );
+  const distractorSubmit = await db.query(
+    "select public.sq_submit_answer($1::bigint, $2::bigint, $3, $4) as result",
+    [distractorClaim.rows[0].id, playerRowId, "hash-player", "grace"]
+  );
+  check(
+    "a distractor is never scored as correct, even with matching answer text",
+    distractorSubmit.rows[0].result.correct === false
+  );
+  check(
+    "authorised answer submission reveals the stored answer",
+    distractorSubmit.rows[0].result.expectedAnswer === "Grace" &&
+      distractorSubmit.rows[0].result.educationalExplanation === "Grace alone saves."
+  );
+
+  const answerable = await db.query(
+    `insert into public.cards (story_id, stage_id, title, body, answer, educational_explanation)
+     values ($1, $2, 'Answerable', 'Body', 'Grace', 'Grace alone saves.') returning id`,
+    [storyId, stageId]
+  );
+  const answerClaim = await db.query(
+    `insert into public.card_claims (session_id, card_id, team_id, player_id, status, active_card_key, active_team_key)
+     values ($1, $2, $3, $4, 'claimed', 'answer-card', 'answer-team') returning id`,
+    [sessionId, answerable.rows[0].id, teamId, playerRowId]
+  );
+  const submitted = await db.query(
+    "select public.sq_submit_answer($1::bigint, $2::bigint, $3, $4) as result",
+    [answerClaim.rows[0].id, playerRowId, "hash-player", "grace"]
+  );
+  check(
+    "a case-insensitive correct answer is accepted and scored",
+    submitted.rows[0].result.correct === true && Number(submitted.rows[0].result.score) === 1
+  );
+  const resubmitted = await db.query(
+    "select public.sq_submit_answer($1::bigint, $2::bigint, $3, $4) as result",
+    [answerClaim.rows[0].id, playerRowId, "hash-player", "grace"]
+  );
+  check(
+    "H3: resubmitting the same answer does not score again",
+    resubmitted.rows[0].result.alreadyProcessed === true &&
+      Number(resubmitted.rows[0].result.score) === 1
+  );
+
+  // H3 across stage completion: once a stage is finished no team has an
+  // "active stage", so a late retry must still resolve idempotently instead of
+  // failing (or, worse, scoring again).
+  await db.exec(`
+    update public.team_stage_progress
+    set revealed_pieces = total_pieces, status = 'completed', completed_at = now()
+    where session_id = ${sessionId}
+  `);
+  const replayAfterCompletion = await db.query(
+    "select public.sq_place_card($1::bigint, $2::bigint, $3) as result",
+    [drawResult.claimId, playerRowId, "hash-player"]
+  );
+  check(
+    "H3: a replay after the stage completed is still idempotent",
+    replayAfterCompletion.rows[0].result.alreadyProcessed === true
+  );
 
   await resetRole(db);
 } finally {

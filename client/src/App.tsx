@@ -9,12 +9,14 @@ import ContentStudio from "./pages/ContentStudio";
 import RoomStudio from "./pages/RoomStudio";
 import JoinRoom from "./pages/JoinRoom";
 import GameBoard from "./pages/GameBoard";
+import Login from "./pages/Login";
 
 function Router() {
   return (
     <Switch>
       <Route path="/" component={Home} />
       <Route path="/workspace" component={Home} />
+      <Route path="/login" component={Login} />
       <Route path="/workspace/content" component={ContentStudio} />
       <Route path="/workspace/rooms" component={RoomStudio} />
       <Route path="/join/:code" component={JoinRoom} />

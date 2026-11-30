@@ -1,0 +1,1216 @@
+// The StoryQuest Worker API.
+//
+// This router replaces `server/routers.ts` (Express + MySQL + Manus auth) while
+// keeping the same tRPC procedure names and payload shapes, so the existing
+// React screens run unchanged against the new backend.
+//
+// Layer responsibilities:
+//   * zod           — input validation
+//   * repo.ts       — SQL, always through DTO serialisers
+//   * supabase.rpc  — every authoritative game mutation (atomic, H3)
+//   * this file     — authorisation, error mapping, orchestration
+
+import { TRPCError, initTRPC } from "@trpc/server";
+import superjson from "superjson";
+import { z } from "zod";
+import type { Db } from "./repo";
+import type { AuthUser } from "./auth";
+import {
+  ROLE_DIRECTORY,
+  buildLeaderboard,
+  createCardRow,
+  createRoom,
+  createStageRow,
+  createStoryRow,
+  deleteCardRow,
+  deleteStageRow,
+  foundationStats,
+  getLobby,
+  getPlayableStory,
+  getPlayer,
+  getPuzzleConfig,
+  getRoomByCode,
+  getRoomById,
+  getSessionByRoom,
+  getStoryWorkspace,
+  getTeamProgress,
+  listDiscoveries,
+  listPuzzlePieces,
+  listRooms,
+  listSessionClaims,
+  listStories,
+  recordAuditEvent,
+  savePuzzleConfig,
+  updateCardRow,
+  updatePlayer,
+  updateRoom,
+  updateStageRow,
+  updateStoryRow,
+  uploadArtwork,
+} from "./repo";
+import { buildGridPuzzlePieces, validateStoryForPublishing } from "./validation";
+import { hasRole } from "./auth";
+import { publicCard, publicStage, publicStory } from "./dto";
+import { DbError, toDbError } from "./supabase";
+
+export type Context = {
+  db: Db;
+  user: AuthUser | null;
+};
+
+const t = initTRPC.context<Context>().create({ transformer: superjson });
+
+export const router = t.router;
+export const publicProcedure = t.procedure;
+
+const requireUser = t.middleware(({ ctx, next }) => {
+  if (!ctx.user) {
+    throw new TRPCError({ code: "UNAUTHORIZED", message: "Please login (10001)" });
+  }
+  return next({ ctx: { ...ctx, user: ctx.user } });
+});
+
+export const protectedProcedure = t.procedure.use(requireUser);
+
+function roleProcedure(...allowed: AuthUser["role"][]) {
+  return t.procedure.use(({ ctx, next }) => {
+    if (!ctx.user) throw new TRPCError({ code: "UNAUTHORIZED", message: "Please login (10001)" });
+    if (!hasRole(ctx.user, ...allowed)) {
+      throw new TRPCError({ code: "FORBIDDEN", message: "You do not have required permission (10002)" });
+    }
+    return next({ ctx: { ...ctx, user: ctx.user } });
+  });
+}
+
+export const adminProcedure = roleProcedure("super_admin", "content_admin");
+const hostProcedure = roleProcedure("super_admin", "game_host");
+
+// ---------------------------------------------------------------------------
+// Error mapping: SQL RPC codes → tRPC codes
+// ---------------------------------------------------------------------------
+
+const NOT_FOUND_CODES = new Set(["ROOM_NOT_FOUND", "CLAIM_NOT_FOUND", "STORY_NOT_FOUND"]);
+const FORBIDDEN_CODES = new Set([
+  "ROOM_PASSWORD",
+  "CLAIM_FORBIDDEN",
+  "INVALID_PLAYER_SESSION",
+  "ROOM_FORBIDDEN",
+  "P0001_FORBIDDEN",
+]);
+const CONFLICT_CODES = new Set([
+  "ROOM_FULL",
+  "NO_SEAT",
+  "CLAIM_ACTIVE",
+  "DECK_EMPTY",
+  "CLAIM_RESOLVED",
+  "PUZZLE_COMPLETE",
+  "TEAM_COMPLETED",
+  "ROOM_CLOSED",
+]);
+
+/** Wraps a handler so database/SQL failures become typed tRPC errors. */
+function fail(error: unknown): never {
+  if (error instanceof TRPCError) throw error;
+  const dbError = error instanceof DbError ? error : null;
+  const code = dbError?.code ?? "INTERNAL_SERVER_ERROR";
+  const message = dbError?.message ?? (error as Error)?.message ?? "Unexpected server error";
+
+  if (NOT_FOUND_CODES.has(code)) throw new TRPCError({ code: "NOT_FOUND", message });
+  if (FORBIDDEN_CODES.has(code)) throw new TRPCError({ code: "FORBIDDEN", message });
+  if (CONFLICT_CODES.has(code)) throw new TRPCError({ code: "CONFLICT", message });
+  if (
+    code === "GAME_NOT_ACTIVE" ||
+    code === "NO_ACTIVE_STAGE" ||
+    code === "STORY_NOT_PLAYABLE" ||
+    code === "NO_TEAM" ||
+    code === "BAD_REQUEST"
+  ) {
+    throw new TRPCError({ code: "BAD_REQUEST", message });
+  }
+  console.error("[worker] unhandled error", code, message);
+  throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message });
+}
+
+async function rpc<T>(db: Db, name: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    const { data, error } = await db.rpc(name, args);
+    // PostgreSQL raises `P0001` with a `CODE: message` prefix; toDbError turns
+    // that into a stable machine code the router can map to a tRPC error.
+    if (error) throw toDbError(error);
+    return data as T;
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Shared input schemas
+// ---------------------------------------------------------------------------
+
+const roomCodeInput = z.object({ code: z.string().trim().min(4).max(16) });
+const guestInput = z.object({
+  guestSession: z.string().trim().min(16).max(200),
+  displayName: z.string().trim().min(2).max(120),
+});
+const playerSessionInput = roomCodeInput.extend({
+  playerId: z.number().int().positive(),
+  guestSession: z.string().trim().min(16).max(200),
+});
+
+const nullableText = (value?: string | null) => {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : null;
+};
+
+const storyInput = z.object({
+  title: z.string().trim().min(2).max(220),
+  subtitle: z.string().trim().max(320).nullable().optional(),
+  description: z.string().trim().max(10000).nullable().optional(),
+  category: z.string().trim().max(80).nullable().optional(),
+  educationalObjective: z.string().trim().max(10000).nullable().optional(),
+  storyLanguage: z.string().trim().min(2).max(12).default("ar"),
+  coverImageUrl: z.string().trim().max(1024).nullable().optional(),
+});
+
+const stageInput = z.object({
+  storyId: z.number().int().positive(),
+  stageNumber: z.number().int().positive().optional(),
+  title: z.string().trim().min(2).max(220),
+  subtitle: z.string().trim().max(320).nullable().optional(),
+  description: z.string().trim().max(10000).nullable().optional(),
+  hint: z.string().trim().max(5000).nullable().optional(),
+  educationalExplanation: z.string().trim().max(10000).nullable().optional(),
+  learningObjective: z.string().trim().max(10000).nullable().optional(),
+  imageUrl: z.string().trim().max(1024).nullable().optional(),
+  blurredImageUrl: z.string().trim().max(1024).nullable().optional(),
+});
+
+const cardInput = z.object({
+  storyId: z.number().int().positive(),
+  stageId: z.number().int().positive().nullable().optional(),
+  title: z.string().trim().min(2).max(220),
+  body: z.string().trim().min(2).max(10000),
+  detail: z.string().trim().max(10000).nullable().optional(),
+  cardType: z
+    .enum([
+      "information",
+      "character",
+      "event",
+      "location",
+      "verse",
+      "question",
+      "context",
+      "evidence",
+      "challenge",
+      "distractor",
+    ])
+    .default("information"),
+  difficulty: z.enum(["easy", "medium", "hard"]).default("medium"),
+  isDistractor: z.boolean().default(false),
+  educationalExplanation: z.string().trim().max(10000).nullable().optional(),
+  biblicalReference: z.string().trim().max(220).nullable().optional(),
+  question: z.string().trim().max(5000).nullable().optional(),
+  answer: z.string().trim().max(5000).nullable().optional(),
+  active: z.boolean().default(true),
+});
+
+const roomCreateInput = z.object({
+  name: z.string().trim().min(2).max(180),
+  description: z.string().trim().max(5000).nullable().optional(),
+  storyId: z.number().int().positive(),
+  password: z.string().trim().min(4).max(120).nullable().optional(),
+  teamCount: z.number().int().min(2).max(12),
+  playersPerTeam: z.number().int().min(1).max(20),
+  countdownSeconds: z.number().int().min(3).max(30).default(3),
+  correctPoints: z.number().int().min(0).max(100).default(1),
+  wrongPenalty: z.number().int().min(0).max(100).default(1),
+  completionBonus: z.number().int().min(0).max(500).default(10),
+});
+
+const TEAM_COLORS = ["gold", "teal", "blue", "coral", "purple", "green", "orange", "pink", "indigo", "lime", "cyan", "rose"];
+const TEAM_NAMES = [
+  "الفريق الذهبي",
+  "الفريق الفيروزي",
+  "الفريق الأزرق",
+  "الفريق المرجاني",
+  "الفريق البنفسجي",
+  "الفريق الأخضر",
+  "الفريق البرتقالي",
+  "الفريق الوردي",
+  "الفريق النيلي",
+  "الفريق الليموني",
+  "الفريق السماوي",
+  "الفريق الوردي الداكن",
+];
+
+async function assertStoryExists(db: Db, storyId: number) {
+  const workspace = await getStoryWorkspace(db, storyId);
+  if (!workspace) throw new TRPCError({ code: "NOT_FOUND", message: "Story not found" });
+  return workspace;
+}
+
+function canManageRoom(user: AuthUser, roomHostId: string) {
+  return user.role === "super_admin" || (user.role === "game_host" && user.id === roomHostId);
+}
+
+async function sha256(value: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest))
+    .map(byte => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+const makeRoomCode = () => Math.random().toString(36).slice(2, 8).toUpperCase();
+
+// ---------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------
+
+export const appRouter = router({
+  system: router({
+    health: publicProcedure.query(() => ({ ok: true, backend: "cloudflare-worker", database: "supabase" })),
+  }),
+
+  auth: router({
+    me: publicProcedure.query(({ ctx }) => ctx.user),
+    logout: publicProcedure.mutation(async ({ ctx }) => {
+      // Supabase sessions live in the browser; the server has no cookie to clear.
+      if (ctx.user) {
+        await ctx.db
+          .from("profiles")
+          .update({ last_signed_in: new Date().toISOString() })
+          .eq("id", ctx.user.id);
+      }
+      return { success: true } as const;
+    }),
+  }),
+
+  foundation: router({
+    bootstrap: protectedProcedure.query(async ({ ctx }) => {
+      try {
+        const canManageContent = hasRole(ctx.user, "super_admin", "content_admin");
+        const canManageRooms = hasRole(ctx.user, "super_admin", "game_host");
+        const canManageUsers = ctx.user.role === "super_admin";
+        const stats = canManageContent || canManageRooms ? await foundationStats(ctx.db) : null;
+        return {
+          user: ctx.user,
+          permissions: { canManageContent, canManageRooms, canManageUsers, canPlay: true },
+          stats,
+          roles: ROLE_DIRECTORY,
+        };
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+    roleDirectory: protectedProcedure.query(() => ROLE_DIRECTORY),
+    stats: adminProcedure.query(async ({ ctx }) => {
+      try {
+        return await foundationStats(ctx.db);
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+    contentAccess: roleProcedure("super_admin", "content_admin").query(() => ({
+      allowed: true,
+      nextRoute: "/workspace/content",
+    })),
+  }),
+
+  content: router({
+    listStories: adminProcedure.query(async ({ ctx }) => {
+      try {
+        return await listStories(ctx.db);
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    getStory: adminProcedure
+      .input(z.object({ id: z.number().int().positive() }))
+      .query(async ({ ctx, input }) => {
+        try {
+          return await assertStoryExists(ctx.db, input.id);
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    validateStory: adminProcedure
+      .input(z.object({ id: z.number().int().positive(), target: z.enum(["approved", "published"]) }))
+      .query(async ({ ctx, input }) => {
+        try {
+          const workspace = await assertStoryExists(ctx.db, input.id);
+          return validateStoryForPublishing(
+            {
+              stages: workspace.stages,
+              cards: workspace.cards.map(card => ({
+                id: card.id,
+                title: card.title,
+                stageId: card.stageId,
+                active: card.active,
+                isDistractor: card.isDistractor,
+                cardType: card.cardType,
+              })),
+            },
+            workspace.puzzleConfigs,
+            input.target
+          );
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    uploadImage: adminProcedure
+      .input(
+        z.object({
+          fileName: z.string().trim().min(1).max(180),
+          contentType: z.enum(["image/jpeg", "image/png", "image/webp", "image/gif"]),
+          dataBase64: z.string().min(1).max(14_000_000),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const bytes = Uint8Array.from(atob(input.dataBase64), character => character.charCodeAt(0));
+          if (bytes.length < 1 || bytes.length > 10 * 1024 * 1024) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "حجم الصورة يجب أن يكون بين 1 بايت و10 ميجابايت.",
+            });
+          }
+          const extension = input.fileName.toLowerCase().match(/\.(jpe?g|png|webp|gif)$/)?.[1] ?? "bin";
+          const path = `content/${Date.now()}-${crypto.randomUUID()}.${extension}`;
+          return { url: await uploadArtwork(ctx.db, path, bytes, input.contentType) };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    createStory: adminProcedure.input(storyInput).mutation(async ({ ctx, input }) => {
+      try {
+        const slugBase = input.title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "");
+        const id = await createStoryRow(ctx.db, {
+          slug: `${slugBase || "story"}-${Date.now().toString(36)}`,
+          title: input.title,
+          subtitle: nullableText(input.subtitle),
+          description: nullableText(input.description),
+          category: nullableText(input.category),
+          educational_objective: nullableText(input.educationalObjective),
+          story_language: input.storyLanguage,
+          cover_image_path: nullableText(input.coverImageUrl),
+          status: "draft",
+          version: 1,
+          created_by: ctx.user.id,
+        });
+        await recordAuditEvent(ctx.db, {
+          actorId: ctx.user.id,
+          action: "story.created",
+          entityType: "story",
+          entityId: String(id),
+        });
+        return { id };
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    updateStory: adminProcedure
+      .input(
+        storyInput.partial().extend({
+          id: z.number().int().positive(),
+          status: z.enum(["draft", "under_review", "approved", "published", "archived"]).optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const current = await assertStoryExists(ctx.db, input.id);
+          if (input.status && current.story.status !== input.status) {
+            if (input.status === "archived" && ctx.user.role !== "super_admin") {
+              throw new TRPCError({ code: "FORBIDDEN", message: "Only super administrators can archive stories" });
+            }
+            if (!["draft", "under_review"].includes(input.status) && ctx.user.role !== "super_admin") {
+              throw new TRPCError({
+                code: "FORBIDDEN",
+                message: "Only super administrators can approve or publish stories",
+              });
+            }
+            if (input.status === "approved" || input.status === "published") {
+              const validation = validateStoryForPublishing(
+                {
+                  stages: current.stages,
+                  cards: current.cards.map(card => ({
+                    id: card.id,
+                    title: card.title,
+                    stageId: card.stageId,
+                    active: card.active,
+                    isDistractor: card.isDistractor,
+                    cardType: card.cardType,
+                  })),
+                },
+                current.puzzleConfigs,
+                input.status
+              );
+              if (!validation.valid) {
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message: validation.issues.slice(0, 4).map(issue => issue.message).join(" "),
+                });
+              }
+            }
+          }
+
+          const { id, status, ...values } = input;
+          const patch: Record<string, unknown> = {};
+          if (values.title !== undefined) patch.title = values.title;
+          if (values.subtitle !== undefined) patch.subtitle = nullableText(values.subtitle);
+          if (values.description !== undefined) patch.description = nullableText(values.description);
+          if (values.category !== undefined) patch.category = nullableText(values.category);
+          if (values.educationalObjective !== undefined) {
+            patch.educational_objective = nullableText(values.educationalObjective);
+          }
+          if (values.storyLanguage !== undefined) patch.story_language = values.storyLanguage;
+          if (values.coverImageUrl !== undefined) patch.cover_image_path = nullableText(values.coverImageUrl);
+          if (status !== undefined) patch.status = status;
+
+          if (Object.keys(patch).length) await updateStoryRow(ctx.db, id, patch);
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: status ? `story.status.${status}` : "story.updated",
+            entityType: "story",
+            entityId: String(id),
+          });
+          return { success: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    archiveStory: roleProcedure("super_admin")
+      .input(z.object({ id: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          await assertStoryExists(ctx.db, input.id);
+          await updateStoryRow(ctx.db, input.id, { status: "archived" });
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "story.archived",
+            entityType: "story",
+            entityId: String(input.id),
+          });
+          return { success: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    createStage: adminProcedure.input(stageInput).mutation(async ({ ctx, input }) => {
+      try {
+        const current = await assertStoryExists(ctx.db, input.storyId);
+        const stageNumber = input.stageNumber ?? current.stages.length + 1;
+        if (current.stages.some(stage => stage.stageNumber === stageNumber)) {
+          throw new TRPCError({ code: "CONFLICT", message: "Stage number already exists in this story" });
+        }
+        const id = await createStageRow(ctx.db, {
+          story_id: input.storyId,
+          stage_number: stageNumber,
+          title: input.title,
+          subtitle: nullableText(input.subtitle),
+          description: nullableText(input.description),
+          hint: nullableText(input.hint),
+          educational_explanation: nullableText(input.educationalExplanation),
+          learning_objective: nullableText(input.learningObjective),
+          image_path: nullableText(input.imageUrl),
+          blurred_image_path: nullableText(input.blurredImageUrl),
+        });
+        await recordAuditEvent(ctx.db, {
+          actorId: ctx.user.id,
+          action: "stage.created",
+          entityType: "stage",
+          entityId: String(id),
+          metadata: { storyId: input.storyId },
+        });
+        return { id };
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    updateStage: adminProcedure
+      .input(stageInput.partial().extend({ id: z.number().int().positive(), storyId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const current = await assertStoryExists(ctx.db, input.storyId);
+          if (!current.stages.some(stage => stage.id === input.id)) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Stage not found in this story" });
+          }
+          if (
+            input.stageNumber &&
+            current.stages.some(stage => stage.id !== input.id && stage.stageNumber === input.stageNumber)
+          ) {
+            throw new TRPCError({ code: "CONFLICT", message: "Stage number already exists in this story" });
+          }
+          const patch: Record<string, unknown> = {};
+          if (input.stageNumber !== undefined) patch.stage_number = input.stageNumber;
+          if (input.title !== undefined) patch.title = input.title;
+          if (input.subtitle !== undefined) patch.subtitle = nullableText(input.subtitle);
+          if (input.description !== undefined) patch.description = nullableText(input.description);
+          if (input.hint !== undefined) patch.hint = nullableText(input.hint);
+          if (input.educationalExplanation !== undefined) {
+            patch.educational_explanation = nullableText(input.educationalExplanation);
+          }
+          if (input.learningObjective !== undefined) patch.learning_objective = nullableText(input.learningObjective);
+          if (input.imageUrl !== undefined) patch.image_path = nullableText(input.imageUrl);
+          if (input.blurredImageUrl !== undefined) patch.blurred_image_path = nullableText(input.blurredImageUrl);
+          if (Object.keys(patch).length) await updateStageRow(ctx.db, input.id, patch);
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "stage.updated",
+            entityType: "stage",
+            entityId: String(input.id),
+          });
+          return { success: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    deleteStage: adminProcedure
+      .input(z.object({ storyId: z.number().int().positive(), id: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const current = await assertStoryExists(ctx.db, input.storyId);
+          if (!current.stages.some(stage => stage.id === input.id)) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Stage not found in this story" });
+          }
+          await deleteStageRow(ctx.db, input.id);
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "stage.deleted",
+            entityType: "stage",
+            entityId: String(input.id),
+          });
+          return { success: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    getPuzzleConfig: adminProcedure
+      .input(z.object({ storyId: z.number().int().positive(), stageId: z.number().int().positive() }))
+      .query(async ({ ctx, input }) => {
+        try {
+          const workspace = await assertStoryExists(ctx.db, input.storyId);
+          if (!workspace.stages.some(stage => stage.id === input.stageId)) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Stage not found in this story" });
+          }
+          const [config, pieces] = await Promise.all([
+            getPuzzleConfig(ctx.db, input.stageId),
+            listPuzzlePieces(ctx.db, input.stageId),
+          ]);
+          return { config, pieces };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    savePuzzleConfig: adminProcedure
+      .input(
+        z.object({
+          storyId: z.number().int().positive(),
+          stageId: z.number().int().positive(),
+          rows: z.number().int().min(1).max(20),
+          columns: z.number().int().min(1).max(20),
+          totalPieces: z.number().int().min(1).max(400),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const workspace = await assertStoryExists(ctx.db, input.storyId);
+          if (!workspace.stages.some(stage => stage.id === input.stageId)) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Stage not found in this story" });
+          }
+          if (input.totalPieces !== input.rows * input.columns) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "عدد القطع يجب أن يساوي حاصل ضرب الصفوف في الأعمدة",
+            });
+          }
+          const pieces = buildGridPuzzlePieces(input.stageId, input);
+          const result = await savePuzzleConfig(
+            ctx.db,
+            input.stageId,
+            {
+              puzzle_type: "grid",
+              grid_rows: input.rows,
+              grid_columns: input.columns,
+              total_pieces: input.totalPieces,
+              reveal_strategy: "one_per_correct_card",
+              difficulty: "medium",
+              aspect_ratio: "16:9",
+              focal_point_x: 50,
+              focal_point_y: 50,
+            },
+            pieces
+          );
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "stage.puzzle_configured",
+            entityType: "stage",
+            entityId: String(input.stageId),
+            metadata: { storyId: input.storyId, pieceCount: pieces.length },
+          });
+          return result;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    createCard: adminProcedure.input(cardInput).mutation(async ({ ctx, input }) => {
+      try {
+        const current = await assertStoryExists(ctx.db, input.storyId);
+        if (input.stageId && !current.stages.some(stage => stage.id === input.stageId)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Card stage must belong to the selected story",
+          });
+        }
+        const id = await createCardRow(ctx.db, {
+          story_id: input.storyId,
+          stage_id: input.stageId ?? null,
+          title: input.title,
+          body: input.body,
+          detail: nullableText(input.detail),
+          card_type: input.cardType,
+          difficulty: input.difficulty,
+          is_distractor: input.isDistractor,
+          educational_explanation: nullableText(input.educationalExplanation),
+          biblical_reference: nullableText(input.biblicalReference),
+          question: nullableText(input.question),
+          answer: nullableText(input.answer),
+          active: input.active,
+        });
+        await recordAuditEvent(ctx.db, {
+          actorId: ctx.user.id,
+          action: "card.created",
+          entityType: "card",
+          entityId: String(id),
+          metadata: { storyId: input.storyId },
+        });
+        return { id };
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    updateCard: adminProcedure
+      .input(cardInput.partial().extend({ id: z.number().int().positive(), storyId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const current = await assertStoryExists(ctx.db, input.storyId);
+          if (!current.cards.some(card => card.id === input.id)) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Card not found in this story" });
+          }
+          if (input.stageId && !current.stages.some(stage => stage.id === input.stageId)) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Card stage must belong to the selected story",
+            });
+          }
+          const patch: Record<string, unknown> = {};
+          if (input.stageId !== undefined) patch.stage_id = input.stageId;
+          if (input.title !== undefined) patch.title = input.title;
+          if (input.body !== undefined) patch.body = input.body;
+          if (input.detail !== undefined) patch.detail = nullableText(input.detail);
+          if (input.cardType !== undefined) patch.card_type = input.cardType;
+          if (input.difficulty !== undefined) patch.difficulty = input.difficulty;
+          if (input.isDistractor !== undefined) patch.is_distractor = input.isDistractor;
+          if (input.educationalExplanation !== undefined) {
+            patch.educational_explanation = nullableText(input.educationalExplanation);
+          }
+          if (input.biblicalReference !== undefined) {
+            patch.biblical_reference = nullableText(input.biblicalReference);
+          }
+          if (input.question !== undefined) patch.question = nullableText(input.question);
+          if (input.answer !== undefined) patch.answer = nullableText(input.answer);
+          if (input.active !== undefined) patch.active = input.active;
+          if (Object.keys(patch).length) await updateCardRow(ctx.db, input.id, patch);
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "card.updated",
+            entityType: "card",
+            entityId: String(input.id),
+          });
+          return { success: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    deleteCard: adminProcedure
+      .input(z.object({ storyId: z.number().int().positive(), id: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const current = await assertStoryExists(ctx.db, input.storyId);
+          if (!current.cards.some(card => card.id === input.id)) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Card not found in this story" });
+          }
+          await deleteCardRow(ctx.db, input.id);
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "card.deleted",
+            entityType: "card",
+            entityId: String(input.id),
+          });
+          return { success: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+  }),
+
+  rooms: router({
+    list: hostProcedure.query(async ({ ctx }) => {
+      try {
+        return await listRooms(ctx.db, ctx.user.role === "super_admin" ? undefined : ctx.user.id);
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    getLobby: publicProcedure.input(roomCodeInput).query(async ({ ctx, input }) => {
+      try {
+        const room = await getRoomByCode(ctx.db, input.code);
+        if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+        const lobby = await getLobby(ctx.db, room.id);
+        if (!lobby) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+        return lobby;
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    create: hostProcedure.input(roomCreateInput).mutation(async ({ ctx, input }) => {
+      try {
+        const workspace = await assertStoryExists(ctx.db, input.storyId);
+        if (workspace.story.status !== "published") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Only published stories can be used for a room" });
+        }
+        const code = makeRoomCode();
+        const id = await createRoom(
+          ctx.db,
+          {
+            code,
+            name: input.name,
+            description: nullableText(input.description),
+            storyId: input.storyId,
+            hostId: ctx.user.id,
+            passwordHash: input.password ? await sha256(input.password) : null,
+            teamCount: input.teamCount,
+            playersPerTeam: input.playersPerTeam,
+            countdownSeconds: input.countdownSeconds,
+            correctPoints: input.correctPoints,
+            wrongPenalty: input.wrongPenalty,
+            completionBonus: input.completionBonus,
+          },
+          Array.from({ length: input.teamCount }, (_, index) => ({
+            name: TEAM_NAMES[index],
+            color: TEAM_COLORS[index],
+            maxPlayers: input.playersPerTeam,
+          }))
+        );
+        await recordAuditEvent(ctx.db, {
+          actorId: ctx.user.id,
+          action: "room.created",
+          entityType: "room",
+          entityId: String(id),
+          metadata: { storyId: input.storyId },
+        });
+        return { id, code };
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    updateStatus: hostProcedure
+      .input(z.object({
+        roomId: z.number().int().positive(),
+        status: z.enum(["draft", "open", "lobby", "countdown", "active", "paused", "completed", "closed"]),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const room = await getRoomById(ctx.db, input.roomId);
+          if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+          if (!canManageRoom(ctx.user, room.host_id)) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "You do not own this room" });
+          }
+          await updateRoom(ctx.db, input.roomId, { status: input.status });
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: `room.status.${input.status}`,
+            entityType: "room",
+            entityId: String(input.roomId),
+          });
+          return { success: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    join: publicProcedure
+      .input(
+        roomCodeInput
+          .merge(guestInput)
+          .extend({
+            password: z.string().trim().max(120).optional(),
+            teamId: z.number().int().positive().optional(),
+          })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const result = await rpc<{
+            playerId: number;
+            roomCode: string;
+            teamId: number | null;
+            rejoined: boolean;
+          }>(ctx.db, "sq_join_room", {
+            p_code: input.code,
+            p_guest_session_hash: await sha256(input.guestSession),
+            p_display_name: input.displayName,
+            p_password_hash: input.password ? await sha256(input.password) : null,
+            p_team_id: input.teamId ?? null,
+          });
+          return { playerId: Number(result.playerId), roomCode: result.roomCode, teamId: result.teamId };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    ready: publicProcedure
+      .input(z.object({
+        playerId: z.number().int().positive(),
+        guestSession: z.string().trim().min(16).max(200),
+        ready: z.boolean(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const player = await getPlayer(ctx.db, input.playerId);
+          if (!player || player.guest_session_hash !== (await sha256(input.guestSession)) || player.status === "removed") {
+            throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
+          }
+          await updatePlayer(ctx.db, player.id, {
+            status: input.ready ? "online" : "waiting",
+            last_seen_at: new Date().toISOString(),
+          });
+          return { success: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    start: hostProcedure
+      .input(z.object({ roomId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const room = await getRoomById(ctx.db, input.roomId);
+          if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+          if (!canManageRoom(ctx.user, room.host_id)) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "You do not own this room" });
+          }
+          const lobby = await getLobby(ctx.db, input.roomId);
+          if (!lobby) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+          if (!["open", "lobby"].includes(room.status)) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "Room cannot be started from its current state" });
+          }
+          if (!lobby.players.length || lobby.players.some(player => player.status !== "online")) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "All players must be ready before starting" });
+          }
+          if (lobby.teams.some(team => !lobby.players.some(player => player.teamId === team.id))) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "Every team needs at least one player" });
+          }
+          await updateRoom(ctx.db, input.roomId, { status: "countdown" });
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "room.started",
+            entityType: "room",
+            entityId: String(input.roomId),
+          });
+          return { countdownSeconds: room.countdown_seconds };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    activate: hostProcedure
+      .input(z.object({ roomId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const room = await getRoomById(ctx.db, input.roomId);
+          if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+          if (ctx.user.role !== "super_admin" && room.host_id !== ctx.user.id) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "You do not own this room" });
+          }
+          await rpc(ctx.db, "sq_activate_room", { p_room_id: input.roomId, p_actor: ctx.user.id });
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "room.activated",
+            entityType: "room",
+            entityId: String(input.roomId),
+          });
+          return { success: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+  }),
+
+  game: router({
+    state: publicProcedure.input(playerSessionInput).query(async ({ ctx, input }) => {
+      try {
+        const room = await getRoomByCode(ctx.db, input.code);
+        if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+        const player = await getPlayer(ctx.db, input.playerId);
+        if (
+          !player ||
+          player.room_id !== room.id ||
+          player.guest_session_hash !== (await sha256(input.guestSession)) ||
+          player.status === "removed"
+        ) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
+        }
+        const session = await getSessionByRoom(ctx.db, room.id);
+        if (!session) throw new TRPCError({ code: "BAD_REQUEST", message: "The game has not started yet" });
+
+        const story = await getPlayableStory(ctx.db, room.story_id);
+        if (!story) throw new TRPCError({ code: "NOT_FOUND", message: "Story not found" });
+
+        const progress = player.team_id ? await getTeamProgress(ctx.db, session.id, player.team_id) : null;
+        const [claims, pieces, discoveries, leaderboard, lobby] = await Promise.all([
+          listSessionClaims(ctx.db, session.id),
+          progress ? listPuzzlePieces(ctx.db, progress.stageId) : Promise.resolve([]),
+          progress && player.team_id
+            ? listDiscoveries(ctx.db, session.id, player.team_id, progress.stageId)
+            : Promise.resolve([]),
+          buildLeaderboard(ctx.db, room.id, session.id),
+          getLobby(ctx.db, room.id),
+        ]);
+
+        const placedCardIds = new Set(claims.filter(claim => claim.status === "placed").map(claim => claim.cardId));
+        const claimedCardIds = new Set(claims.filter(claim => claim.status === "claimed").map(claim => claim.cardId));
+        const deckCount = story.cards.filter(
+          card =>
+            card.active &&
+            !placedCardIds.has(card.id) &&
+            !claimedCardIds.has(card.id) &&
+            (!progress || card.stageId === null || card.stageId === progress.stageId)
+        ).length;
+
+        const activeTeamClaims = claims
+          .filter(claim => claim.status === "claimed" && claim.teamId === player.team_id && claim.card)
+          .map(claim => ({
+            id: claim.id,
+            card: claim.card!,
+            playerId: claim.playerId,
+            claimedAt: claim.claimedAt,
+          }));
+
+        const teamScore =
+          leaderboard.teams.find(team => team.id === player.team_id)?.score ??
+          (lobby?.players
+            .filter(item => item.teamId === player.team_id)
+            .reduce((sum, item) => sum + item.individualScore, 0) ?? 0);
+
+        return {
+          room: {
+            id: room.id,
+            code: room.code,
+            name: room.name,
+            status: room.status,
+            storyId: room.story_id,
+            correctPoints: room.correct_points,
+            wrongPenalty: room.wrong_penalty,
+            completionBonus: room.completion_bonus,
+          },
+          story: story.story,
+          player: {
+            id: player.id,
+            displayName: player.display_name,
+            teamId: player.team_id,
+            individualScore: player.individual_score,
+          },
+          teamScore,
+          progress,
+          puzzle: {
+            pieces,
+            discoveredPieceIds: discoveries.map(discovery => Number(discovery.piece_id)),
+            discoveredPieces: discoveries.map(discovery => ({
+              id: Number(discovery.id),
+              pieceId: Number(discovery.piece_id),
+              discoveredAt: discovery.discovered_at,
+            })),
+            discoveredCount: discoveries.length,
+            totalPieces: progress?.totalPieces ?? pieces.length,
+            completed: Boolean(progress && progress.totalPieces > 0 && progress.revealedPieces >= progress.totalPieces),
+          },
+          deckCount,
+          leaderboard,
+          activeTeamClaims,
+        };
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    leaderboard: publicProcedure.input(playerSessionInput).query(async ({ ctx, input }) => {
+      try {
+        const room = await getRoomByCode(ctx.db, input.code);
+        if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+        const player = await getPlayer(ctx.db, input.playerId);
+        if (
+          !player ||
+          player.room_id !== room.id ||
+          player.guest_session_hash !== (await sha256(input.guestSession)) ||
+          player.status === "removed"
+        ) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
+        }
+        const session = await getSessionByRoom(ctx.db, room.id);
+        if (!session) throw new TRPCError({ code: "BAD_REQUEST", message: "The game has not started yet" });
+        return await buildLeaderboard(ctx.db, room.id, session.id);
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    drawCard: publicProcedure.input(playerSessionInput).mutation(async ({ ctx, input }) => {
+      try {
+        const result = await rpc<{ claimId: number; card: Record<string, unknown> }>(ctx.db, "sq_draw_card", {
+          p_code: input.code,
+          p_player_id: input.playerId,
+          p_guest_session_hash: await sha256(input.guestSession),
+        });
+        // Belt and braces: the SQL function already projects through
+        // sq_public_card, and the DTO re-projects through PUBLIC_CARD_FIELDS.
+        return { claimId: Number(result.claimId), card: publicCard(result.card as never) };
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    returnCard: publicProcedure
+      .input(z.object({
+        claimId: z.number().int().positive(),
+        playerId: z.number().int().positive(),
+        guestSession: z.string().trim().min(16).max(200),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const player = await getPlayer(ctx.db, input.playerId);
+          if (!player || player.guest_session_hash !== (await sha256(input.guestSession))) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
+          }
+          const claim = await ctx.db
+            .from("card_claims")
+            .select("id, team_id, player_id, status")
+            .eq("id", input.claimId)
+            .maybeSingle();
+          if (claim.error) throw new DbError(claim.error.code ?? "CLAIM_ERROR", claim.error.message);
+          if (!claim.data || claim.data.team_id !== player.team_id || claim.data.status !== "claimed") {
+            throw new TRPCError({ code: "FORBIDDEN", message: "This card cannot be returned by your team" });
+          }
+          const { error } = await ctx.db
+            .from("card_claims")
+            .update({
+              status: "returned",
+              active_card_key: null,
+              active_team_key: null,
+              resolved_at: new Date().toISOString(),
+            })
+            .eq("id", input.claimId)
+            .eq("status", "claimed");
+          if (error) throw new DbError(error.code ?? "CLAIM_ERROR", error.message);
+          return { success: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    placeCard: publicProcedure
+      .input(z.object({
+        claimId: z.number().int().positive(),
+        playerId: z.number().int().positive(),
+        guestSession: z.string().trim().min(16).max(200),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const result = await rpc<{
+            alreadyProcessed: boolean;
+            correct: boolean;
+            score: number;
+            completed: boolean;
+            puzzlePiece?: unknown;
+          }>(ctx.db, "sq_place_card", {
+            p_claim_id: input.claimId,
+            p_player_id: input.playerId,
+            p_guest_session_hash: await sha256(input.guestSession),
+          });
+          return {
+            correct: result.correct,
+            score: Number(result.score),
+            completed: Boolean(result.completed),
+            puzzlePiece: result.puzzlePiece ?? null,
+          };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    /**
+     * Typed answer validation. Scores through the same atomic resolver as a
+     * placement and only then returns the stored answer + explanation, which is
+     * the authorised reveal H1 requires.
+     */
+    submitAnswer: publicProcedure
+      .input(z.object({
+        claimId: z.number().int().positive(),
+        playerId: z.number().int().positive(),
+        guestSession: z.string().trim().min(16).max(200),
+        answer: z.string().trim().min(1).max(500),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const result = await rpc<{
+            alreadyProcessed: boolean;
+            correct: boolean;
+            score: number;
+            completed: boolean;
+            expectedAnswer: string | null;
+            educationalExplanation: string | null;
+            biblicalReference: string | null;
+          }>(ctx.db, "sq_submit_answer", {
+            p_claim_id: input.claimId,
+            p_player_id: input.playerId,
+            p_guest_session_hash: await sha256(input.guestSession),
+            p_answer: input.answer,
+          });
+          return {
+            correct: result.correct,
+            score: Number(result.score),
+            completed: Boolean(result.completed),
+            alreadyProcessed: Boolean(result.alreadyProcessed),
+            answer: result.expectedAnswer ?? null,
+            educationalExplanation: result.educationalExplanation ?? null,
+            biblicalReference: result.biblicalReference ?? null,
+          };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+  }),
+});
+
+export type AppRouter = typeof appRouter;
+
+// Re-exported so the client can type check against the same DTOs.
+export { publicCard, publicStage, publicStory };

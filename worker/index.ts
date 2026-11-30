@@ -1,0 +1,192 @@
+// Cloudflare Worker entry point.
+//
+// Routes:
+//   GET  /api/health          liveness + database probe
+//   GET  /api/config          public runtime config (Supabase URL + anon key)
+//   GET  /api/config.js       same values as a script for the SPA
+//   *    /api/trpc/*          tRPC over HTTP (superjson), same contract as before
+//   GET  /api/ws/room/:code   WebSocket → RoomCoordinator Durable Object
+//   *                         static SPA assets (single-page fallback)
+//
+// The Express server is still present in `server/` during the cutover; nothing
+// here calls it.
+
+import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
+import type { DurableObjectNamespace } from "@cloudflare/workers-types";
+import { resolveUser } from "./auth";
+import { adminClient } from "./supabase";
+import { assertConfigured, publicConfig, type Env } from "./env";
+import { appRouter } from "./router";
+import { RoomCoordinator } from "./room";
+
+export { RoomCoordinator };
+
+const SECURITY_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "x-frame-options": "SAMEORIGIN",
+};
+
+function json(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...SECURITY_HEADERS, ...extra },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Rate limiting
+//
+// A fixed window per isolate. Cloudflare runs many isolates, so this is a
+// speed bump against accidental floods rather than a global quota; the Durable
+// Object and the database constraints remain the authority for game actions.
+// ---------------------------------------------------------------------------
+
+type Bucket = { count: number; resetAt: number };
+const buckets = new Map<string, Bucket>();
+
+function rateLimit(key: string, limit: number, windowMs: number): { allowed: boolean; retryAfter: number } {
+  const now = Date.now();
+  const existing = buckets.get(key);
+  if (!existing || existing.resetAt <= now) {
+    buckets.set(key, { count: 1, resetAt: now + windowMs });
+    return { allowed: true, retryAfter: 0 };
+  }
+  existing.count += 1;
+  if (existing.count > limit) {
+    return { allowed: false, retryAfter: Math.ceil((existing.resetAt - now) / 1000) };
+  }
+  return { allowed: true, retryAfter: 0 };
+}
+
+function clientKey(request: Request): string {
+  return (
+    request.headers.get("cf-connecting-ip") ??
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
+    "unknown"
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+async function health(env: Env): Promise<Response> {
+  try {
+    assertConfigured(env);
+    const { error } = await adminClient(env).from("stories").select("*", { count: "exact", head: true });
+    if (error) throw error;
+    return json({
+      status: "ok",
+      service: "storyquest-worker",
+      environment: env.ENVIRONMENT ?? "unknown",
+      database: "supabase-connected",
+      runtime: "cloudflare-workers",
+      time: new Date().toISOString(),
+    });
+  } catch (error) {
+    return json(
+      {
+        status: "degraded",
+        service: "storyquest-worker",
+        database: "unavailable",
+        error: (error as Error)?.message ?? "unknown error",
+      },
+      503
+    );
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.method === "OPTIONS" && url.pathname.startsWith("/api/")) {
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "access-control-allow-origin": env.APP_ORIGIN ?? url.origin,
+          "access-control-allow-headers": "authorization,content-type",
+          "access-control-allow-methods": "GET,POST,OPTIONS",
+          "access-control-max-age": "86400",
+        },
+      });
+    }
+
+    if (url.pathname === "/api/health") return health(env);
+
+    if (url.pathname === "/api/config") {
+      try {
+        assertConfigured(env);
+        return json(publicConfig(env));
+      } catch (error) {
+        return json({ error: (error as Error).message }, 503);
+      }
+    }
+
+    if (url.pathname === "/api/config.js") {
+      try {
+        assertConfigured(env);
+        const config = publicConfig(env);
+        return new Response(
+          `window.__STORYQUEST_CONFIG__ = ${JSON.stringify(config)};`,
+          {
+            headers: {
+              "content-type": "application/javascript; charset=utf-8",
+              "cache-control": "no-store",
+              ...SECURITY_HEADERS,
+            },
+          }
+        );
+      } catch (error) {
+        return json({ error: (error as Error).message }, 503);
+      }
+    }
+
+    if (url.pathname.startsWith("/api/trpc")) {
+      const isMutation = request.method !== "GET";
+      const limit = rateLimit(
+        `${clientKey(request)}:${isMutation ? "write" : "read"}`,
+        isMutation ? 120 : 600,
+        60_000
+      );
+      if (!limit.allowed) {
+        return json({ error: "Too many requests" }, 429, { "retry-after": String(limit.retryAfter) });
+      }
+
+      try {
+        return await fetchRequestHandler({
+          endpoint: "/api/trpc",
+          req: request,
+          router: appRouter,
+          createContext: async (): Promise<{ db: ReturnType<typeof adminClient>; user: Awaited<ReturnType<typeof resolveUser>> }> => {
+            assertConfigured(env);
+            return {
+              db: adminClient(env),
+              user: await resolveUser(request, env),
+            };
+          },
+          onError({ error, path }) {
+            if (error.code === "INTERNAL_SERVER_ERROR") {
+              console.error("[trpc] internal error", path, error.message);
+            }
+          },
+        });
+      } catch (error) {
+        console.error("[worker] trpc failure", (error as Error)?.message);
+        return json({ error: "API unavailable" }, 503);
+      }
+    }
+
+    const roomMatch = /^\/api\/ws\/room\/([A-Za-z0-9]{4,16})$/.exec(url.pathname);
+    if (roomMatch) {
+      const namespace = env.ROOM_COORDINATOR as unknown as DurableObjectNamespace;
+      const id = namespace.idFromName(roomMatch[1].toUpperCase());
+      return namespace.get(id).fetch(request);
+    }
+
+    if (url.pathname.startsWith("/api/")) {
+      return json({ error: "Not found" }, 404);
+    }
+
+    return env.ASSETS.fetch(request);
+  },
+};

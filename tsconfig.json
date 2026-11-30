@@ -1,6 +1,6 @@
 {
-  "include": ["client/src/**/*", "shared/**/*", "server/**/*"],
-  "exclude": ["node_modules", "build", "dist", "**/*.test.ts"],
+  "include": ["client/src/**/*", "shared/**/*", "server/**/*", "worker/**/*"],
+  "exclude": ["node_modules", "build", "dist", "**/*.test.ts", "worker/index.ts", "worker/room.ts"],
   "compilerOptions": {
     "target": "ES2022",
     "incremental": true,

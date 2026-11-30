@@ -1,8 +1,11 @@
 # Supabase target backend
 
-**Status: authored, executed and policy-tested, but not wired into the running
-application.** The Express/tRPC runtime still uses MySQL through Drizzle and the
-Manus platform for auth and storage. Nothing here changes that yet.
+**Status: live and consumed by the new backend.** The Cloudflare Worker in
+`worker/` reads and writes this database with the service role and calls the
+`sq_*` functions for every authoritative game action. Auth is Supabase Auth and
+uploads go to the buckets below. The legacy Express/tRPC runtime still uses
+MySQL through Drizzle and Manus for auth/storage; it stays in place until the
+migration is accepted (see [../docs/ARCHITECTURE_MIGRATION.md](../docs/ARCHITECTURE_MIGRATION.md)).
 
 ## What is here
 
@@ -12,6 +15,7 @@ Manus platform for auth and storage. Nothing here changes that yet.
 | `migrations/20261130120100_storyquest_functions_triggers.sql` | `updated_at` triggers, profile provisioning from `auth.users`, role helpers, role-escalation guard, publication guard |
 | `migrations/20261130120200_storyquest_rls.sql` | Row Level Security on every table, least-privilege grants |
 | `migrations/20261130120300_storyquest_storage_realtime.sql` | Four storage buckets with policies, realtime publication and replica identity |
+| `migrations/20261130130000_storyquest_atomic_gameplay.sql` | `sq_*` atomic gameplay functions: join, draw, place, resolve, submit answer, activate, plus the `sq_public_card` projection |
 
 Verification: `pnpm db:verify` applies all four files to an in-process PostgreSQL
 (PGlite) and asserts 25 behaviours — table presence, RLS on every table, profile
@@ -79,14 +83,16 @@ Then create the first administrator:
 update public.profiles set role = 'super_admin' where email = 'owner@example.com';
 ```
 
-## Cutover order (application work, not done here)
+## Cutover status
 
-1. Add a PostgreSQL Drizzle config and port `drizzle/schema.ts` to
-   `pg-core` (uuid profiles, snake_case names).
-2. Point `server/db.ts` at the Postgres driver; keep `mysql2` until parity.
-3. Replace Manus OAuth with Supabase Auth JWT verification in
-   `server/_core/sdk.ts`.
-4. Move `server/storage.ts` from the Manus presign endpoint to the buckets above.
-5. Replace polling with `supabase-js` realtime subscriptions.
-6. Migrate data (`pgloader` from MySQL), run the gameplay suite, then retire the
-   Manus credentials.
+| Step | Status |
+| --- | --- |
+| 1. Postgres data layer | COMPLETED — replaced by PostgREST/RPC access in `worker/repo.ts`; Drizzle is no longer on the request path |
+| 2. Point the runtime at Postgres | COMPLETED — the Worker talks to this project only |
+| 3. Supabase Auth instead of Manus OAuth | COMPLETED — `worker/auth.ts` validates the JWT, `profiles` provisioning is trigger-based |
+| 4. Supabase Storage instead of Manus presign | COMPLETED — Worker uploads to `story-artwork` with the service role |
+| 5. Realtime | PARTIAL — publication is live (8 tables); the room authority is the `RoomCoordinator` Durable Object, and the SPA still polls `game.state` |
+| 6. Data migration from MySQL | NOT IMPLEMENTED — only needed if existing rows must be preserved, then retire the Manus credentials |
+
+Verification: `pnpm db:verify` (47 checks) plus the live-database execution
+recorded in [../PROJECT_SETUP_REPORT.md](../PROJECT_SETUP_REPORT.md).

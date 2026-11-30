@@ -206,3 +206,95 @@ needs a code-level cutover. Cloudflare is further along: its Pages layer is
 **executed and passing on the real Workers runtime**, its configuration and deploy
 workflow are complete, and only account access stands between that and a first
 preview deployment. Nothing was deployed, and no DNS record was changed.
+
+---
+
+## Strategic architecture migration (2026-11-30)
+
+The backend was ported from **Express + tRPC + Drizzle + MySQL + Manus** to
+**Cloudflare Workers + Supabase (PostgreSQL, Auth, Storage, RLS) + Durable
+Objects**. The React 19 SPA is unchanged: the Worker keeps the identical tRPC
+procedure names and payloads, and `client/src/lib/trpc.ts` now takes its types
+from `worker/router.ts`, so any contract drift is a compile error.
+
+Live Supabase project: `zlcshyehpcybkwtxnacm` ("Story-game-", PostgreSQL 17,
+eu-west-1). Current state, read back from the project: **15 tables, 15 with RLS,
+28 policies, 18 public functions, 4 storage buckets, 8 realtime tables**.
+
+### Deliverables
+
+| # | Deliverable | Status |
+| --- | --- | --- |
+| 1 | Architecture diagram | COMPLETED — `docs/ARCHITECTURE_MIGRATION.md` (Mermaid target architecture) |
+| 2 | Old-to-new migration matrix | COMPLETED — API procedures, database tables, dependencies, business rules |
+| 3 | Database schema and migrations | COMPLETED — 5 versioned SQL migrations; 4 applied in full to the live project, storage **policies** blocked (see below) |
+| 4 | Worker API documentation | COMPLETED — `docs/WORKER_API.md` (endpoints, roles, procedures, error contract, realtime protocol) |
+| 5 | Durable Objects implementation | COMPLETED — `worker/room.ts`: presence, ready, host-only start, countdown alarm, reconnect, host recovery; bundles with migration `v1`. Live two-client test BLOCKED (no deployment) |
+| 6 | Updated frontend integration | COMPLETED — Supabase Auth (`client/src/lib/supabase.ts`, `/login`), same screens and tRPC client. Live sign-in BLOCKED – CREDENTIALS REQUIRED (no test users) |
+| 7 | Automated security and regression tests | COMPLETED — H1: 6 DTO tests + 5 API tests + SQL projection checks; H3: idempotency tests in SQL and API layers; all pass |
+| 8 | Deployment and rollback guide | COMPLETED — `docs/DEPLOYMENT_ROLLBACK.md` (Supabase apply/verify, Worker secrets, preview, promote, rollback, CI). The **deployment** itself is BLOCKED – CREDENTIALS REQUIRED |
+| 9 | Updated README and this report | COMPLETED |
+| 10 | Detailed migration report | COMPLETED — this section, plus `docs/ARCHITECTURE_MIGRATION.md` |
+
+### Critical fixes
+
+- **H1 — answer/explanation leakage.** Three independent layers: the SQL
+  projection `sq_public_card()` (used by `sq_draw_card`), the DTO allow-list
+  `PUBLIC_CARD_FIELDS` in `worker/dto.ts`, and RLS (no `anon`/`authenticated`
+  grant on `cards` at all). `game.submitAnswer` still returns the answer and
+  explanation **after** submission — the authorised reveal.
+- **H3 — duplicate scoring.** `sq_resolve_claim()` is the only scoring path,
+  shared by `sq_place_card()` and `sq_submit_answer()`. It takes a per-team
+  advisory lock, re-reads the claim inside the lock, returns
+  `alreadyProcessed: true` for a replayed claim, and writes every ledger row
+  with `ON CONFLICT (idempotency_key) DO NOTHING`. A replay is answered from the
+  claim state even after the stage completed, so a late retry never fails or
+  scores twice.
+
+### Verification actually executed
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Migrations, RLS, atomic functions | `pnpm db:verify` | **47/47** checks pass on in-process PostgreSQL |
+| Unit + API + regression tests | `pnpm test` | **31 passed, 3 skipped** (34 total; skips need `TEST_DATABASE_URL`) |
+| TypeScript | `pnpm check` | SPA/server/worker contract clean; Workers platform config clean |
+| Lint | `pnpm lint` | 0 problems |
+| SPA build | `pnpm build:static` | ok |
+| Worker bundle for workerd | `pnpm worker:dry-run` | ok — 13 assets, 1,764 KiB (318 KiB gzip), `ROOM_COORDINATOR` + `ASSETS` bindings, DO migration accepted |
+| Worker runtime (local) | `wrangler dev` | `/api/config` 200; `/api/health` 503 with a deliberately unreachable DB; `/` and `/play/ABC123/1` 200 HTML; `/api/trpc/system.health` 200 (superjson envelope); unknown `/api/*` 404 |
+| Live Supabase gameplay | SQL in the hosted project | `sq_join_room`, `sq_activate_room`, `sq_draw_card`, `sq_place_card`, duplicate replay and `sq_submit_answer` all executed successfully |
+| Live H1 evidence | hosted `sq_draw_card` | payload contains title/body/question and **no** `answer`/`educationalExplanation` |
+| Live H3 evidence | hosted duplicate `sq_place_card` | `alreadyProcessed: true`, score stayed **11**, ledger held exactly one `correct_card` + one `stage_completion` |
+
+All probe rows created for the live checks were deleted afterwards: the project
+is back to 0 stories, 0 rooms, 0 ledger rows and 0 profiles, with the schema,
+functions, buckets and publication intact.
+
+### Blocked and unverified
+
+| Item | Status | Why |
+| --- | --- | --- |
+| Cloudflare preview/production deployment | BLOCKED – CREDENTIALS REQUIRED | `CLOUDFLARE_API_TOKEN` is not present in this session (also checked `CF_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) |
+| Real authenticated sign-in (Supabase Auth → Worker JWT → `profiles`) | BLOCKED – CREDENTIALS REQUIRED | No test user exists; creating one needs the project's auth settings/e-mail confirmation |
+| Two-player end-to-end game on a deployment | BLOCKED – CREDENTIALS REQUIRED | Depends on the preview deployment above |
+| Browser Realtime subscription | CONFIGURED BUT NOT TESTED | Publication is live (8 tables); no authenticated browser session to observe it |
+| Storage object RLS policies | BLOCKED – PERMISSION REQUIRED | The management SQL role is not the owner of `storage.objects` (`42501`). Buckets are public and the Worker uploads with the service role, so uploads work server-side |
+| RLS enforced against real JWTs | CONFIGURED BUT NOT TESTED | Policies are verified by role simulation in PGlite (28 policies), not by a signed-in browser |
+| Legacy backend retirement | NOT IMPLEMENTED (deliberate) | `server/`, `drizzle/`, `mysql2` and the Manus helpers stay until acceptance |
+| Cloudflare Pages → Workers cutover of the existing site | NOT IMPLEMENTED | Needs the deployment token; the Pages config is preserved in `wrangler.jsonc` |
+
+**The migration is not claimed complete.** Per the acceptance rule, completion
+requires a real Supabase deployment (done), a real Cloudflare preview deployment
+(blocked), working authentication (blocked), functional game APIs (done on the
+database and locally) and successful real multiplayer tests (blocked).
+
+### What is needed to finish
+
+1. Add `CLOUDFLARE_API_TOKEN` (Workers Scripts: Edit, Durable Objects: Edit) and
+   `CLOUDFLARE_ACCOUNT_ID` as project secrets, then run `pnpm worker:deploy` (or
+   `npx wrangler versions upload` for a preview URL).
+2. Create the first administrator:
+   `update public.profiles set role = 'super_admin' where email = '…';`
+3. Run the acceptance game: two signed-in/guest players in one room, draw,
+   place, observe synchronized updates and final results; repeat with two rooms
+   in parallel.
