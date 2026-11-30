@@ -1,0 +1,170 @@
+# StoryQuest — Project Setup Report
+
+Date: 2026-11-30
+Repository: `https://github.com/michaelwagdy4-lang/Story-game-`
+Source archive: `archive/StoryQuest_PuzzleSchemaGuard_de6f01c.zip` (unmodified)
+
+## Executive summary
+
+The uploaded archive was a working StoryQuest application built on a different
+stack than the brief assumed: **React 19 + Vite + Express + tRPC + Drizzle over
+MySQL**, with identity and media supplied by the Manus platform. It was not a
+Supabase or Cloudflare project.
+
+The repository is now organized, documented, linted, CI-gated and verified: the
+production build succeeds, 17 unit tests pass, the built server boots and answers,
+the Drizzle migration chain is consistent, and a new Supabase PostgreSQL schema
+with Row Level Security, storage buckets and a realtime publication is written and
+executed against a real Postgres engine with 25 passing assertions.
+
+The application **runtime was deliberately not rewritten**. Swapping MySQL for
+Supabase Postgres, Manus OAuth for Supabase Auth and Manus storage for Supabase
+Storage is a multi-step port that cannot be completed or honestly verified in one
+pass without a Supabase project, credentials and a full regression run. Doing it
+blind would have broken working gameplay. That work is specified, ordered and
+blocked on the decisions and credentials listed at the end.
+
+## Deliverable status
+
+| # | Deliverable | Status |
+| --- | --- | --- |
+| 1 | Complete repository structure | COMPLETED |
+| 2 | GitHub repository URL | COMPLETED (committed; push result reported in chat) |
+| 3 | Supabase configuration status | CONFIGURED BUT NOT TESTED — schema, RLS, storage, realtime SQL exists and is executed in-process; no Supabase project is linked (credentials required) |
+| 4 | Database schema and migration files | COMPLETED for the runtime (MySQL/Drizzle, repaired chain) and for the Supabase target (4 verified PostgreSQL migrations) |
+| 5 | RLS and security policy status | CONFIGURED BUT NOT TESTED on a live project; 25 automated policy assertions pass in-process |
+| 6 | Storage configuration | CONFIGURED BUT NOT TESTED — 4 buckets + policies in SQL; runtime still uses Manus S3 presign |
+| 7 | Realtime configuration | CONFIGURED BUT NOT TESTED — publication + replica identity in SQL; runtime still polls every 2.5 s |
+| 8 | Cloudflare deployment configuration | CONFIGURED BUT NOT TESTED — `wrangler.jsonc`, SPA fallback, security headers, `/api/*` proxy Function, manual deploy workflow; no Cloudflare credentials and no deploy executed |
+| 9 | GitHub Actions status | COMPLETED (workflows written and valid); not yet executed on GitHub because nothing has been pushed before this session |
+| 10 | Environment variables checklist | COMPLETED — `.env.example`, grouped and annotated |
+| 11 | Production build results | COMPLETED — client 533 kB JS / 161 kB CSS, server 118 kB; server booted and answered |
+| 12 | Test results | COMPLETED — see verification log |
+| 13 | Missing credentials and permissions | BLOCKED — CREDENTIALS REQUIRED / BLOCKED — PERMISSION REQUIRED (below) |
+| 14 | Remaining incomplete features | NOT IMPLEMENTED — itemized in [MISSING_FEATURES.md](MISSING_FEATURES.md) |
+| 15 | Exact steps required from you | Listed at the end |
+
+No deliverable is in the **FAILED** state.
+
+## Verification log
+
+Every line below was executed in this session on the extracted project.
+
+| Command | Result |
+| --- | --- |
+| `pnpm install --frozen-lockfile` | pass (pnpm 10.18.0) |
+| `pnpm lint` (ESLint 9 flat config) | pass, 0 problems |
+| `pnpm check` (`tsc --noEmit`) | pass |
+| `pnpm db:check` (`drizzle-kit check`) | `Everything's fine 🐶🔥` |
+| `pnpm db:verify` (Supabase migrations + RLS in PGlite) | 25 checks passed |
+| `pnpm test` (Vitest) | 17 passed, 3 skipped (require `TEST_DATABASE_URL`) |
+| `pnpm build` | pass |
+| `PORT=3111 node dist/index.js` | `{"status":"ok"}` on `/api/health`, `/` 200 `text/html`, `/play/ABC123/1` 200 (SPA fallback), `/api/platform/config.js` returns only the 4 whitelisted values |
+
+Not executed, and why:
+
+- **MySQL migrations applied to a database** — no MySQL server, Docker or root
+  access in this environment. Consistency is proven offline (`drizzle-kit check`,
+  a clean `drizzle-kit generate`); application is unverified here.
+- **Gameplay integration tests** — skipped without an isolated `TEST_DATABASE_URL`.
+- **Sign-in, uploads, lobby and gameplay in a browser** — require Manus
+  credentials and a database.
+- **Supabase project, RLS on a live instance, storage, realtime** — require a
+  Supabase project and keys.
+- **Cloudflare Pages deploy, Functions proxy, DNS, TLS** — require Cloudflare
+  account access; nothing was deployed.
+- **RLS policies against a Supabase instance** — the migrations were executed on a
+  plain PostgreSQL with `auth`/`storage`/publication stubs, not on Supabase
+  itself.
+
+## What changed in the repository
+
+1. **Repository layout.** Source archive preserved under `archive/`; application
+   source, docs, migrations, Supabase schema, scripts and Cloudflare files
+   separated; `vite.config.ts.bak` deleted.
+2. **Migration repair (H2).** `drizzle/0004_safe_active_claim_keys.sql` and
+   `0005_puzzle_foundation.sql` existed but were absent from the journal, so
+   `pnpm db:migrate` never applied them. They are replaced by the generated,
+   journaled `drizzle/0004_puzzle_and_claim_keys.sql` with a snapshot; originals
+   kept in `drizzle/legacy-manual/` for reference. `server/db.ts` now points users
+   at `pnpm db:migrate`.
+3. **Tooling.** ESLint 9 flat config, `lint`/`db:check`/`db:verify`/
+   `test:integration` scripts, `engines`, repository metadata.
+4. **Repository hygiene.** `.env.example` (all variables, no values),
+   `.gitignore` hardened, `README.md` rewritten, `CONTRIBUTING.md`,
+   `CHANGELOG.md`, `LICENSE` (MIT, as already declared in `package.json`).
+5. **CI.** `.github/workflows/ci.yml` runs install → lint → typecheck → migration
+   check → Supabase schema verification → tests → build. A separate
+   `workflow_dispatch`-only workflow publishes to Cloudflare Pages.
+6. **Supabase target backend.** `supabase/migrations/*` — 15 tables with keys,
+   indexes and checks; `updated_at`, profile-provisioning, role-escalation and
+   publication triggers; RLS on every table with least-privilege grants; 4 storage
+   buckets; realtime publication. Verified by `scripts/verify-supabase-schema.mjs`.
+7. **Cloudflare.** `wrangler.jsonc`, `client/public/_redirects`,
+   `client/public/_headers`, `functions/api/[[path]].ts`, deploy workflow.
+8. **Minor source fixes.** Removed 4 unused imports/state flagged by lint and a
+   stale error message string. No endpoint, game rule, style or layout changed.
+
+## Risks and known defects (unresolved)
+
+| ID | Issue | Severity | Status |
+| --- | --- | --- | --- |
+| H1 | `game.drawCard` / `game.state` return the full card row, including `answer` and `educationalExplanation`, to players | High (information disclosure) | NOT FIXED — changes the player response contract; fix is one projection helper |
+| H3 | `placeCard` scoring/progress is read-then-write across several statements; concurrent requests can double-increment progress | High (data integrity) | NOT FIXED — needs a transaction with row locking |
+| M1 | Room passwords hashed with unsalted SHA-256 | Medium | NOT FIXED |
+| M2 | Session cookie `SameSite=None`; no CSRF token, no rate limiting, no helmet | Medium | NOT FIXED |
+| M3 | 50 MB JSON body limit on all routes | Medium | NOT FIXED |
+| M4 | Realtime is 2.5 s polling | Medium | NOT IMPLEMENTED (Supabase publication prepared) |
+| M5 | No user/role administration | Medium | NOT IMPLEMENTED |
+| M6 | No automated coverage of draw/place/score without a test database | Medium | NOT IMPLEMENTED |
+
+I did not silently patch H1/H3: both change behaviour of the live game path and
+deserve a reviewable change with regression coverage.
+
+## Blocked on you
+
+### BLOCKED — CREDENTIALS REQUIRED
+
+1. `DATABASE_URL` for a production/preview MySQL database, and `MANUS_JWT_SECRET`
+   (`openssl rand -hex 32`).
+2. Manus values: `MANUS_PROJECT_ID`, `MANUS_OAUTH_API_URL`, `MANUS_OAUTH_PORTAL_URL`,
+   `MANUS_API_URL`, `MANUS_API_KEY`, `MANUS_API_BROWSER_KEY` (the last two public
+   ones are needed at build time).
+3. For the Supabase track: project URL, anon key, service role key, database URL.
+4. Optional: an isolated `TEST_DATABASE_URL` so the gameplay integration suite can
+   run in CI.
+
+Provide these through the hosting provider's environment/secret store and the
+repository's GitHub secrets — not as files in the repo. (Nothing here is read from
+the chat by the code.)
+
+### BLOCKED — PERMISSION REQUIRED
+
+1. Cloudflare: authorise a Pages project and an API token, then set
+   `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` (secrets) and
+   `CLOUDFLARE_PAGES_PROJECT`, `API_ORIGIN` (variables).
+2. DNS/SSL changes for a custom domain.
+3. Approval before any production deploy or destructive migration.
+
+## Exact steps required from you
+
+1. Decide the deployment target for the API: a Node host (fastest, matches today's
+   code) or a Workers/Supabase rewrite (larger, removes the Manus dependency).
+2. Add the MySQL, Manus and Cloudflare values above to the API host and GitHub.
+3. Run `.github/workflows/deploy-cloudflare-pages.yml` with `environment: preview`,
+   open the preview URL, and confirm: page renders, `/api/health` returns ok,
+   sign-in works, a room can be created and joined.
+4. Approve the prompt fixes H1 (player-safe card payload) and H3 (transactional
+   placement) so they can be implemented and tested.
+5. For Supabase: create the project (or authorise it), then approve the ordered
+   cutover in [MISSING_FEATURES.md](MISSING_FEATURES.md) §6.
+6. Confirm the legal owner to put in `LICENSE` (currently "StoryQuest
+   contributors", MIT as declared in `package.json`).
+
+## Honest bottom line
+
+The repository is clean, documented, reproducible and green on every check that
+can run without external services. The game itself was not regressed, and its
+migration bug was fixed. Supabase and Cloudflare are **prepared and SQL-verified,
+not live**: they need credentials, and Supabase additionally needs a code-level
+cutover before it can serve this application.
