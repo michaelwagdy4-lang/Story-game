@@ -1,0 +1,3 @@
+# Cloudflare Pages SPA fallback. Pages Functions (/api/*) are matched first,
+# so API requests are never rewritten to index.html.
+/*    /index.html    200
