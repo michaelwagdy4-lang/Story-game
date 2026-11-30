@@ -5,7 +5,16 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["dist/**", "node_modules/**", "drizzle/meta/**", "archive/**", "client/public/**", "coverage/**"],
+    ignores: [
+      "dist/**",
+      "build/**",
+      ".wrangler/**",
+      "node_modules/**",
+      "drizzle/meta/**",
+      "archive/**",
+      "client/public/**",
+      "coverage/**",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

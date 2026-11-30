@@ -7,3 +7,6 @@ overrides:
 onlyBuiltDependencies:
   - '@tailwindcss/oxide'
   - esbuild
+  # Wrangler's local runtime (workerd) is used by `pnpm cf:dev` to verify the
+  # Pages Function without any Cloudflare credentials.
+  - workerd

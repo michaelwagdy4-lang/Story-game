@@ -39,6 +39,23 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      # Fail with a readable message instead of a bare 401 from the API.
+      - name: Check deployment configuration
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CF_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+        run: |
+          missing=""
+          [ -n "$CF_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN(secret)"
+          [ -n "$CF_ACCOUNT" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID(secret)"
+          [ -n "$CF_PROJECT" ] || missing="$missing CLOUDFLARE_PAGES_PROJECT(variable)"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing Cloudflare configuration:$missing"
+            exit 1
+          fi
+          echo "Cloudflare configuration present (values are not printed)."
+
       - name: Build (public platform config is baked in here)
         run: pnpm build
         env:
@@ -48,6 +65,9 @@ jobs:
           MANUS_API_URL: ${{ secrets.MANUS_API_URL }}
           MANUS_API_BROWSER_KEY: ${{ secrets.MANUS_API_BROWSER_KEY }}
 
+      # Preview publishes to a branch named `preview`, never to the branch that
+      # is checked out: dispatching a preview from `main` would otherwise write a
+      # production deployment, because `main` is the project's production branch.
       - name: Publish to Cloudflare Pages
         uses: cloudflare/wrangler-action@v3
         with:
@@ -56,4 +76,6 @@ jobs:
           command: >-
             pages deploy dist/public
             --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }}
-            --branch=${{ github.event.inputs.environment == 'production' && 'main' || github.ref_name }}
+            --branch=${{ github.event.inputs.environment == 'production' && 'main' || 'preview' }}
+            --commit-hash=${{ github.sha }}
+            --commit-message="${{ github.event.inputs.environment }} ${{ github.sha }}"

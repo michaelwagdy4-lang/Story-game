@@ -55,3 +55,9 @@ jobs:
 
       - name: Production build
         run: pnpm build
+
+      # Runs the Pages Function, the SPA fallback, the security headers and the
+      # missing-API_ORIGIN path on workerd (the Workers runtime). No Cloudflare
+      # credentials are involved, so the Pages layer is covered on every push.
+      - name: Cloudflare Pages layer on the local Workers runtime
+        run: pnpm cf:verify

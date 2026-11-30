@@ -35,8 +35,8 @@ blocked on the decisions and credentials listed at the end.
 | 5 | RLS and security policy status | CONFIGURED BUT NOT TESTED on a live project; 25 automated policy assertions pass in-process |
 | 6 | Storage configuration | CONFIGURED BUT NOT TESTED — 4 buckets + policies in SQL; runtime still uses Manus S3 presign |
 | 7 | Realtime configuration | CONFIGURED BUT NOT TESTED — publication + replica identity in SQL; runtime still polls every 2.5 s |
-| 8 | Cloudflare deployment configuration | CONFIGURED BUT NOT TESTED — `wrangler.jsonc`, SPA fallback, security headers, `/api/*` proxy Function, manual deploy workflow; no Cloudflare credentials and no deploy executed |
-| 9 | GitHub Actions status | COMPLETED (workflows written and valid); not yet executed on GitHub because nothing has been pushed before this session |
+| 8 | Cloudflare deployment configuration | CONFIGURED AND LOCALLY VERIFIED — `wrangler.jsonc`, SPA fallback, security headers, `/api/*` proxy Function, manual deploy workflow, preflight script; the Function and the whole Pages layer were executed on workerd. The **deployment** is BLOCKED — CREDENTIALS REQUIRED (no Cloudflare token was reachable from this session) |
+| 9 | GitHub Actions status | COMPLETED — workflows pushed to `main`; CI now also runs the Pages-layer test. No run has been observed on GitHub from here |
 | 10 | Environment variables checklist | COMPLETED — `.env.example`, grouped and annotated |
 | 11 | Production build results | COMPLETED — client 533 kB JS / 161 kB CSS, server 118 kB; server booted and answered |
 | 12 | Test results | COMPLETED — see verification log |
@@ -60,6 +60,9 @@ Every line below was executed in this session on the extracted project.
 | `pnpm test` (Vitest) | 17 passed, 3 skipped (require `TEST_DATABASE_URL`) |
 | `pnpm build` | pass |
 | `PORT=3111 node dist/index.js` | `{"status":"ok"}` on `/api/health`, `/` 200 `text/html`, `/play/ABC123/1` 200 (SPA fallback), `/api/platform/config.js` returns only the 4 whitelisted values |
+| `wrangler pages functions build` | pass — `functions/api/[[path]].ts` compiles for the Workers runtime |
+| `pnpm cf:verify` (Pages layer on workerd) | 19/19 checks passed — proxy, forwarding headers, `no-store`, security headers, `Set-Cookie`, POST body/cookies, SPA fallback, immutable assets, missing-`API_ORIGIN` 503 |
+| `pnpm cf:preflight` (no token) | exits 1 with `CLOUDFLARE_API_TOKEN is not set in this environment` |
 
 Not executed, and why:
 
@@ -71,8 +74,10 @@ Not executed, and why:
   credentials and a database.
 - **Supabase project, RLS on a live instance, storage, realtime** — require a
   Supabase project and keys.
-- **Cloudflare Pages deploy, Functions proxy, DNS, TLS** — require Cloudflare
-  account access; nothing was deployed.
+- **Cloudflare Pages deploy, DNS, TLS** — the Pages Function, SPA fallback,
+  security headers and the missing-`API_ORIGIN` path were executed locally on
+  workerd; the deploy itself needs account access, which this session did not
+  have. Nothing was deployed and no DNS or TLS setting was touched.
 - **RLS policies against a Supabase instance** — the migrations were executed on a
   plain PostgreSQL with `auth`/`storage`/publication stubs, not on Supabase
   itself.
@@ -121,6 +126,34 @@ Not executed, and why:
 I did not silently patch H1/H3: both change behaviour of the live game path and
 deserve a reviewable change with regression coverage.
 
+## Cloudflare access check (2026-11-30)
+
+You reported that a Cloudflare API token has been provided. This session could
+not find it, so **no authenticated Cloudflare call succeeded**. What was actually
+tried:
+
+| Attempt | Result |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` in the process environment | unset (also checked `CF_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_PAGES_PROJECT`, `API_ORIGIN`) |
+| Secret files in the workspace (`.env*`, `.dev.vars*`, `*cloudflare*`) | none exist; only `.env.example`, which has empty placeholders |
+| Connected Cloudflare app (`cloudflare_cardol-cueva`), `GET /accounts` | HTTP 400, code 6003/6111 — the integration's own credential is rejected as an invalid `Authorization` header |
+| Connected Cloudflare app, `GET /zones` | HTTP 200 but **zero zones** visible |
+| `pnpm cf:preflight` | exits 1, `CLOUDFLARE_API_TOKEN is not set` |
+| `wrangler pages deploy` with a deliberately fake token | HTTP 400 `Invalid format for Authorization header` — i.e. the command line and config are accepted, only credentials are missing |
+
+Therefore the following could **not** be retrieved, and are not guessed anywhere in
+this repository: account ID, Pages projects, Workers scripts, zones/domains, and
+existing deployment configuration. A token pasted in chat is not a credential
+store, and one saved under a *site's* Secrets reaches only that published site, so
+nothing was written into the repo, `.env`, or a workflow file.
+
+To unblock, add the token once under **Settings → Project settings → Secrets** (or
+GitHub → Settings → Secrets and variables → Actions → `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID`, plus the variable `CLOUDFLARE_PAGES_PROJECT`), then send a
+message — the secret reaches my commands on the next turn. `pnpm cf:preflight`
+then reports the account, the project and the permissions, and identifies the
+missing ones by name.
+
 ## Blocked on you
 
 ### BLOCKED — CREDENTIALS REQUIRED
@@ -140,9 +173,12 @@ the chat by the code.)
 
 ### BLOCKED — PERMISSION REQUIRED
 
-1. Cloudflare: authorise a Pages project and an API token, then set
-   `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` (secrets) and
-   `CLOUDFLARE_PAGES_PROJECT`, `API_ORIGIN` (variables).
+1. Cloudflare: make the API token reachable (Project settings → Secrets, or the
+   two GitHub secrets above) and set the variable `CLOUDFLARE_PAGES_PROJECT` plus
+   the Pages project variable `API_ORIGIN`. Minimum scopes: Account → Cloudflare
+   Pages → Edit, Account → Account Settings → Read, limited to the StoryQuest
+   account (see DEPLOYMENT_PLAN.md §4.3). The Pages project itself must be
+   created once, because CI cannot create it.
 2. DNS/SSL changes for a custom domain.
 3. Approval before any production deploy or destructive migration.
 
@@ -165,6 +201,8 @@ the chat by the code.)
 
 The repository is clean, documented, reproducible and green on every check that
 can run without external services. The game itself was not regressed, and its
-migration bug was fixed. Supabase and Cloudflare are **prepared and SQL-verified,
-not live**: they need credentials, and Supabase additionally needs a code-level
-cutover before it can serve this application.
+migration bug was fixed. Supabase is **prepared and SQL-verified, not live** and
+needs a code-level cutover. Cloudflare is further along: its Pages layer is
+**executed and passing on the real Workers runtime**, its configuration and deploy
+workflow are complete, and only account access stands between that and a first
+preview deployment. Nothing was deployed, and no DNS record was changed.

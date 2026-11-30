@@ -18,7 +18,7 @@ Manus project. The gameplay integration suite deletes rows it seeds.
 | MySQL connection string (prod + preview) | API host `DATABASE_URL` | **Missing — required** |
 | `MANUS_JWT_SECRET` (32+ bytes) | API host | **Missing — required** |
 | Manus project + OAuth + storage credentials | API host; public ones also at build time | **Missing — required** |
-| Cloudflare account access, Pages project, API token | GitHub secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; variable `CLOUDFLARE_PAGES_PROJECT` | **Missing — permission required** |
+| Cloudflare account access, Pages project, API token | GitHub secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`; variable `CLOUDFLARE_PAGES_PROJECT`; Pages project variable `API_ORIGIN` | **Provided by the owner, not reachable from this session — see the report's Cloudflare access check** |
 | Cloudflare zone for the custom domain | Cloudflare DNS | **Missing — permission required** |
 | Supabase project URL + anon key + service role key + DB URL | API host (service key) / build (anon key) | **Missing — only needed at cutover** |
 | Node API host (Render/Fly/Railway/VPS) | DNS + `API_ORIGIN` | **Missing — decision required** |
@@ -49,34 +49,85 @@ Rules:
 
 ## 4. Cloudflare Pages (static client + API proxy)
 
-Configuration added:
+Configuration in the repository:
 
-- `wrangler.jsonc` — project name, `pages_build_output_dir: dist/public`,
-  compatibility date.
+- `wrangler.jsonc` — Pages project name, `pages_build_output_dir: dist/public`,
+  compatibility date `2026-11-01`.
 - `functions/api/[[path]].ts` — same-origin proxy that forwards `/api/*` to
   `API_ORIGIN`, so the browser keeps calling `/api/trpc` and cookies stay
   first-party.
 - `client/public/_redirects` — SPA fallback `/* /index.html 200`.
-- `client/public/_headers` — security headers for static assets.
+- `client/public/_headers` — security headers and immutable caching for
+  `/assets/*`.
+- `.github/workflows/deploy-cloudflare-pages.yml` — manual build and publish.
+- `scripts/verify-pages-functions.mjs` — credential-free test of the Pages layer.
+- `scripts/cloudflare-preflight.mjs` — read-only token/account/project/permission
+  check.
 
-Steps (require Cloudflare access):
+### 4.1 Verified locally, without a Cloudflare account
+
+`pnpm cf:verify` starts `wrangler pages dev` on **workerd** (the same engine the
+edge runs) against the built SPA, with a stub API replacing Express, and asserts
+the behaviour below. `wrangler pages functions build` also proves the Function
+bundles for the Workers runtime with no Node-only APIs.
+
+| Check | Result |
+| --- | --- |
+| Function compiles for the Workers runtime | pass |
+| `GET /api/health` proxied to the API | 200, stub body returned |
+| `x-forwarded-host` / `x-forwarded-proto` | set |
+| `cache-control: no-store` + security headers on API responses | applied |
+| `Set-Cookie` passthrough | preserved (cookies stay first-party) |
+| `POST /api/trpc/...` method, JSON body, client cookie | forwarded intact |
+| `GET /` and deep link `/play/ABC123/1` | 200 `index.html` |
+| hashed `/assets/*.js` | `cache-control: … immutable` |
+| `API_ORIGIN` unset | `/api/*` → 503 JSON naming the variable |
+
+Not covered by this: the real edge, WAF/bot settings, the account's Pages project,
+TLS and DNS. Those need the account and a deployment.
+
+### 4.2 Deploying (requires the account)
 
 1. `pnpm build` locally and confirm `dist/public/index.html` plus
    `dist/public/api/platform/config.js` exist. The config file is generated at
    build time, so `MANUS_PROJECT_ID`, `MANUS_OAUTH_PORTAL_URL`,
    `MANUS_API_URL` and `MANUS_API_BROWSER_KEY` must be set in the build
    environment.
-2. Create a Pages project (Git integration or `wrangler pages project create
-   storyquest`).
-3. Build command `pnpm build`, output directory `dist/public`, Node 20+.
-4. Set `API_ORIGIN` for the Pages project (Settings → Variables) to the Node API
-   origin, e.g. `https://api.example.com`. Without it the proxy returns 503 with
-   a JSON error.
-5. Deploy a preview branch, open it, and check: landing page renders, `/api/health`
-   returns `{"status":"ok"}`, sign-in round-trips, and the board loads.
-6. Add the custom domain in Pages, then a proxied `CNAME`/`A` record in Cloudflare
-   DNS. SSL/TLS mode must be **Full (strict)**. Leave "Always Use HTTPS" on.
-7. Only after the preview is verified should the production branch be deployed.
+2. Create the Pages project once (dashboard → Workers & Pages → Create → Pages,
+   or `wrangler pages project create <name>`). CI cannot create it: `wrangler
+   pages deploy` needs the project to exist already.
+3. Set the project variable `API_ORIGIN` (Pages → Settings → Environment
+   variables) for **both** Preview and Production. Without it `/api/*` returns
+   503.
+4. Run the deploy workflow with `environment: preview`. It publishes to a branch
+   named `preview`, so a dispatch from `main` cannot write a production
+   deployment.
+5. Open the preview and check: landing page renders, `/api/health` returns
+   `{"status":"ok"}`, sign-in round-trips, and the board loads.
+6. Add the custom domain in Pages, then a proxied `CNAME` in Cloudflare DNS.
+   SSL/TLS mode must be **Full (strict)**; leave "Always Use HTTPS" on. DNS
+   changes need explicit approval.
+7. Only after the preview is verified, run the workflow with
+   `environment: production`.
+
+### 4.3 Required token permissions
+
+One API token (My Profile → API Tokens → Create Token → Custom token) is enough:
+
+| Scope | Permission | Why |
+| --- | --- | --- |
+| Account → Cloudflare Pages | Edit | upload deployments |
+| Account → Account Settings | Read | list accounts during preflight |
+| Account → Workers Scripts | Read | optional inventory |
+| Zone → Zone | Read | optional, custom-domain discovery |
+
+Limit **Account Resources** to the StoryQuest account (and **Zone Resources** to
+its zone if a domain will be attached). Verify without printing the token:
+
+```bash
+CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… CLOUDFLARE_PAGES_PROJECT=… \
+  pnpm cf:preflight        # exits non-zero while something is missing
+```
 
 Caching policy: hashed assets under `/assets/*` are immutable — Pages sets
 `Cache-Control: public, max-age=31536000, immutable` for fingerprinted files.
@@ -88,8 +139,11 @@ Limitations, stated plainly:
 
 - Cloudflare Pages hosts the **client only**. The Express/tRPC API needs a Node
   host; Workers cannot run this server (TCP MySQL, Express, Manus SDKs).
-- The preview Function is not covered by the Cloudflare emulator in this
-  environment, so it is **configured but not executed**. Verify it in step 5.
+- The Pages layer is verified on the local Workers runtime, but never on an
+  account: the real edge, DNS, TLS and the project's own settings are untested
+  until the first preview deploy. Treat that deploy as the integration test.
+- Realtime multiplayer does not depend on this layer, but it does need a Node
+  host that keeps a persistent process; Pages alone cannot host it.
 
 ## 5. Node API host
 

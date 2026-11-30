@@ -62,6 +62,8 @@ and marked server-side vs. public.
 | `pnpm db:generate` | Generate a migration from `drizzle/schema.ts` |
 | `pnpm db:check` | Verify the migration journal/snapshot chain |
 | `pnpm db:verify` | Execute the Supabase migrations and RLS checks in-process (PGlite) |
+| `pnpm cf:verify` | Run the Pages Function, SPA fallback, headers and 503 path on the local Workers runtime (no credentials needed) |
+| `pnpm cf:preflight` | Read-only check of `CLOUDFLARE_API_TOKEN`: account, Pages project and permissions |
 | `pnpm dev:static` / `pnpm build:static` | Static client only (no API) |
 
 ## Project structure
