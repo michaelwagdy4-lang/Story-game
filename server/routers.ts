@@ -62,6 +62,7 @@ import {
   makePuzzleDiscoveryKey,
   selectNextPuzzlePiece,
 } from "./puzzle";
+import { toPlayerSafeCard } from "./playerCard";
 import { storagePut } from "./storage";
 
 const normalizeRole = (role: string) => {
@@ -1058,7 +1059,7 @@ export const appRouter = router({
           },
           deckCount: deckCards.length,
           leaderboard,
-          activeTeamClaims: activeTeamClaims.map(claim => ({ id: claim.id, card: claim.card, playerId: claim.playerId, claimedAt: claim.claimedAt })),
+          activeTeamClaims: activeTeamClaims.map(claim => ({ id: claim.id, card: toPlayerSafeCard(claim.card), playerId: claim.playerId, claimedAt: claim.claimedAt })),
         };
       }),
     leaderboard: publicProcedure
@@ -1107,7 +1108,7 @@ export const appRouter = router({
           }
           throw error;
         }
-        return { claimId, card };
+        return { claimId, card: toPlayerSafeCard(card) };
       }),
     returnCard: publicProcedure
       .input(z.object({ claimId: z.number().int().positive(), playerId: z.number().int().positive(), guestSession: z.string().trim().min(16).max(200) }))

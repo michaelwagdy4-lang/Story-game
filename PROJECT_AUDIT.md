@@ -60,18 +60,14 @@ in this document is inferred from a project description.
 
 ### High
 
-**H1 — Card answers are sent to players before they answer.**
-`game.drawCard` returns the whole card row (`server/routers.ts`, `drawCard`
-handlers) and `game.state` returns `activeTeamClaims[].card`, both built from
-`workspace.cards`. Those rows include `answer`, `educationalExplanation` and
-`detail`. The UI only renders `title`/`body`/`biblicalReference`
-(`client/src/pages/GameBoard.tsx`), so the secret is not visible on screen — but
-it is present in the tRPC JSON payload and readable in DevTools. Placement is
-validated by `card.stageId` + `isDistractor`, so a player reading the payload can
-identify correct cards with certainty. Fix: project a player-safe card shape
-(`id, title, body, biblicalReference, cardType, difficulty, stageId, isDistractor`)
-in every player-facing response. Not fixed in this pass because it changes the
-response contract used by the board; see MISSING_FEATURES.md.
+**H1 — Card answers were sent to players before they answered. RESOLVED.**
+Previously, `game.drawCard` and `game.state` returned full card rows containing
+answer keys, authoring notes, and correctness metadata in the tRPC payload. Both
+player-facing responses now use `server/playerCard.ts` to explicitly allowlist
+only `id`, `title`, `body`, and `biblicalReference`. Fields such as `answer`,
+`question`, `educationalExplanation`, `stageId`, and `isDistractor` remain
+server-only. A unit regression test checks the serializer and a database-backed
+gameplay test checks both RPC response paths.
 
 **H2 — Migrations `0004` and `0005` were never applied by `db:migrate`.**
 `drizzle/0004_safe_active_claim_keys.sql` and `drizzle/0005_puzzle_foundation.sql`

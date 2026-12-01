@@ -82,7 +82,7 @@ the brief describes), **NOT IMPLEMENTED**.
 | Validate lobby membership and actions server-side | COMPLETED | Every player mutation re-checks room, player, guest-session hash and team. |
 | Prevent access to unpublished content | COMPLETED (runtime), TARGET READY (RLS) | Procedure gates + publishing validation; Supabase policies allow only `published` stories to anon. |
 | Prevent players modifying others' scores | COMPLETED | No client-writable score path. In the Supabase target, players have no write grant and RLS blocks updates. |
-| Protect private user information | PARTIAL | `auth.me` returns the caller's own row; leaderboards expose display names only. Emails are not exposed. See H1 for the card-answer leak. |
+| Protect private user information | COMPLETED (player card payloads) | `auth.me` returns the caller's own row; leaderboards expose display names only. Emails are not exposed. Gameplay card responses use an explicit allowlist that excludes answer keys and correctness metadata. |
 
 ## 5. Platform work that is prepared but not wired
 
@@ -100,7 +100,7 @@ the brief describes), **NOT IMPLEMENTED**.
 
 ## 6. Ordered work to close the gap
 
-1. **H1** project player-safe card payloads (small, high value).
+1. [x] **H1** project player-safe card payloads (small, high value).
 2. **H3** make `placeCard` and stage-completion writes transactional.
 3. Add a database-backed gameplay suite to CI (provision `TEST_DATABASE_URL` in
    a throwaway MySQL service container).
