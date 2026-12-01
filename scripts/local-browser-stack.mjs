@@ -26,6 +26,7 @@
 // Nothing here touches production or a real Supabase project.
 
 import { spawn } from "node:child_process";
+import { timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import net from "node:net";
@@ -46,6 +47,7 @@ const HOST_PASSWORD = "storyquest-host-password";
 const PLAYER_EMAIL = "player@storyquest.test";
 const PLAYER_PASSWORD = "storyquest-player-password";
 const SUPABASE_PREFIX = "/local-supabase";
+const LOCAL_SQL_TOKEN = process.env.STORYQUEST_LOCAL_SQL_TOKEN ?? "";
 
 const log = message => console.log(`[stack] ${message}`);
 
@@ -285,6 +287,20 @@ const toWorker = proxyHttp(workerPort, { rewriteConfig: true });
 
 const front = createServer((request, response) => {
   const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
+  if (pathname === `${SUPABASE_PREFIX}/__test__/sql`) {
+    const supplied = request.headers["x-storyquest-test-token"];
+    const valid =
+      request.method === "POST" &&
+      LOCAL_SQL_TOKEN.length >= 32 &&
+      typeof supplied === "string" &&
+      supplied.length === LOCAL_SQL_TOKEN.length &&
+      timingSafeEqual(Buffer.from(supplied), Buffer.from(LOCAL_SQL_TOKEN));
+    if (!valid) {
+      response.writeHead(404, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+      response.end(JSON.stringify({ message: "Not found" }));
+      return;
+    }
+  }
   if (pathname === SUPABASE_PREFIX || pathname.startsWith(`${SUPABASE_PREFIX}/`)) {
     toShim(request, response);
     return;

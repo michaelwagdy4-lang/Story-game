@@ -106,7 +106,7 @@ function fixtures(): Tables {
         id: 5,
         room_id: 9,
         team_id: 1,
-        profile_id: null,
+        profile_id: "22222222-2222-4222-8222-222222222222",
         display_name: "Player",
         guest_session_hash: guestHash,
         status: "playing",
@@ -205,6 +205,22 @@ describe("game.state (H1)", () => {
     await expect(
       callerFor(fake).game.state({ code: "ABC123", playerId: 5, guestSession: "another-session-token-0000" })
     ).rejects.toThrow(/Player session is invalid/);
+  });
+});
+
+describe("rooms.getLobby privacy", () => {
+  it("omits account identifiers and exact activity timestamps from public lobby data", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const lobby = await callerFor(fake).rooms.getLobby({ code: "ABC123" });
+    const serialized = JSON.stringify(lobby);
+
+    expect(lobby.players[0]).toMatchObject({ id: 5, displayName: "Player", teamId: 1 });
+    expect(serialized).not.toContain("profileId");
+    expect(serialized).not.toContain("joinedAt");
+    expect(serialized).not.toContain("lastSeenAt");
+    expect(serialized).not.toContain("hostUserId");
+    expect(serialized).not.toContain("22222222-2222-4222-8222-222222222222");
+    expect(serialized).not.toContain(HOST_ID);
   });
 });
 

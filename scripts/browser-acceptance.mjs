@@ -36,6 +36,7 @@
 // No gameplay or scoring rule is changed for the test.
 
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -127,11 +128,15 @@ function buildStaticIfNeeded() {
   if (build.status !== 0) throw new Error("`pnpm build:static` failed");
 }
 
-async function startStack(port) {
+async function startStack(port, testSqlToken) {
   const child = spawn(
     process.execPath,
     [path.join(ROOT, "scripts", "local-browser-stack.mjs"), "--port", String(port)],
-    { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] }
+    {
+      cwd: ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, STORYQUEST_LOCAL_SQL_TOKEN: testSqlToken },
+    }
   );
   child.stdout.on("data", chunk => process.stdout.write(`  ${chunk}`));
   child.stderr.on("data", chunk => process.stderr.write(`  ${chunk}`));
@@ -260,11 +265,14 @@ const teamWaiting = board => !board.canDraw && board.counters.length === 0;
 // Database view (read-only, through the same origin the browser uses)
 // ---------------------------------------------------------------------------
 
-function sqlClient(baseUrl) {
+function sqlClient(baseUrl, testSqlToken) {
   return async (sql, params = []) => {
     const response = await fetch(`${baseUrl}${SUPABASE_PREFIX}/__test__/sql`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "x-storyquest-test-token": testSqlToken,
+      },
       body: JSON.stringify({ sql, params }),
     });
     const payload = await response.json();
@@ -279,9 +287,9 @@ function sqlClient(baseUrl) {
 // Scenario
 // ---------------------------------------------------------------------------
 
-async function runScenario({ baseUrl, browser, screenshots }) {
+async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   const errors = [];
-  const sql = sqlClient(baseUrl);
+  const sql = sqlClient(baseUrl, testSqlToken);
   const url = pathname => `${baseUrl}${pathname}`;
   const shot = async (page, name) => {
     if (!screenshots) return;
@@ -634,14 +642,25 @@ let exitCode = 0;
 try {
   const port = Number(option("port", 0)) || (await freePort());
   const baseUrl = baseUrlOption ?? `http://127.0.0.1:${port}`;
+  const testSqlToken = process.env.STORYQUEST_LOCAL_SQL_TOKEN ?? (!baseUrlOption ? randomBytes(32).toString("hex") : "");
+  if (testSqlToken.length < 32) {
+    throw new Error("A local SQL token is required; omit --url to start a protected local stack, or set STORYQUEST_LOCAL_SQL_TOKEN (32+ characters).");
+  }
 
   if (!baseUrlOption) {
     buildStaticIfNeeded();
     log(`starting the local stack on port ${port}`);
-    stack = await startStack(port);
+    stack = await startStack(port, testSqlToken);
   }
   await waitForStack(baseUrl);
   log(`stack ready at ${baseUrl}`);
+  const untrustedSqlResponse = await fetch(`${baseUrl}${SUPABASE_PREFIX}/__test__/sql`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sql: "select 1" }),
+  });
+  check(untrustedSqlResponse.status === 404, "test SQL endpoint rejects requests without the private token");
+  if (untrustedSqlResponse.status !== 404) throw new Error("the local test SQL endpoint is not protected");
 
   browser = await chromium.launch({ headless });
   log(`browser launched (${headless ? "headless" : "headed"} chromium)`);
@@ -650,6 +669,7 @@ try {
     baseUrl,
     browser,
     screenshots: screenshotsDir ? path.resolve(ROOT, screenshotsDir) : null,
+    testSqlToken,
   });
   log(`scenario finished: room ${result.code}, ${result.players} players, ${result.rounds} rounds`);
 } catch (error) {

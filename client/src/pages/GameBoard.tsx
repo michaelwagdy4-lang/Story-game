@@ -165,6 +165,22 @@ export default function GameBoard() {
           <span>الغرفة {data.room.code}</span>
         </div>
       </header>
+      {!live && channel.status !== "idle" && (
+        <div className="game-connection-banner" role="status" aria-live="polite">
+          <span>
+            {channel.status === "replaced"
+              ? "تم فتح اللاعب من جهاز آخر. أعد الاتصال هنا إذا كنت تريد متابعة اللعب من هذا الجهاز."
+              : channel.status === "reconnecting"
+                ? "انقطع الاتصال المباشر؛ نحاول إعادة الاتصال تلقائيًا. تظل حالة اللعب محفوظة."
+                : "الاتصال المباشر غير متاح. يمكنك إعادة الاتصال لمتابعة تحديثات الغرفة فورًا."}
+          </span>
+          {(channel.status === "replaced" || channel.status === "disconnected") && (
+            <Button variant="outline" size="sm" onClick={channel.reconnect}>
+              <RotateCcw size={15} /> إعادة الاتصال
+            </Button>
+          )}
+        </div>
+      )}
       <main className="game-layout">
         <section className="game-main-card">
           <div className="game-heading">

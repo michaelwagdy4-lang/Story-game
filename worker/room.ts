@@ -579,11 +579,9 @@ export class RoomCoordinator {
         playerId,
         displayName: row.display_name,
         teamId: row.team_id === null ? null : Number(row.team_id),
-        profileId: row.profile_id ?? null,
         isHost: Boolean(row.profile_id) && row.profile_id === roomRow.host_id,
         connected: sockets.has(playerId),
         ready: row.status === "online",
-        joinedAt: row.joined_at ?? null,
       };
     });
   }
@@ -593,11 +591,9 @@ export class RoomCoordinator {
       playerId: attachment.playerId,
       displayName: attachment.displayName,
       teamId: attachment.teamId,
-      profileId: attachment.profileId,
       isHost: this.isHost(attachment),
       connected: true,
       ready: attachment.ready,
-      joinedAt: attachment.joinedAt,
     }));
   }
 

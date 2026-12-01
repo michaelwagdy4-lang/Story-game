@@ -368,6 +368,9 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
 .dark .game-shell{background:var(--background);color:var(--foreground)}
 .game-topbar{height:72px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 clamp(20px,5vw,72px);background:color-mix(in srgb,var(--paper) 92%,transparent);backdrop-filter:blur(14px)}
 .game-topbar__meta{display:flex;align-items:center;gap:14px;color:var(--navy-muted);font-size:.85rem}
+.game-connection-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px clamp(20px,5vw,72px);border-bottom:1px solid color-mix(in srgb,var(--coral) 25%,var(--line));background:color-mix(in srgb,var(--coral) 8%,var(--paper));color:var(--navy);font-size:.82rem}
+.game-connection-banner>span{min-width:0;line-height:1.5}
+.dark .game-connection-banner{background:color-mix(in srgb,var(--coral) 12%,var(--background));color:var(--foreground)}
 .game-layout{max-width:1240px;margin:0 auto;padding:34px clamp(20px,5vw,72px) 56px;display:grid;grid-template-columns:minmax(0,1.55fr) minmax(310px,.75fr);gap:24px}
 .game-main-card,.game-side-card{border:1px solid var(--line);background:var(--paper);border-radius:24px;box-shadow:0 18px 50px #15243a0d;padding:24px}
 .dark .game-main-card,.dark .game-side-card{background:var(--card);box-shadow:none}
@@ -380,6 +383,7 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
 .claimed-card{border-radius:18px;padding:20px;background:linear-gradient(145deg,#20344f,#15243a);color:#fff;box-shadow:0 14px 28px #15243a22}.claimed-card h2{margin:6px 0 8px;font-size:1.35rem}.claimed-card p{margin:0;color:#e5edf3;line-height:1.7;font-size:.9rem}.claimed-card>small{display:block;margin-top:12px;color:var(--gold-light)}.claimed-card__actions{display:grid;gap:9px;margin-top:20px}.claimed-card__actions .button-gold{color:var(--navy)}
 .empty-claim{border:1px solid var(--line);border-radius:18px;padding:28px 18px;display:grid;justify-items:center;text-align:center;gap:8px;color:var(--navy-muted)}.empty-claim strong{color:var(--navy)}.empty-claim span{font-size:.8rem}.game-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.game-stats div{border-radius:12px;background:var(--muted);padding:11px 7px;text-align:center}.game-stats span{display:block;color:var(--navy-muted);font-size:.66rem}.game-stats strong{display:block;margin-top:5px;font-size:1.1rem}.game-complete{max-width:620px;margin:14vh auto;padding:48px 28px;text-align:center;border:1px solid var(--line);border-radius:24px;background:var(--paper);box-shadow:0 18px 50px #15243a12}.game-complete>svg{color:var(--gold)}.game-complete h1{font-size:2.2rem;margin:12px 0}.game-complete p{color:var(--navy-muted);margin-bottom:26px}.game-complete strong{color:var(--gold)}
 @media (max-width:850px){.game-layout{grid-template-columns:1fr;padding-top:22px}.game-topbar{height:62px}.stage-art{height:360px}.game-side-card{order:2}.game-heading{gap:10px}.game-score-pill{min-width:82px;padding:9px}.game-score-pill small{font-size:.62rem}}
+@media (max-width:430px){.game-topbar{padding-inline:14px}.game-topbar__meta{gap:8px;font-size:.72rem}.game-connection-banner{align-items:flex-start;padding-inline:14px;font-size:.75rem}.game-connection-banner button{flex:0 0 auto}.game-layout{padding-inline:14px}}
 
 
 /* Phase 5 — leaderboard and final results */

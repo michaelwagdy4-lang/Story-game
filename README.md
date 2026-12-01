@@ -46,6 +46,22 @@ pnpm worker:dev                  # http://127.0.0.1:8787
 For local `vite dev` (no Worker in front), set `VITE_SUPABASE_URL` and
 `VITE_SUPABASE_ANON_KEY` so `/api/config` is served by the dev plugin.
 
+### Safe local game trial (no credentials)
+
+The full browser trial uses the real Worker, Durable Object, PostgreSQL migrations,
+and an isolated in-memory PGlite database. It needs no `.env`, Supabase project,
+production database, or Cloudflare account:
+
+```bash
+pnpm install
+pnpm browser:install       # one-time Chromium download
+pnpm browser:accept        # starts and stops its own isolated game stack
+```
+
+The local stack's SQL inspection endpoint is disabled unless the acceptance
+runner supplies a fresh, private per-run token. Never reuse this test harness
+with production credentials or expose a manually started stack as a public service.
+
 Deployment, secrets and rollback: [docs/DEPLOYMENT_ROLLBACK.md](docs/DEPLOYMENT_ROLLBACK.md).
 API reference: [docs/WORKER_API.md](docs/WORKER_API.md).
 
@@ -88,6 +104,8 @@ and marked server-side vs. public.
 | `pnpm cf:preflight` | Read-only check of `CLOUDFLARE_API_TOKEN`: account, Pages project and permissions |
 | `pnpm worker:dev` | Worker + Durable Object + SPA assets on the local Workers runtime (port 8787) |
 | `pnpm worker:dry-run` | Bundle the Worker for workerd and validate the Durable Object migration (no credentials) |
+| `pnpm browser:install` | Download Playwright Chromium for the isolated local acceptance run |
+| `pnpm browser:accept` | Run the full two-team browser game trial on disposable local PGlite (no production credentials) |
 | `pnpm worker:deploy` | Deploy the Worker (requires `CLOUDFLARE_API_TOKEN`) |
 | `pnpm dev:static` / `pnpm build:static` | Static client only (no API) |
 

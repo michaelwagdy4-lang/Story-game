@@ -152,16 +152,24 @@ export default function JoinRoom() {
         <span>نبحث عن الغرفة…</span>
       </div>
     );
-  if (lobby.error || !lobby.data)
+  if (!lobby.data)
     return (
       <div className="join-shell">
         <div className="join-card join-card--center">
-          <DoorOpen size={38} />
-          <h1>الغرفة غير موجودة</h1>
-          <p>تحقق من رمز الدعوة أو اطلب رابطًا جديدًا من قائد اللعبة.</p>
-          <Link href="/workspace" className="join-back">
-            <ArrowRight size={15} /> العودة
-          </Link>
+          {lobby.error?.data?.code === "NOT_FOUND" ? <DoorOpen size={38} /> : <WifiOff size={38} />}
+          <h1>{lobby.error?.data?.code === "NOT_FOUND" ? "الغرفة غير موجودة" : "تعذّر الاتصال بالغرفة"}</h1>
+          <p>
+            {lobby.error?.data?.code === "NOT_FOUND"
+              ? "تحقق من رمز الدعوة أو اطلب رابطًا جديدًا من قائد اللعبة."
+              : "قد يكون الاتصال انقطع مؤقتًا. جرّب تحديث بيانات الغرفة قبل الرجوع."}
+          </p>
+          {lobby.error?.data?.code !== "NOT_FOUND" && (
+            <Button variant="outline" onClick={() => void lobby.refetch()} disabled={lobby.isFetching}>
+              {lobby.isFetching ? <Loader2 className="animate-spin" size={16} /> : <Wifi size={16} />}
+              إعادة المحاولة
+            </Button>
+          )}
+          <Link href="/workspace" className="join-back"><ArrowRight size={15} /> العودة</Link>
         </div>
       </div>
     );
