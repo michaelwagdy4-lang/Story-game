@@ -248,9 +248,28 @@ suite("Phase 6 database-backed gameplay", () => {
       guestSession: input.guestSession === fixture.sessions[0] ? fixture.sessions[1] : fixture.sessions[0],
     });
     expect(otherStateAfterReturn.deckCount).toBe(2);
-    await expect(caller.game.drawCard(otherInput)).resolves.toMatchObject({ card: { active: true } });
+    await expect(caller.game.drawCard(otherInput)).resolves.toMatchObject({ card: { id: expect.any(Number), title: expect.any(String) } });
     const originalPlayerState = await caller.game.state(input);
     expect(originalPlayerState.deckCount).toBe(1);
+  });
+
+  it("keeps answer keys and correctness metadata out of player card responses", async () => {
+    const input = {
+      code: fixture.roomCode,
+      playerId: fixture.players[0],
+      guestSession: fixture.sessions[0],
+    };
+    const claim = await caller.game.drawCard(input);
+    const state = await caller.game.state(input);
+
+    for (const card of [claim.card, state.activeTeamClaims[0].card]) {
+      expect(card).toMatchObject({ id: expect.any(Number), title: expect.any(String), body: expect.any(String) });
+      expect(card).not.toHaveProperty("answer");
+      expect(card).not.toHaveProperty("question");
+      expect(card).not.toHaveProperty("educationalExplanation");
+      expect(card).not.toHaveProperty("isDistractor");
+      expect(card).not.toHaveProperty("stageId");
+    }
   });
 
   it("records correct scoring once and exposes final leaderboard results", async () => {
