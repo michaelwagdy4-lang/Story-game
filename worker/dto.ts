@@ -13,6 +13,8 @@ export type CardRow = {
   id: number | string;
   story_id: number | string;
   stage_id: number | string | null;
+  category_id?: number | string | null;
+  puzzle_piece_id?: number | string | null;
   title: string;
   body: string;
   detail: string | null;
@@ -33,6 +35,7 @@ export const PUBLIC_CARD_FIELDS = [
   "id",
   "storyId",
   "stageId",
+  "categoryId",
   "title",
   "body",
   "detail",
@@ -58,6 +61,7 @@ export type PublicCard = {
   id: number;
   storyId: number;
   stageId: number | null;
+  categoryId: number | null;
   title: string;
   body: string;
   detail: string | null;
@@ -74,12 +78,19 @@ const toNumber = (value: number | string | null | undefined): number =>
 const toNullableNumber = (value: number | string | null | undefined): number | null =>
   value === null || value === undefined ? null : Number(value);
 
-/** Player-facing card. Never includes answers or explanations. */
+/**
+ * Player-facing card. Never includes answers or explanations.
+ *
+ * Accepts both shapes it is fed in practice: PostgREST rows (snake_case) and the
+ * camelCase JSON returned by the `sq_public_card` SQL projection.
+ */
 export function publicCard(row: CardRow): PublicCard {
+  const source = row as CardRow & Record<string, unknown>;
   return {
     id: toNumber(row.id),
-    storyId: toNumber(row.story_id),
-    stageId: toNullableNumber(row.stage_id),
+    storyId: toNumber((source.story_id ?? source.storyId) as number),
+    stageId: toNullableNumber((source.stage_id ?? source.stageId) as number | null),
+    categoryId: toNullableNumber((source.category_id ?? source.categoryId) as number | null),
     title: row.title,
     body: row.body,
     detail: row.detail ?? null,
@@ -96,6 +107,7 @@ export function publicCard(row: CardRow): PublicCard {
 export function adminCard(row: CardRow) {
   return {
     ...publicCard(row),
+    puzzlePieceId: toNullableNumber(row.puzzle_piece_id),
     educationalExplanation: row.educational_explanation ?? null,
     answer: row.answer ?? null,
     // Always a valid timestamp string: the SPA feeds these straight to `new Date`.
@@ -108,6 +120,7 @@ export type StageRow = {
   id: number | string;
   story_id: number | string;
   stage_number: number;
+  completion_mode?: string | null;
   title: string;
   subtitle: string | null;
   description: string | null;
@@ -126,6 +139,7 @@ export function publicStage(row: StageRow) {
   return {
     id: toNumber(row.id),
     storyId: toNumber(row.story_id),
+    completionMode: row.completion_mode === "maximum" ? "maximum" : "exact",
     stageNumber: row.stage_number,
     title: row.title,
     subtitle: row.subtitle ?? null,
@@ -139,6 +153,7 @@ export function publicStage(row: StageRow) {
 export function adminStage(row: StageRow) {
   return {
     ...publicStage(row),
+    completionMode: row.completion_mode === "maximum" ? "maximum" : "exact",
     educationalExplanation: row.educational_explanation ?? null,
     learningObjective: row.learning_objective ?? null,
   };

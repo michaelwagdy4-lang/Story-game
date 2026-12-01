@@ -269,7 +269,7 @@ export async function getStoryWorkspace(db: Db, storyId: number) {
   );
   if (!story) return null;
 
-  const [stages, cards, configs] = await Promise.all([
+  const [stages, cards, configs, categories] = await Promise.all([
     unwrap<StageRow[]>(
       db.from("story_stages").select("*").eq("story_id", storyId).order("stage_number")
     ),
@@ -296,13 +296,20 @@ export async function getStoryWorkspace(db: Db, storyId: number) {
         .select("*, story_stages!inner(story_id)")
         .eq("story_stages.story_id", storyId)
     ),
+    listCategories(db, { includeInactive: true }),
   ]);
+  const limits = await listStageCategoryLimits(
+    db,
+    stages.map(stage => Number(stage.id))
+  );
 
   return {
     story: adminStory(story),
     stages: stages.map(adminStage),
     cards: cards.map(adminCard),
     puzzleConfigs: configs.map(puzzleConfigDto),
+    categories,
+    categoryLimits: limits,
   };
 }
 
@@ -737,6 +744,166 @@ export async function buildLeaderboard(db: Db, roomId: number, sessionId: number
     }));
 
   return { teams, players, stages, eventCount: ledger.length };
+}
+
+// ---------------------------------------------------------------------------
+// Card categories and per-stage category limits
+// ---------------------------------------------------------------------------
+
+export type CategoryRow = {
+  id: number;
+  code: string;
+  name_ar: string;
+  name_en: string;
+  color: string;
+  icon: string | null;
+  description: string | null;
+  display_order: number;
+  is_active: boolean;
+};
+
+export type CategoryDTO = {
+  id: number;
+  code: string;
+  nameAr: string;
+  nameEn: string;
+  color: string;
+  icon: string | null;
+  description: string | null;
+  displayOrder: number;
+  isActive: boolean;
+};
+
+export type StageCategoryLimitRow = {
+  id: number;
+  stage_id: number;
+  category_id: number;
+  required_count: number;
+  max_count: number;
+};
+
+export type StageCategoryLimitDTO = {
+  stageId: number;
+  categoryId: number;
+  requiredCount: number;
+  maxCount: number;
+};
+
+export function categoryDto(row: CategoryRow): CategoryDTO {
+  return {
+    id: Number(row.id),
+    code: row.code,
+    nameAr: row.name_ar,
+    nameEn: row.name_en,
+    color: row.color,
+    icon: row.icon ?? null,
+    description: row.description ?? null,
+    displayOrder: Number(row.display_order),
+    isActive: row.is_active,
+  };
+}
+
+export function stageCategoryLimitDto(row: StageCategoryLimitRow): StageCategoryLimitDTO {
+  return {
+    stageId: Number(row.stage_id),
+    categoryId: Number(row.category_id),
+    requiredCount: Number(row.required_count),
+    maxCount: Number(row.max_count),
+  };
+}
+
+export async function listCategories(db: Db, options: { includeInactive?: boolean } = {}) {
+  let query = db.from("card_categories").select("*");
+  if (!options.includeInactive) query = query.eq("is_active", true);
+  const rows = await unwrap<CategoryRow[]>(query.order("display_order").order("id"));
+  return rows.map(categoryDto);
+}
+
+export async function updateCategoryRow(db: Db, id: number, patch: Record<string, unknown>) {
+  await unwrap(db.from("card_categories").update(patch).eq("id", id).select("id"));
+}
+
+export async function listStageCategoryLimits(db: Db, stageIds: number[]) {
+  if (!stageIds.length) return [] as StageCategoryLimitDTO[];
+  const rows = await unwrap<StageCategoryLimitRow[]>(
+    db.from("stage_category_limits").select("*").in("stage_id", stageIds).order("category_id")
+  );
+  return rows.map(stageCategoryLimitDto);
+}
+
+/** Replaces the whole configuration for one stage inside a single writer. */
+export async function saveStageCategoryLimits(
+  db: Db,
+  stageId: number,
+  completionMode: "exact" | "maximum",
+  limits: Array<{ categoryId: number; requiredCount: number; maxCount: number }>
+) {
+  await updateStageRow(db, stageId, { completion_mode: completionMode });
+  const removed = await db.from("stage_category_limits").delete().eq("stage_id", stageId);
+  if (removed.error) throw removed.error;
+  if (!limits.length) return [] as StageCategoryLimitDTO[];
+  const inserted = await db.from("stage_category_limits").insert(
+    limits.map(limit => ({
+      stage_id: stageId,
+      category_id: limit.categoryId,
+      required_count: limit.requiredCount,
+      max_count: limit.maxCount,
+    }))
+  );
+  if (inserted.error) throw inserted.error;
+  return listStageCategoryLimits(db, [stageId]);
+}
+
+export type CategoryProgressRow = {
+  category_id: number;
+  accepted_count: number;
+  stage_id: number;
+};
+
+/** Authoritative per-team counters for the active stage. */
+export async function listCategoryProgress(db: Db, roomId: number, teamId: number, stageId: number) {
+  const rows = await unwrap<CategoryProgressRow[]>(
+    db
+      .from("game_stage_category_progress")
+      .select("*")
+      .eq("game_room_id", roomId)
+      .eq("team_id", teamId)
+      .eq("stage_id", stageId)
+  );
+  return rows.map(row => ({
+    categoryId: Number(row.category_id),
+    acceptedCount: Number(row.accepted_count),
+  }));
+}
+
+export type AcceptedCardRow = {
+  id: number;
+  card_id: number;
+  stage_id: number;
+  category_id: number;
+  team_id: number;
+  accepted_at: string;
+  cards?: { title: string } | null;
+};
+
+/** Accepted cards for one team, across every stage, newest last. */
+export async function listAcceptedCards(db: Db, roomId: number, teamId: number) {
+  const rows = await unwrap<AcceptedCardRow[]>(
+    db
+      .from("accepted_stage_cards")
+      .select("*, cards(title)")
+      .eq("game_room_id", roomId)
+      .eq("team_id", teamId)
+      .order("accepted_at")
+  );
+  return rows.map(row => ({
+    id: Number(row.id),
+    cardId: Number(row.card_id),
+    stageId: Number(row.stage_id),
+    categoryId: Number(row.category_id),
+    title: row.cards?.title ?? "",
+    acceptedAt: row.accepted_at,
+  }));
 }
 
 // ---------------------------------------------------------------------------

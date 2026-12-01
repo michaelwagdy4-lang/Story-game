@@ -32,6 +32,21 @@ export type ValidatableCard = {
   active: boolean;
   isDistractor: boolean;
   cardType: string;
+  categoryId?: number | null;
+};
+
+export type ValidatableCategoryLimit = {
+  stageId: number;
+  categoryId: number;
+  requiredCount: number;
+  maxCount: number;
+};
+
+export type ValidatableCategory = { id: number; nameAr: string };
+
+export type CategoryValidationContext = {
+  categories?: readonly ValidatableCategory[];
+  limits?: readonly ValidatableCategoryLimit[];
 };
 
 export type ValidatableConfig = {
@@ -44,7 +59,8 @@ export type ValidatableConfig = {
 export function validateStoryForPublishing(
   workspace: { stages: readonly ValidatableStage[]; cards: readonly ValidatableCard[] },
   configs: readonly ValidatableConfig[],
-  target: ValidationTarget
+  target: ValidationTarget,
+  categoryContext: CategoryValidationContext = {}
 ): ContentValidationResult {
   const issues: ContentValidationIssue[] = [];
   const configByStage = new Map(configs.map(config => [config.stageId, config]));
@@ -87,6 +103,56 @@ export function validateStoryForPublishing(
       });
     }
 
+    // Category configuration: every stage that declares limits must have enough
+    // eligible cards to satisfy its required counts.
+    const categoryNames = new Map((categoryContext.categories ?? []).map(category => [category.id, category.nameAr]));
+    const stageLimits = (categoryContext.limits ?? []).filter(limit => limit.stageId === stage.id);
+    for (const limit of stageLimits) {
+      if (!Number.isInteger(limit.requiredCount) || !Number.isInteger(limit.maxCount)) {
+        issues.push({
+          code: "CATEGORY_LIMIT_INVALID",
+          scope: "stage",
+          stageId: stage.id,
+          message: `حدود فئة «${categoryNames.get(limit.categoryId) ?? limit.categoryId}» في المرحلة «${stage.title}» غير صالحة.`,
+        });
+        continue;
+      }
+      if (limit.requiredCount < 0 || limit.maxCount < limit.requiredCount) {
+        issues.push({
+          code: "CATEGORY_LIMIT_INVALID",
+          scope: "stage",
+          stageId: stage.id,
+          message: `الحد الأقصى لفئة «${categoryNames.get(limit.categoryId) ?? limit.categoryId}» يجب أن يكون أكبر من أو يساوي المطلوب.`,
+        });
+      }
+      const eligible = workspace.cards.filter(
+        card =>
+          card.active &&
+          !card.isDistractor &&
+          card.categoryId === limit.categoryId &&
+          (card.stageId === null || card.stageId === stage.id)
+      ).length;
+      if (eligible < limit.requiredCount) {
+        issues.push({
+          code: "INSUFFICIENT_CATEGORY_CARDS",
+          scope: "stage",
+          stageId: stage.id,
+          message: `المرحلة «${stage.title}» تحتاج ${limit.requiredCount} كروت من فئة «${categoryNames.get(limit.categoryId) ?? limit.categoryId}»، والمتاح ${eligible}.`,
+        });
+      }
+    }
+    if (stageLimits.length) {
+      const totalRequired = stageLimits.reduce((sum, limit) => sum + Math.max(0, limit.requiredCount), 0);
+      if (totalRequired <= 0) {
+        issues.push({
+          code: "CATEGORY_LIMITS_EMPTY",
+          scope: "stage",
+          stageId: stage.id,
+          message: `المرحلة «${stage.title}» تحتاج حدًا واحدًا على الأقل أكبر من صفر.`,
+        });
+      }
+    }
+
     const config = configByStage.get(stage.id);
     if (!config) {
       issues.push({
@@ -123,6 +189,13 @@ export function validateStoryForPublishing(
         code: "DISTRACTOR_FLAG",
         scope: "card",
         message: `الكارت «${card.title}» نوعه مشتت لكنه غير معلّم كمشتت.`,
+      });
+    }
+    if (!card.categoryId) {
+      issues.push({
+        code: "CARD_CATEGORY_MISSING",
+        scope: "card",
+        message: `الكارت «${card.title}» يحتاج فئة (صلاة / موقف / استجابة / حاضرا).`,
       });
     }
     if (card.stageId !== null && !stages.some(stage => stage.id === card.stageId)) {

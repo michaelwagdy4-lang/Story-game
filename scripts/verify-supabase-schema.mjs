@@ -131,9 +131,10 @@ try {
     order by 1
   `);
   const expected = [
-    "audit_events", "card_claims", "cards", "game_rooms", "game_sessions",
-    "profiles", "puzzle_pieces", "room_players", "room_teams", "score_ledger",
-    "stage_puzzle_configs", "stories", "story_stages",
+    "accepted_stage_cards", "audit_events", "card_categories", "card_claims", "cards",
+    "game_rooms", "game_sessions", "game_stage_category_progress", "profiles",
+    "puzzle_pieces", "room_players", "room_teams", "score_ledger",
+    "stage_category_limits", "stage_puzzle_configs", "stories", "story_stages",
     "team_puzzle_discoveries", "team_stage_progress",
   ];
   const actual = tables.rows.map((row) => row.name);
@@ -484,6 +485,290 @@ try {
   check(
     "H3: a replay after the stage completed is still idempotent",
     replayAfterCompletion.rows[0].result.alreadyProcessed === true
+  );
+
+  // =========================================================================
+  // Card categories and per-stage category limits
+  // =========================================================================
+  await resetRole(db);
+
+  const categories = await db.query(
+    "select id, code, name_ar, name_en, color from public.card_categories order by display_order"
+  );
+  check(
+    "the four default categories are seeded",
+    categories.rows.length === 4 &&
+      ["PRAYER", "SITUATION", "RESPONSE", "PRESENT"].every(code =>
+        categories.rows.some(row => row.code === code)
+      ),
+    categories.rows.map(row => row.code).join(", ")
+  );
+  check(
+    "categories carry the documented colours and Arabic names",
+    categories.rows.find(row => row.code === "PRAYER")?.color === "#8B5CF6" &&
+      categories.rows.find(row => row.code === "SITUATION")?.color === "#3B82F6" &&
+      categories.rows.find(row => row.code === "RESPONSE")?.color === "#10B981" &&
+      categories.rows.find(row => row.code === "PRESENT")?.color === "#F59E0B" &&
+      categories.rows.every(row => row.name_ar && row.name_en)
+  );
+
+  await expectRejected(
+    db,
+    "a card without a category is rejected",
+    `insert into public.cards (story_id, stage_id, title, body, category_id)
+     values (${storyId}, ${stageId}, 'No category', 'Body', null)`,
+    "not-null"
+  );
+  await expectRejected(
+    db,
+    "a card with an unknown category is rejected",
+    `insert into public.cards (story_id, stage_id, title, body, category_id)
+     values (${storyId}, ${stageId}, 'Bad category', 'Body', 9999)`,
+    "foreign key"
+  );
+
+  const prayer = categories.rows.find(row => row.code === "PRAYER");
+  const situation = categories.rows.find(row => row.code === "SITUATION");
+
+  const catStory = await db.query(
+    `insert into public.stories (slug, title, created_by) values ('category-probe', 'Category probe', $1) returning id`,
+    [adminId]
+  );
+  const catStoryId = catStory.rows[0].id;
+  const catStage1 = await db.query(
+    `insert into public.story_stages (story_id, stage_number, title, image_path)
+     values ($1, 1, 'Stage One', '/art/one.jpg') returning id`,
+    [catStoryId]
+  );
+  const catStage1Id = catStage1.rows[0].id;
+  const catStage2 = await db.query(
+    `insert into public.story_stages (story_id, stage_number, title, image_path)
+     values ($1, 2, 'Stage Two', '/art/two.jpg') returning id`,
+    [catStoryId]
+  );
+  const catStage2Id = catStage2.rows[0].id;
+
+  const prayerCards = await db.query(
+    `insert into public.cards (story_id, stage_id, title, body, category_id)
+     select $1, $2, 'Prayer ' || series, 'Body', $3 from generate_series(1, 4) as series returning id`,
+    [catStoryId, catStage1Id, prayer.id]
+  );
+  const situationCard = await db.query(
+    `insert into public.cards (story_id, stage_id, title, body, category_id)
+     values ($1, $2, 'Situation one', 'Body', $3) returning id`,
+    [catStoryId, catStage1Id, situation.id]
+  );
+  await db.query(
+    `insert into public.cards (story_id, stage_id, title, body, category_id)
+     values ($1, $2, 'Stage two card', 'Body', $3)`,
+    [catStoryId, catStage2Id, prayer.id]
+  );
+  await db.query(
+    `insert into public.stage_puzzle_configs (stage_id, grid_rows, grid_columns, total_pieces)
+     values ($1, 2, 2, 4), ($2, 2, 2, 4)`,
+    [catStage1Id, catStage2Id]
+  );
+  for (const [stage, count] of [[catStage1Id, 4], [catStage2Id, 4]]) {
+    for (let piece = 0; piece < count; piece += 1) {
+      await db.query(
+        `insert into public.puzzle_pieces
+           (stage_id, piece_index, row_index, column_index, x_percent, y_percent, width_percent, height_percent)
+         values ($1, $2, $3, $4, 0, 0, 50, 50)`,
+        [stage, piece, Math.floor(piece / 2), piece % 2]
+      );
+    }
+  }
+
+  // exact stage: 2 required, 3 allowed. The third prayer is only accepted once
+  // the stage switches to "maximum", proving required != max.
+  await db.query(
+    `insert into public.stage_category_limits (stage_id, category_id, required_count, max_count)
+     values ($1, $2, 2, 3)`,
+    [catStage1Id, prayer.id]
+  );
+  await db.query(
+    `insert into public.stage_category_limits (stage_id, category_id, required_count, max_count)
+     values ($1, $2, 1, 2)`,
+    [catStage1Id, situation.id]
+  );
+  await db.query(
+    `insert into public.stage_category_limits (stage_id, category_id, required_count, max_count)
+     values ($1, $2, 5, 6)`,
+    [catStage2Id, prayer.id]
+  );
+  const stage1Limits = await db.query(
+    "select category_id, required_count, max_count from public.stage_category_limits where stage_id = $1 order by category_id",
+    [catStage1Id]
+  );
+  const stage2Limits = await db.query(
+    "select category_id, required_count, max_count from public.stage_category_limits where stage_id = $1 order by category_id",
+    [catStage2Id]
+  );
+  check("stage category limits are stored", stage1Limits.rows.length === 2);
+  check(
+    "each stage has independent limits",
+    Number(stage1Limits.rows.find(row => Number(row.category_id) === Number(prayer.id)).required_count) === 2 &&
+      Number(stage2Limits.rows[0].required_count) === 5
+  );
+  await expectRejected(
+    db,
+    "a category cannot be configured twice for one stage",
+    `insert into public.stage_category_limits (stage_id, category_id, required_count, max_count)
+     values (${catStage1Id}, ${prayer.id}, 1, 1)`,
+    "duplicate key"
+  );
+  await expectRejected(
+    db,
+    "a maximum below the required count is rejected",
+    `insert into public.stage_category_limits (stage_id, category_id, required_count, max_count)
+     values (${catStage1Id}, ${categories.rows.find(row => row.code === "RESPONSE").id}, 4, 2)`,
+    "check constraint"
+  );
+
+  // Publishing guard: stage 2 promises 5 prayer cards but only one is eligible.
+  await expectRejected(
+    db,
+    "publishing is blocked when a category has too few eligible cards",
+    `update public.stories set status = 'published' where id = ${catStoryId}`,
+    "enough cards"
+  );
+  await db.query(
+    `update public.stage_category_limits set required_count = 1, max_count = 1
+     where stage_id = $1 and category_id = $2`,
+    [catStage2Id, prayer.id]
+  );
+  await db.exec(`update public.stories set status = 'published' where id = ${catStoryId}`);
+  check("publishing succeeds once every category has enough eligible cards", true);
+
+  // ---- Gameplay: capacity, mode, idempotency ------------------------------
+  const catRoom = await db.query(
+    `insert into public.game_rooms (code, name, story_id, host_id, status, max_players, team_count, players_per_team)
+     values ('CAT123', 'Category room', $1, $2, 'lobby', 8, 2, 4) returning id`,
+    [catStoryId, hostId]
+  );
+  const catRoomId = catRoom.rows[0].id;
+  const catTeams = await db.query(
+    `insert into public.room_teams (room_id, name, color, max_players)
+     values ($1, 'Gold', 'gold', 4), ($1, 'Teal', 'teal', 4) returning id, name`,
+    [catRoomId]
+  );
+  const catTeam1 = catTeams.rows.find(row => row.name === "Gold").id;
+  const catPlayer = await db.query(
+    `insert into public.room_players (room_id, team_id, profile_id, display_name, guest_session_hash)
+     values ($1, $2, $3, 'Category player', 'hash-category') returning id`,
+    [catRoomId, catTeam1, playerId]
+  );
+  const catPlayerId = catPlayer.rows[0].id;
+  const catActivated = await db.query("select public.sq_activate_room($1::bigint, $2::uuid) as result", [
+    catRoomId,
+    hostId,
+  ]);
+  const catSessionId = catActivated.rows[0].result.sessionId;
+
+  const claimFor = async cardId => {
+    const suffix = Math.random().toString(36).slice(2, 8);
+    const row = await db.query(
+      `insert into public.card_claims
+         (session_id, card_id, team_id, player_id, status, active_card_key, active_team_key)
+       values ($1, $2::bigint, $3::bigint, $4::bigint, 'claimed', $5, $6) returning id`,
+      [catSessionId, cardId, catTeam1, catPlayerId, `cat:${cardId}:${suffix}`, `cat-team:${suffix}`]
+    );
+    return row.rows[0].id;
+  };
+  const placeWith = claimId =>
+    db.query("select public.sq_place_card($1::bigint, $2::bigint, $3) as result", [
+      claimId,
+      catPlayerId,
+      "hash-category",
+    ]);
+  const categoryCount = async categoryId =>
+    Number(
+      (
+        await db.query(
+          `select coalesce(sum(accepted_count), 0)::int as total from public.game_stage_category_progress
+           where game_room_id = $1 and team_id = $2 and category_id = $3`,
+          [catRoomId, catTeam1, categoryId]
+        )
+      ).rows[0].total
+    );
+
+  const claim1 = await claimFor(prayerCards.rows[0].id);
+  const place1 = (await placeWith(claim1)).rows[0].result;
+  check("a category card is accepted and counted", place1.accepted === true && Number(place1.acceptedCount) === 1);
+  check("the accepted card increments only its own category", (await categoryCount(prayer.id)) === 1);
+  check("other categories stay at zero", (await categoryCount(situation.id)) === 0);
+
+  const place2 = (await placeWith(await claimFor(prayerCards.rows[1].id))).rows[0].result;
+  check("a second card fills the required count", Number(place2.acceptedCount) === 2);
+  check("the stage is not complete while another category is unmet", place2.completed === false);
+
+  const claim3 = await claimFor(prayerCards.rows[2].id);
+  const place3 = (await placeWith(claim3)).rows[0].result;
+  check(
+    "an exact stage rejects a card beyond the required count",
+    place3.rejected === "CATEGORY_FULL" && place3.accepted === false,
+    JSON.stringify({ rejected: place3.rejected, accepted: place3.accepted })
+  );
+  const returnedClaim = await db.query("select status from public.card_claims where id = $1", [claim3]);
+  check("a rejected card returns to the shared deck", returnedClaim.rows[0].status === "returned");
+  const rejectedLedger = await db.query(
+    `select count(*)::int as total from public.score_ledger where event_type = 'correct_card' and session_id = $1`,
+    [catSessionId]
+  );
+  check("a rejected card scores nothing", Number(rejectedLedger.rows[0].total) === 2);
+
+  await db.exec(`update public.story_stages set completion_mode = 'maximum' where id = ${catStage1Id}`);
+  const place3b = (await placeWith(await claimFor(prayerCards.rows[2].id))).rows[0].result;
+  check(
+    "a maximum stage accepts up to its maximum",
+    place3b.accepted === true && Number(place3b.acceptedCount) === 3,
+    JSON.stringify({ accepted: place3b.accepted, count: place3b.acceptedCount })
+  );
+  const place4 = (await placeWith(await claimFor(prayerCards.rows[3].id))).rows[0].result;
+  check(
+    "no category can exceed its maximum",
+    place4.rejected === "CATEGORY_FULL" && (await categoryCount(prayer.id)) === 3,
+    JSON.stringify({ rejected: place4.rejected, count: await categoryCount(prayer.id) })
+  );
+
+  const placeSituation = (await placeWith(await claimFor(situationCard.rows[0].id))).rows[0].result;
+  check("a different category stays available", placeSituation.accepted === true);
+  check("the stage completes once every required category is met", placeSituation.completed === true);
+
+  const replay1 = (await placeWith(claim1)).rows[0].result;
+  check("replaying an accepted card is idempotent", replay1.alreadyProcessed === true);
+  const acceptedRows = await db.query(
+    "select count(*)::int as total from public.accepted_stage_cards where game_room_id = $1",
+    [catRoomId]
+  );
+  check("each accepted card is recorded exactly once", Number(acceptedRows.rows[0].total) === 4);
+  const correctRows = await db.query(
+    `select count(*)::int as total from public.score_ledger where session_id = $1 and event_type = 'correct_card'`,
+    [catSessionId]
+  );
+  check("repeated submissions award no extra points", Number(correctRows.rows[0].total) === 4);
+  await expectRejected(
+    db,
+    "the same card cannot be accepted twice in one room",
+    `insert into public.accepted_stage_cards
+       (game_room_id, team_id, stage_id, card_id, category_id, player_id, idempotency_key)
+     values (${catRoomId}, ${catTeam1}, ${catStage1Id}, ${prayerCards.rows[0].id}, ${prayer.id}, ${catPlayerId}, 'duplicate-probe')`,
+    "duplicate key"
+  );
+  const otherTeamProgress = await db.query(
+    `select count(*)::int as total from public.game_stage_category_progress
+     where game_room_id = $1 and team_id <> $2`,
+    [catRoomId, catTeam1]
+  );
+  check("category counters are scoped to the team", Number(otherTeamProgress.rows[0].total) === 0);
+
+  const cardEntry = await db.query(
+    "select public.sq_submit_stage_card($1::bigint, $2::bigint, $3::bigint, $4) as result",
+    [catRoomId, catPlayerId, prayerCards.rows[0].id, "idem-probe"]
+  );
+  check(
+    "submit_stage_card reports the settled card without scoring again",
+    cardEntry.rows[0].result.alreadyProcessed === true
   );
 
   await resetRole(db);

@@ -25,6 +25,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { categoryIcon, categoryStyle, type CardCategory } from "@/lib/categories";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
@@ -120,7 +121,12 @@ type CardDraft = {
   question: string;
   answer: string;
   active: boolean;
+  categoryId: string;
+  puzzlePieceId: string;
 };
+
+type CompletionMode = "exact" | "maximum";
+type LimitDraft = Record<string, { required: string; max: string }>;
 
 const emptyStory: StoryDraft = {
   title: "",
@@ -155,6 +161,8 @@ const emptyCard: CardDraft = {
   question: "",
   answer: "",
   active: true,
+  categoryId: "",
+  puzzlePieceId: "",
 };
 
 function ThemeControls() {
@@ -413,24 +421,47 @@ function StageForm({
   onCancel,
   isNew,
   onUpload,
+  categories,
+  initialLimits,
+  initialMode,
 }: {
   initial: StageDraft;
-  onSubmit: (draft: StageDraft) => void;
+  onSubmit: (draft: StageDraft, limits: LimitDraft, mode: CompletionMode) => void;
   submitting: boolean;
   onCancel: () => void;
   isNew: boolean;
   onUpload: (file: File) => Promise<string>;
+  categories: readonly CardCategory[];
+  initialLimits: LimitDraft;
+  initialMode: CompletionMode;
 }) {
   const [draft, setDraft] = useState(initial);
+  const [limits, setLimits] = useState(initialLimits);
+  const [mode, setMode] = useState<CompletionMode>(initialMode);
   useEffect(() => setDraft(initial), [initial]);
+  useEffect(() => setLimits(initialLimits), [initialLimits]);
+  useEffect(() => setMode(initialMode), [initialMode]);
   const update = (key: keyof StageDraft, value: string) =>
     setDraft(current => ({ ...current, [key]: value }));
+  const updateLimit = (categoryId: number, key: "required" | "max", value: string) =>
+    setLimits(current => ({
+      ...current,
+      [String(categoryId)]: {
+        required: current[String(categoryId)]?.required ?? "0",
+        max: current[String(categoryId)]?.max ?? "0",
+        [key]: value,
+      },
+    }));
+  const totalRequired = categories.reduce(
+    (sum, category) => sum + Math.max(0, Number(limits[String(category.id)]?.required ?? 0)),
+    0
+  );
   return (
     <form
       className="studio-form"
       onSubmit={event => {
         event.preventDefault();
-        onSubmit(draft);
+        onSubmit(draft, limits, mode);
       }}
     >
       <div className="studio-modal__title">
@@ -514,6 +545,67 @@ function StageForm({
           onUpload={onUpload}
         />
       </div>
+
+      <section className="category-limit-editor" aria-label="Category Card Limits">
+        <div className="studio-panel-heading">
+          <div>
+            <span className="studio-kicker">CATEGORY CARD LIMITS</span>
+            <h4>حدود كروت الفئات</h4>
+            <p className="category-limit-editor__hint">
+              كل مرحلة لها حدودها المستقلة. «المطلوب» هو عدد الكروت لإكمال الفئة، و«الأقصى» هو سقف القبول.
+            </p>
+          </div>
+          <label className="category-limit-editor__mode">
+            وضع الإكمال
+            <select value={mode} onChange={event => setMode(event.target.value as CompletionMode)}>
+              <option value="exact">إكمال دقيق (حتى العدد المطلوب)</option>
+              <option value="maximum">سعة قصوى (حتى الحد الأقصى)</option>
+            </select>
+          </label>
+        </div>
+        <div className="category-limit-grid">
+          <span>الفئة</span>
+          <span>المطلوب</span>
+          <span>الأقصى</span>
+          {categories.map(category => {
+            const Icon = categoryIcon(category);
+            const value = limits[String(category.id)] ?? { required: "0", max: "0" };
+            return (
+              <div className="category-limit-row" key={category.id} style={categoryStyle(category.color)}>
+                <span className="category-limit-row__name">
+                  <span className="category-dot" aria-hidden="true" />
+                  <Icon size={16} aria-hidden="true" />
+                  <strong>{category.nameAr}</strong>
+                  <small>{category.nameEn}</small>
+                </span>
+                <input
+                  type="number"
+                  min="0"
+                  max="500"
+                  step="1"
+                  aria-label={`${category.nameAr} المطلوب`}
+                  value={value.required}
+                  onChange={event => updateLimit(category.id, "required", event.target.value)}
+                />
+                <input
+                  type="number"
+                  min="0"
+                  max="500"
+                  step="1"
+                  aria-label={`${category.nameAr} الأقصى`}
+                  value={value.max}
+                  onChange={event => updateLimit(category.id, "max", event.target.value)}
+                />
+              </div>
+            );
+          })}
+        </div>
+        <div className="category-limit-summary">
+          <span>إجمالي السعة المطلوبة: <strong>{totalRequired}</strong> كارت</span>
+          {totalRequired === 0 && <span className="category-limit-summary__warn">أضف عددًا مطلوبًا أكبر من صفر.</span>}
+        </div>
+      </section>
+
       <div className="studio-form-actions">
         <Button type="submit" className="button-gold" disabled={submitting}>
           {submitting ? (
@@ -615,6 +707,7 @@ function PuzzleForm({
 function CardForm({
   initial,
   stages,
+  categories,
   onSubmit,
   submitting,
   onCancel,
@@ -622,11 +715,14 @@ function CardForm({
 }: {
   initial: CardDraft;
   stages: Array<{ id: number; stageNumber: number; title: string }>;
+  categories: readonly CardCategory[];
   onSubmit: (draft: CardDraft) => void;
   submitting: boolean;
   onCancel: () => void;
   isNew: boolean;
 }) {
+  const selectedCategory = categories.find(category => String(category.id) === initial.categoryId);
+  const PreviewIcon = categoryIcon(selectedCategory);
   const [draft, setDraft] = useState(initial);
   useEffect(() => setDraft(initial), [initial]);
   const update = (key: keyof CardDraft, value: string | boolean) =>
@@ -683,6 +779,21 @@ function CardForm({
             ))}
           </select>
         </Field>
+        <Field label="الفئة *" hint="كل كارت ينتمي لفئة واحدة فقط.">
+          <select
+            className="studio-input"
+            required
+            value={draft.categoryId}
+            onChange={event => update("categoryId", event.target.value)}
+          >
+            <option value="">اختر الفئة</option>
+            {categories.map(category => (
+              <option key={category.id} value={category.id}>
+                {category.nameAr} — {category.nameEn}
+              </option>
+            ))}
+          </select>
+        </Field>
         <Field label="المرحلة المرتبطة">
           <select
             className="studio-input"
@@ -697,6 +808,25 @@ function CardForm({
             ))}
           </select>
         </Field>
+        <Field label="قطعة الصورة (اختياري)" hint="اتركها فارغة لكشف القطعة التالية تلقائيًا.">
+          <TextInput
+            type="number"
+            min="1"
+            value={draft.puzzlePieceId}
+            onChange={event => update("puzzlePieceId", event.target.value)}
+            placeholder="رقم القطعة"
+          />
+        </Field>
+        {selectedCategory && (
+          <div className="card-preview" style={categoryStyle(selectedCategory.color)}>
+            <span className="card-category-badge">
+              <PreviewIcon size={14} aria-hidden="true" />
+              {selectedCategory.nameAr}
+            </span>
+            <strong>{draft.title || "عنوان الكارت"}</strong>
+            <p>{draft.body || "محتوى الكارت سيظهر هنا."}</p>
+          </div>
+        )}
         <Field label="محتوى الكارت *" wide>
           <TextArea
             required
@@ -829,7 +959,12 @@ export default function ContentStudio() {
   const [modal, setModal] = useState<Modal>(null);
   const [editingStageId, setEditingStageId] = useState<number | null>(null);
   const [editingCardId, setEditingCardId] = useState<number | null>(null);
+  const [cardFilter, setCardFilter] = useState<string>("all");
   const utils = trpc.useUtils();
+  const categoriesQuery = trpc.content.listCategories.useQuery(undefined, {
+    enabled: canManageContent,
+  });
+  const categories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
 
   useEffect(() => {
     if (!selectedId && storiesQuery.data?.[0])
@@ -858,6 +993,22 @@ export default function ContentStudio() {
   );
   const selected = storyQuery.data;
   const story = selected?.story;
+  const categoryById = useMemo(
+    () => new Map(categories.map(category => [category.id, category])),
+    [categories]
+  );
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const card of selected?.cards ?? []) {
+      if (card.categoryId) counts.set(card.categoryId, (counts.get(card.categoryId) ?? 0) + 1);
+    }
+    return counts;
+  }, [selected?.cards]);
+  const visibleCards = useMemo(() => {
+    const cards = selected?.cards ?? [];
+    if (cardFilter === "all") return cards;
+    return cards.filter(card => String(card.categoryId) === cardFilter);
+  }, [cardFilter, selected?.cards]);
 
   const refresh = async () => {
     await utils.content.listStories.invalidate();
@@ -1021,10 +1172,25 @@ export default function ContentStudio() {
             question: cardForEdit.question || "",
             answer: cardForEdit.answer || "",
             active: cardForEdit.active,
+            categoryId: cardForEdit.categoryId ? String(cardForEdit.categoryId) : "",
+            puzzlePieceId: cardForEdit.puzzlePieceId ? String(cardForEdit.puzzlePieceId) : "",
           }
         : emptyCard,
     [cardForEdit]
   );
+  const stageLimitsInitial = useMemo<LimitDraft>(() => {
+    const draft: LimitDraft = {};
+    for (const limit of selected?.categoryLimits ?? []) {
+      if (limit.stageId !== editingStageId) continue;
+      draft[String(limit.categoryId)] = {
+        required: String(limit.requiredCount),
+        max: String(limit.maxCount),
+      };
+    }
+    return draft;
+  }, [editingStageId, selected?.categoryLimits]);
+  const stageCompletionMode: CompletionMode =
+    stageForEdit?.completionMode === "maximum" ? "maximum" : "exact";
 
   if (auth.loading || foundation.isLoading)
     return (
@@ -1060,7 +1226,10 @@ export default function ContentStudio() {
     if (modal === "story" && !story) createStoryMutation.mutate(payload);
     else if (story) updateStoryMutation.mutate({ id: story.id, ...payload });
   };
-  const submitStage = (draft: StageDraft) => {
+  const saveLimitsMutation = trpc.content.saveStageCategoryLimits.useMutation({
+    onError: error => toast.error(error.message),
+  });
+  const submitStage = async (draft: StageDraft, limits: LimitDraft, mode: CompletionMode) => {
     if (!selectedId) return;
     const payload = {
       storyId: selectedId,
@@ -1074,9 +1243,36 @@ export default function ContentStudio() {
       imageUrl: draft.imageUrl || null,
       blurredImageUrl: draft.blurredImageUrl || null,
     };
-    if (stageForEdit)
-      updateStageMutation.mutate({ id: stageForEdit.id, ...payload });
-    else createStageMutation.mutate(payload);
+    const configured = categories
+      .map(category => {
+        const value = limits[String(category.id)];
+        const requiredCount = Math.max(0, Math.trunc(Number(value?.required ?? 0)));
+        const maxCount = Math.max(requiredCount, Math.trunc(Number(value?.max ?? 0)));
+        return { categoryId: category.id, requiredCount, maxCount };
+      })
+      .filter(limit => limit.requiredCount > 0 || limit.maxCount > 0);
+    if (configured.some(limit => limit.maxCount < limit.requiredCount)) {
+      toast.error("الحد الأقصى يجب أن يكون أكبر من أو يساوي العدد المطلوب.");
+      return;
+    }
+    try {
+      const stageId = stageForEdit
+        ? (await updateStageMutation.mutateAsync({ id: stageForEdit.id, ...payload }), stageForEdit.id)
+        : (await createStageMutation.mutateAsync(payload)).id;
+      if (stageId) {
+        await saveLimitsMutation.mutateAsync({
+          storyId: selectedId,
+          stageId,
+          completionMode: mode,
+          limits: configured,
+        });
+        toast.success("تم حفظ حدود الفئات للمرحلة");
+      }
+      setModal(null);
+      await refresh();
+    } catch {
+      // The mutations already surfaced their own error toast.
+    }
   };
   const submitPuzzle = (draft: PuzzleDraft) => {
     if (!selectedId || !editingStageId) return;
@@ -1104,7 +1300,13 @@ export default function ContentStudio() {
       question: draft.question || null,
       answer: draft.answer || null,
       active: draft.active,
+      categoryId: Number(draft.categoryId),
+      puzzlePieceId: draft.puzzlePieceId ? Number(draft.puzzlePieceId) : null,
     };
+    if (!Number.isInteger(payload.categoryId) || payload.categoryId <= 0) {
+      toast.error("اختر فئة للكارت قبل الحفظ.");
+      return;
+    }
     if (cardForEdit)
       updateCardMutation.mutate({ id: cardForEdit.id, ...payload });
     else createCardMutation.mutate(payload);
@@ -1494,12 +1696,36 @@ export default function ContentStudio() {
                                   </span>
                                   <span>
                                     {
+                                      (selected.categoryLimits ?? []).filter(
+                                        limit => limit.stageId === stage.id
+                                      ).length
+                                    }{" "}
+                                    فئات مهيّأة
+                                  </span>
+                                  <span>
+                                    {
                                       selected.cards.filter(
                                         card => card.stageId === stage.id
                                       ).length
                                     }{" "}
                                     كروت مرتبطة
                                   </span>
+                                  {(selected.categoryLimits ?? [])
+                                    .filter(limit => limit.stageId === stage.id)
+                                    .map(limit => {
+                                      const category = categoryById.get(limit.categoryId);
+                                      const Icon = categoryIcon(category);
+                                      return (
+                                        <span
+                                          key={limit.categoryId}
+                                          style={categoryStyle(category?.color)}
+                                        >
+                                          <Icon size={12} aria-hidden="true" />{" "}
+                                          {category?.nameAr ?? limit.categoryId}{" "}
+                                          {limit.requiredCount}/{limit.maxCount}
+                                        </span>
+                                      );
+                                    })}
                                 </div>
                               </div>
                               <div className="studio-row-actions">
@@ -1567,19 +1793,51 @@ export default function ContentStudio() {
                           <Plus size={15} /> إضافة كارت
                         </Button>
                       </div>
-                      {selected.cards.length ? (
+                      <div className="category-filter-bar" role="group" aria-label="تصفية الكروت حسب الفئة">
+                        <button
+                          type="button"
+                          className={cardFilter === "all" ? "category-filter category-filter--active" : "category-filter"}
+                          onClick={() => setCardFilter("all")}
+                        >
+                          كل الكروت <span>{selected?.cards.length ?? 0}</span>
+                        </button>
+                        {categories.map(category => {
+                          const Icon = categoryIcon(category);
+                          return (
+                            <button
+                              type="button"
+                              key={category.id}
+                              className={cardFilter === String(category.id) ? "category-filter category-filter--active" : "category-filter"}
+                              style={categoryStyle(category.color)}
+                              onClick={() => setCardFilter(String(category.id))}
+                            >
+                              <Icon size={14} aria-hidden="true" />
+                              {category.nameAr} <span>{categoryCounts.get(category.id) ?? 0}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {visibleCards.length ? (
                         <div className="studio-card-list">
-                          {selected.cards.map(card => (
+                          {visibleCards.map(card => {
+                            const cardCategory = card.categoryId ? categoryById.get(card.categoryId) : undefined;
+                            const CardIcon = categoryIcon(cardCategory);
+                            return (
                             <div
                               className={`studio-card-row ${card.isDistractor ? "studio-card-row--distractor" : ""}`}
                               key={card.id}
+                              style={categoryStyle(cardCategory?.color)}
                             >
                               <span className="studio-card-row__icon">
-                                <FileText size={17} />
+                                <CardIcon size={17} />
                               </span>
                               <div className="studio-card-row__body">
                                 <div>
                                   <strong>{card.title}</strong>
+                                  <span className="card-category-badge">
+                                    <CardIcon size={12} aria-hidden="true" />
+                                    {cardCategory?.nameAr ?? "بدون فئة"}
+                                  </span>
                                   {card.isDistractor && (
                                     <Badge variant="destructive">مشتت</Badge>
                                   )}
@@ -1620,12 +1878,13 @@ export default function ContentStudio() {
                                 </button>
                               </div>
                             </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       ) : (
                         <div className="studio-empty studio-empty--inline">
                           <FileText size={28} />
-                          <strong>لم تُضف كروت بعد</strong>
+                          <strong>لا توجد كروت في هذه الفئة</strong>
                           <span>
                             الكروت هي أدوات الاكتشاف الأساسية في اللعبة.
                           </span>
@@ -1679,11 +1938,16 @@ export default function ContentStudio() {
             initial={stageInitial}
             onSubmit={submitStage}
             submitting={
-              createStageMutation.isPending || updateStageMutation.isPending
+              createStageMutation.isPending ||
+              updateStageMutation.isPending ||
+              saveLimitsMutation.isPending
             }
             onCancel={() => setModal(null)}
             isNew={!stageForEdit}
             onUpload={uploadImage}
+            categories={categories}
+            initialLimits={stageLimitsInitial}
+            initialMode={stageCompletionMode}
           />
           {stageForEdit && (
             <PuzzleForm
@@ -1700,6 +1964,7 @@ export default function ContentStudio() {
           <CardForm
             initial={cardInitial}
             stages={selected?.stages ?? []}
+            categories={categories}
             onSubmit={submitCard}
             submitting={
               createCardMutation.isPending || updateCardMutation.isPending

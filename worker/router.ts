@@ -28,6 +28,12 @@ import {
   getLobby,
   getPlayableStory,
   getPlayer,
+  listAcceptedCards,
+  listCategories,
+  listCategoryProgress,
+  listStageCategoryLimits,
+  saveStageCategoryLimits,
+  updateCategoryRow,
   getPuzzleConfig,
   getRoomByCode,
   getRoomById,
@@ -224,6 +230,9 @@ const cardInput = z.object({
   question: z.string().trim().max(5000).nullable().optional(),
   answer: z.string().trim().max(5000).nullable().optional(),
   active: z.boolean().default(true),
+  /** Mandatory: every card belongs to exactly one of the four categories. */
+  categoryId: z.number().int().positive(),
+  puzzlePieceId: z.number().int().positive().nullable().optional(),
 });
 
 const roomCreateInput = z.object({
@@ -347,6 +356,120 @@ export const appRouter = router({
         }
       }),
 
+    listCategories: adminProcedure.query(async ({ ctx }) => {
+      try {
+        return await listCategories(ctx.db, { includeInactive: true });
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    /** Colours are configurable; the four default categories always remain. */
+    updateCategory: adminProcedure
+      .input(
+        z.object({
+          id: z.number().int().positive(),
+          nameAr: z.string().trim().min(1).max(80).optional(),
+          nameEn: z.string().trim().min(1).max(80).optional(),
+          color: z
+            .string()
+            .trim()
+            .regex(/^#[0-9a-fA-F]{6}$/, "Color must be a hex value like #8B5CF6")
+            .optional(),
+          icon: z.string().trim().max(64).nullable().optional(),
+          description: z.string().trim().max(2000).nullable().optional(),
+          displayOrder: z.number().int().min(0).max(999).optional(),
+          isActive: z.boolean().optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const patch: Record<string, unknown> = {};
+          if (input.nameAr !== undefined) patch.name_ar = input.nameAr;
+          if (input.nameEn !== undefined) patch.name_en = input.nameEn;
+          if (input.color !== undefined) patch.color = input.color;
+          if (input.icon !== undefined) patch.icon = input.icon;
+          if (input.description !== undefined) patch.description = input.description;
+          if (input.displayOrder !== undefined) patch.display_order = input.displayOrder;
+          if (input.isActive !== undefined) patch.is_active = input.isActive;
+          if (Object.keys(patch).length) await updateCategoryRow(ctx.db, input.id, patch);
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "category.updated",
+            entityType: "card_category",
+            entityId: String(input.id),
+          });
+          return { success: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    /**
+     * Per-stage category configuration. Each stage owns its own numbers; nothing
+     * here is global. The database enforces required <= max as a second line.
+     */
+    saveStageCategoryLimits: adminProcedure
+      .input(
+        z.object({
+          storyId: z.number().int().positive(),
+          stageId: z.number().int().positive(),
+          completionMode: z.enum(["exact", "maximum"]),
+          limits: z.array(
+            z.object({
+              categoryId: z.number().int().positive(),
+              requiredCount: z.number().int().min(0).max(500),
+              maxCount: z.number().int().min(0).max(500),
+            })
+          ),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const workspace = await assertStoryExists(ctx.db, input.storyId);
+          if (!workspace.stages.some(stage => stage.id === input.stageId)) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Stage not found in this story" });
+          }
+          const categories = await listCategories(ctx.db, { includeInactive: true });
+          const known = new Set(categories.map(category => category.id));
+          const seen = new Set<number>();
+          for (const limit of input.limits) {
+            if (!known.has(limit.categoryId)) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: "Unknown card category" });
+            }
+            if (seen.has(limit.categoryId)) {
+              throw new TRPCError({ code: "BAD_REQUEST", message: "A category is configured twice for this stage" });
+            }
+            if (limit.maxCount < limit.requiredCount) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message: "الحد الأقصى يجب أن يكون أكبر من أو يساوي العدد المطلوب.",
+              });
+            }
+            seen.add(limit.categoryId);
+          }
+          if (input.limits.reduce((sum, limit) => sum + limit.requiredCount, 0) <= 0 && input.limits.length) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "أضف عددًا مطلوبًا أكبر من صفر لفئة واحدة على الأقل." });
+          }
+          const saved = await saveStageCategoryLimits(
+            ctx.db,
+            input.stageId,
+            input.completionMode,
+            input.limits
+          );
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "stage.category_limits_saved",
+            entityType: "stage",
+            entityId: String(input.stageId),
+            metadata: { storyId: input.storyId, mode: input.completionMode, limits: input.limits },
+          });
+          return { success: true as const, limits: saved };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
     validateStory: adminProcedure
       .input(z.object({ id: z.number().int().positive(), target: z.enum(["approved", "published"]) }))
       .query(async ({ ctx, input }) => {
@@ -354,7 +477,12 @@ export const appRouter = router({
           const workspace = await assertStoryExists(ctx.db, input.id);
           return validateStoryForPublishing(
             {
-              stages: workspace.stages,
+              stages: workspace.stages.map(stage => ({
+                id: stage.id,
+                stageNumber: stage.stageNumber,
+                title: stage.title,
+                imageUrl: stage.imageUrl,
+              })),
               cards: workspace.cards.map(card => ({
                 id: card.id,
                 title: card.title,
@@ -362,10 +490,12 @@ export const appRouter = router({
                 active: card.active,
                 isDistractor: card.isDistractor,
                 cardType: card.cardType,
+                categoryId: card.categoryId,
               })),
             },
             workspace.puzzleConfigs,
-            input.target
+            input.target,
+            { categories: workspace.categories, limits: workspace.categoryLimits }
           );
         } catch (error) {
           return fail(error);
@@ -451,7 +581,12 @@ export const appRouter = router({
             if (input.status === "approved" || input.status === "published") {
               const validation = validateStoryForPublishing(
                 {
-                  stages: current.stages,
+                  stages: current.stages.map(stage => ({
+                    id: stage.id,
+                    stageNumber: stage.stageNumber,
+                    title: stage.title,
+                    imageUrl: stage.imageUrl,
+                  })),
                   cards: current.cards.map(card => ({
                     id: card.id,
                     title: card.title,
@@ -459,10 +594,12 @@ export const appRouter = router({
                     active: card.active,
                     isDistractor: card.isDistractor,
                     cardType: card.cardType,
+                    categoryId: card.categoryId,
                   })),
                 },
                 current.puzzleConfigs,
-                input.status
+                input.status,
+                { categories: current.categories, limits: current.categoryLimits }
               );
               if (!validation.valid) {
                 throw new TRPCError({
@@ -702,6 +839,8 @@ export const appRouter = router({
           question: nullableText(input.question),
           answer: nullableText(input.answer),
           active: input.active,
+          category_id: input.categoryId,
+          puzzle_piece_id: input.puzzlePieceId ?? null,
         });
         await recordAuditEvent(ctx.db, {
           actorId: ctx.user.id,
@@ -747,6 +886,8 @@ export const appRouter = router({
           if (input.question !== undefined) patch.question = nullableText(input.question);
           if (input.answer !== undefined) patch.answer = nullableText(input.answer);
           if (input.active !== undefined) patch.active = input.active;
+          if (input.categoryId !== undefined) patch.category_id = input.categoryId;
+          if (input.puzzlePieceId !== undefined) patch.puzzle_piece_id = input.puzzlePieceId;
           if (Object.keys(patch).length) await updateCardRow(ctx.db, input.id, patch);
           await recordAuditEvent(ctx.db, {
             actorId: ctx.user.id,
@@ -1013,15 +1154,23 @@ export const appRouter = router({
         if (!story) throw new TRPCError({ code: "NOT_FOUND", message: "Story not found" });
 
         const progress = player.team_id ? await getTeamProgress(ctx.db, session.id, player.team_id) : null;
-        const [claims, pieces, discoveries, leaderboard, lobby] = await Promise.all([
-          listSessionClaims(ctx.db, session.id),
-          progress ? listPuzzlePieces(ctx.db, progress.stageId) : Promise.resolve([]),
-          progress && player.team_id
-            ? listDiscoveries(ctx.db, session.id, player.team_id, progress.stageId)
-            : Promise.resolve([]),
-          buildLeaderboard(ctx.db, room.id, session.id),
-          getLobby(ctx.db, room.id),
-        ]);
+        const stageIds = story.stages.map(stage => stage.id);
+        const [claims, pieces, discoveries, leaderboard, lobby, categories, categoryLimits, categoryProgress, acceptedCards] =
+          await Promise.all([
+            listSessionClaims(ctx.db, session.id),
+            progress ? listPuzzlePieces(ctx.db, progress.stageId) : Promise.resolve([]),
+            progress && player.team_id
+              ? listDiscoveries(ctx.db, session.id, player.team_id, progress.stageId)
+              : Promise.resolve([]),
+            buildLeaderboard(ctx.db, room.id, session.id),
+            getLobby(ctx.db, room.id),
+            listCategories(ctx.db),
+            listStageCategoryLimits(ctx.db, stageIds),
+            progress && player.team_id
+              ? listCategoryProgress(ctx.db, room.id, player.team_id, progress.stageId)
+              : Promise.resolve([]),
+            player.team_id ? listAcceptedCards(ctx.db, room.id, player.team_id) : Promise.resolve([]),
+          ]);
 
         const placedCardIds = new Set(claims.filter(claim => claim.status === "placed").map(claim => claim.cardId));
         const claimedCardIds = new Set(claims.filter(claim => claim.status === "claimed").map(claim => claim.cardId));
@@ -1060,6 +1209,7 @@ export const appRouter = router({
             completionBonus: room.completion_bonus,
           },
           story: story.story,
+          stages: story.stages,
           player: {
             id: player.id,
             displayName: player.display_name,
@@ -1083,6 +1233,13 @@ export const appRouter = router({
           deckCount,
           leaderboard,
           activeTeamClaims,
+          // Category extension: the four categories, this stage's configured
+          // limits, the team's authoritative counters and its accepted cards.
+          categories,
+          categoryLimits: categoryLimits.filter(limit => limit.stageId === progress?.stageId),
+          allCategoryLimits: categoryLimits,
+          categoryProgress,
+          acceptedCards,
         };
       } catch (error) {
         return fail(error);
@@ -1194,6 +1351,15 @@ export const appRouter = router({
             p_player_id: input.playerId,
             p_guest_session_hash: await sha256(input.guestSession),
           });
+          if ((result as { rejected?: string }).rejected === "CATEGORY_FULL") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "هذه المجموعة اكتملت، لا يمكن إضافة كروت أخرى من هذه الفئة.",
+            });
+          }
+          if ((result as { rejected?: string }).rejected === "CARD_ALREADY_ACCEPTED") {
+            throw new TRPCError({ code: "CONFLICT", message: "تم قبول هذا الكارت مسبقًا في هذه الغرفة." });
+          }
           await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
             type: "game:update",
             reason: "placeCard",
@@ -1205,6 +1371,10 @@ export const appRouter = router({
             score: Number(result.score),
             completed: Boolean(result.completed),
             puzzlePiece: result.puzzlePiece ?? null,
+            categoryId: (result as { categoryId?: number }).categoryId ?? null,
+            acceptedCount: (result as { acceptedCount?: number }).acceptedCount ?? null,
+            requiredCount: (result as { requiredCount?: number }).requiredCount ?? null,
+            maxCount: (result as { maxCount?: number }).maxCount ?? null,
           };
         } catch (error) {
           return fail(error);
@@ -1239,6 +1409,12 @@ export const appRouter = router({
             p_guest_session_hash: await sha256(input.guestSession),
             p_answer: input.answer,
           });
+          if ((result as { rejected?: string }).rejected === "CATEGORY_FULL") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "هذه المجموعة اكتملت، لا يمكن إضافة كروت أخرى من هذه الفئة.",
+            });
+          }
           await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
             type: "game:update",
             reason: "submitAnswer",

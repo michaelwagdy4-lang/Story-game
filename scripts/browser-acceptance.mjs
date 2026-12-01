@@ -1,0 +1,675 @@
+#!/usr/bin/env node
+// Browser acceptance run for the category-based card management feature.
+//
+//   node scripts/browser-acceptance.mjs                 # starts its own stack
+//   node scripts/browser-acceptance.mjs --url http://127.0.0.1:3000
+//   node scripts/browser-acceptance.mjs --headed --screenshots artifacts/acceptance
+//
+// This is the run that was previously driven by hand through a cloud browser.
+// It now happens locally with Playwright against `scripts/local-browser-stack.mjs`,
+// so nothing needs to be clicked through manually and no production system is
+// touched.
+//
+// What is real: the built SPA, tRPC, the Worker router and its repository layer,
+// the ROOM_COORDINATOR Durable Object and its room channel, and the PostgreSQL
+// migrations and `sq_*` gameplay functions. What is emulated: only the Supabase
+// HTTP surface (`scripts/lib/local-supabase.mjs`: PGlite + PostgREST + GoTrue).
+//
+// The scenario mirrors a real session: a super-admin host signs in, creates a
+// room from the studio with two teams, joins it, two guests join and ready up,
+// the host starts the countdown, and the three players then play until the whole
+// room completes. The run proves, in the UI and then in the database:
+//
+//   * per-stage category limits render with accepted / required / max;
+//   * the `maximum` stage accepts one card beyond the required target;
+//   * a card from a now-full category is rejected with the exact Arabic message
+//     and goes back to the shared deck;
+//   * the rejected card is not scored, not revealed, and does not raise the
+//     category counter;
+//   * a full room reaches the results screen, grouped by category;
+//   * the database agrees: per-team category progress, completed stages and a
+//     clean set of claims.
+//
+// Determinism note: the deck draw is random, so the run reacts to what the UI
+// shows — it returns cards it does not need instead of placing them — and it
+// fills PRAYER to its ceiling first because that is where the rejection lives.
+// No gameplay or scoring rule is changed for the test.
+
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { chromium } from "playwright";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+
+// Some sandboxes have no root, so Chromium cannot use the system libraries and
+// fonts. `~/chromium-deps` (lib/ and etc/fonts.conf) is the private fallback
+// those environments install; when it exists, point Playwright's Chromium at it
+// so this script runs with a plain `node scripts/browser-acceptance.mjs`.
+const chromiumDeps = process.env.HOME ? path.join(process.env.HOME, "chromium-deps") : null;
+if (chromiumDeps && existsSync(path.join(chromiumDeps, "lib"))) {
+  process.env.LD_LIBRARY_PATH = [path.join(chromiumDeps, "lib"), process.env.LD_LIBRARY_PATH]
+    .filter(Boolean)
+    .join(":");
+  const fontsConf = path.join(chromiumDeps, "etc", "fonts.conf");
+  if (!process.env.FONTCONFIG_FILE && existsSync(fontsConf)) process.env.FONTCONFIG_FILE = fontsConf;
+}
+
+const SUPABASE_PREFIX = "/local-supabase";
+const HOST_EMAIL = "host@storyquest.test";
+const HOST_PASSWORD = "storyquest-host-password";
+const REJECTION_MESSAGE = "هذه المجموعة اكتملت، لا يمكن إضافة كروت أخرى من هذه الفئة.";
+const COMPLETION_TOAST = "اكتملت الرحلة بالكامل!";
+
+const argv = process.argv.slice(2);
+const has = name => argv.includes(`--${name}`);
+const option = (name, fallback) => {
+  const index = argv.indexOf(`--${name}`);
+  if (index === -1) return fallback;
+  const value = argv[index + 1];
+  return value && !value.startsWith("--") ? value : fallback;
+};
+
+const screenshotsDir = option("screenshots", null);
+const baseUrlOption = option("url", null);
+const headless = !has("headed");
+
+const log = message => console.log(`[acceptance] ${message}`);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+const failures = [];
+const check = (condition, label, detail = "") => {
+  if (condition) {
+    log(`  ok   ${label}`);
+  } else {
+    failures.push(`${label}${detail ? ` — ${detail}` : ""}`);
+    log(`  FAIL ${label}${detail ? ` — ${detail}` : ""}`);
+  }
+};
+
+async function waitFor(task, { label = "condition", timeout = 20000, interval = 200 } = {}) {
+  const deadline = Date.now() + timeout;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const value = await task();
+      if (value) return value;
+    } catch (error) {
+      lastError = error;
+    }
+    await sleep(interval);
+  }
+  throw new Error(`timed out waiting for ${label}${lastError ? ` (${lastError.message})` : ""}`);
+}
+
+// ---------------------------------------------------------------------------
+// Stack lifecycle
+// ---------------------------------------------------------------------------
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+function buildStaticIfNeeded() {
+  const entry = path.join(ROOT, "dist", "public", "index.html");
+  if (existsSync(entry)) return;
+  if (has("no-build")) throw new Error("dist/public is missing — run `pnpm build:static` first");
+  log("dist/public is missing; building the SPA with `pnpm build:static`");
+  const build = spawnSync("corepack", ["pnpm", "build:static"], { cwd: ROOT, stdio: "inherit" });
+  if (build.status !== 0) throw new Error("`pnpm build:static` failed");
+}
+
+async function startStack(port) {
+  const child = spawn(
+    process.execPath,
+    [path.join(ROOT, "scripts", "local-browser-stack.mjs"), "--port", String(port)],
+    { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] }
+  );
+  child.stdout.on("data", chunk => process.stdout.write(`  ${chunk}`));
+  child.stderr.on("data", chunk => process.stderr.write(`  ${chunk}`));
+  child.once("exit", code => {
+    if (code !== null && code !== 0) log(`stack exited with code ${code}`);
+  });
+  return child;
+}
+
+async function waitForStack(baseUrl, timeout = 90000) {
+  await waitFor(
+    async () => {
+      const response = await fetch(`${baseUrl}/api/config`, { headers: { accept: "application/json" } });
+      return response.ok;
+    },
+    { label: "the local stack to answer /api/config", timeout, interval: 500 }
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Browser helpers
+// ---------------------------------------------------------------------------
+
+const TOAST_RECORDER = () => {
+  const key = "__storyquestAcceptanceToasts";
+  window[key] = window[key] ?? [];
+  const collect = () => {
+    document.querySelectorAll("[data-sonner-toast]").forEach(node => {
+      const text = (node.textContent || "").replace(/\s+/g, " ").trim();
+      if (text && !window[key].includes(text)) window[key].push(text);
+    });
+  };
+  const observer = new MutationObserver(collect);
+  observer.observe(document, { childList: true, subtree: true, characterData: true });
+  collect();
+};
+
+const readBoard = page =>
+  page.evaluate(() => {
+    const text = node => (node?.textContent || "").replace(/\s+/g, " ").trim() || null;
+    const counters = [...document.querySelectorAll(".category-counter")].map(node => {
+      const value = text(node.querySelector(".category-counter__value")) || "";
+      const counts = /^(\d+)\s*\/\s*(\d+)/.exec(value);
+      const ceiling = /الأقصى\s*(\d+)/.exec(value);
+      const note = text(node.querySelector(".category-counter__note")) || "";
+      return {
+        name: text(node.querySelector(".card-category-badge")),
+        accepted: counts ? Number(counts[1]) : null,
+        required: counts ? Number(counts[2]) : null,
+        max: ceiling ? Number(ceiling[1]) : null,
+        note,
+        full: note.includes("FULL"),
+      };
+    });
+    const claim = document.querySelector(".claimed-card");
+    const drawButton = document.querySelector(".deck-card button");
+    return {
+      results: Boolean(document.querySelector(".results-shell")),
+      canDraw: Boolean(drawButton && !drawButton.disabled),
+      heading: text(document.querySelector(".results-shell h1")),
+      team: text(document.querySelector(".game-team-head strong")),
+      deckCount: Number(text(document.querySelector(".deck-card strong")) ?? 0),
+      claim: claim
+        ? {
+            title: text(claim.querySelector("h2")),
+            category: text(claim.querySelector(".card-category-badge")),
+          }
+        : null,
+      counters,
+      toasts: Array.isArray(window.__storyquestAcceptanceToasts)
+        ? [...window.__storyquestAcceptanceToasts]
+        : [],
+    };
+  });
+
+async function openPage(browser, label, errors) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  const page = await context.newPage();
+  page.on("pageerror", error => errors.push(`${label}: ${error.message}`));
+  await page.addInitScript(TOAST_RECORDER);
+  return page;
+}
+
+async function drawCard(page) {
+  const button = page.locator(".deck-card button");
+  // The button is disabled while the team has no active stage (its stage is done
+  // and it is waiting for the other team), so make that state explicit instead
+  // of burning 30s on Playwright's click retry.
+  const enabled = await button
+    .and(page.locator(":not([disabled])"))
+    .waitFor({ state: "visible", timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!enabled) throw new Error(`the deck draw button never became enabled (${JSON.stringify(await readBoard(page))})`);
+  await button.click();
+  return waitFor(
+    async () => {
+      const board = await readBoard(page);
+      if (board.claim) return board;
+      const error = board.toasts.find(toast => /تعذّر|لا يوجد|فشل|خطأ/.test(toast) && !toast.startsWith("تم سحب"));
+      if (error) throw new Error(error);
+      return null;
+    },
+    { label: "a drawn card", timeout: 20000 }
+  );
+}
+
+const placeCard = async page => {
+  await page.locator('.claimed-card button:has-text("وضع على الصورة")').click();
+  await waitFor(async () => !(await readBoard(page)).claim, { label: "the placement to resolve" });
+};
+
+const returnCard = async page => {
+  await page.locator('.claimed-card button:has-text("إرجاع")').click();
+  await waitFor(async () => !(await readBoard(page)).claim, { label: "the card to return to the deck" });
+};
+
+const teamFinished = board =>
+  board.counters.length > 0 && board.counters.every(counter => counter.accepted >= counter.required);
+
+// A team whose stage is complete shows no stage progress and no category
+// counters while the other team catches up; its draw button is disabled.
+const teamWaiting = board => !board.canDraw && board.counters.length === 0;
+
+// ---------------------------------------------------------------------------
+// Database view (read-only, through the same origin the browser uses)
+// ---------------------------------------------------------------------------
+
+function sqlClient(baseUrl) {
+  return async (sql, params = []) => {
+    const response = await fetch(`${baseUrl}${SUPABASE_PREFIX}/__test__/sql`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sql, params }),
+    });
+    const payload = await response.json();
+    if (!response.ok) {
+      throw new Error(`SQL endpoint answered ${response.status}: ${payload.message ?? JSON.stringify(payload)}`);
+    }
+    return payload.rows ?? [];
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Scenario
+// ---------------------------------------------------------------------------
+
+async function runScenario({ baseUrl, browser, screenshots }) {
+  const errors = [];
+  const sql = sqlClient(baseUrl);
+  const url = pathname => `${baseUrl}${pathname}`;
+  const shot = async (page, name) => {
+    if (!screenshots) return;
+    mkdirSync(screenshots, { recursive: true });
+    await page.screenshot({ path: path.join(screenshots, name), fullPage: true });
+  };
+
+  const categories = await sql("select id, code, name_ar from public.card_categories order by id");
+  const prayer = categories.find(category => category.code === "PRAYER");
+  if (!prayer) throw new Error("the PRAYER category is missing from the seeded schema");
+
+  // ---- Host: sign in and create the room from the studio -------------------
+  log("host: signing in");
+  const host = await openPage(browser, "host", errors);
+  await host.goto(url("/login"), { waitUntil: "domcontentloaded" });
+  await host.getByLabel(/البريد الإلكتروني/).fill(HOST_EMAIL);
+  await host.getByLabel(/كلمة المرور/).fill(HOST_PASSWORD);
+  await host.getByRole("button", { name: /تسجيل الدخول/ }).click();
+  await host.waitForURL(/\/workspace/, { timeout: 30000 });
+
+  log("host: creating a two-team room");
+  await host.goto(url("/workspace/rooms"), { waitUntil: "domcontentloaded" });
+  await host.getByRole("heading", { name: "غرف اللعب واللوبي" }).waitFor({ timeout: 30000 });
+  await host.getByRole("button", { name: /غرفة جديدة/ }).click();
+  await host.getByLabel("اسم الغرفة").fill("جلسة القبول الآلي");
+  const storySelect = host.getByLabel("القصة");
+  const storyValue = await storySelect.locator("option").nth(1).getAttribute("value");
+  if (!storyValue) throw new Error("no published story is available to the room studio");
+  await storySelect.selectOption(storyValue);
+  await host.getByLabel("عدد الفرق").fill("2");
+  await host.getByLabel("لاعبون لكل فريق").fill("4");
+  await host.getByRole("button", { name: /إنشاء الغرفة/ }).click();
+  const code = await waitFor(
+    async () => {
+      const text = await host.locator(".room-share strong").first().textContent().catch(() => null);
+      return text ? text.trim() : null;
+    },
+    { label: "the created room code" }
+  );
+  log(`room ${code}`);
+  await shot(host, "20-room-form.png");
+
+  // ---- Players: host joins the lobby, two guests join and ready up ---------
+  const joinRoom = async (page, displayName) => {
+    await page.goto(url(`/join/${code}`), { waitUntil: "domcontentloaded" });
+    await page.getByPlaceholder("اكتب اسمك هنا").fill(displayName);
+    await page.getByRole("button", { name: /دخول اللوبي/ }).click();
+    await page.getByRole("button", { name: /أنا مستعد/ }).waitFor({ timeout: 30000 });
+    await page.getByRole("button", { name: /أنا مستعد/ }).click();
+    await page.getByRole("button", { name: /^مستعد$/ }).waitFor({ timeout: 30000 });
+  };
+
+  log("players: host joins the lobby");
+  const hostLobby = await host.context().newPage();
+  hostLobby.on("pageerror", error => errors.push(`host-lobby: ${error.message}`));
+  await hostLobby.addInitScript(TOAST_RECORDER);
+  await joinRoom(hostLobby, "Host Captain");
+
+  log("players: guest one joins");
+  const guestOne = await openPage(browser, "guest-one", errors);
+  await joinRoom(guestOne, "Teal Player");
+
+  log("players: guest two joins");
+  const guestTwo = await openPage(browser, "guest-two", errors);
+  await joinRoom(guestTwo, "Gold Mate");
+  await shot(hostLobby, "21-host-lobby.png");
+
+  // ---- Host starts the countdown from the studio --------------------------
+  log("host: starting the session");
+  await host.locator(".room-list-item", { hasText: code }).click();
+  await host.getByRole("button", { name: /بدء الجلسة/ }).click();
+
+  const players = [
+    ["host", hostLobby],
+    ["guest-one", guestOne],
+    ["guest-two", guestTwo],
+  ];
+  for (const [label, page] of players) {
+    await page.waitForURL(/\/play\//, { timeout: 45000 }).catch(() => {
+      throw new Error(`${label} did not reach the game board after the countdown`);
+    });
+    await page.locator(".game-main-card").waitFor({ timeout: 30000 });
+  }
+  log(`all three players are on the board (room ${code})`);
+
+  const hostTeam = (await readBoard(hostLobby)).team;
+  check(Boolean(hostTeam), "the board shows the host's team", String(hostTeam));
+
+  // ---- Phase 1: fill the maximum-mode category to its ceiling -------------
+  log(`phase 1: filling ${prayer.name_ar} to its maximum on the host team`);
+  let fillAttempts = 0;
+  let prayerCounter = (await readBoard(hostLobby)).counters.find(counter => counter.name === prayer.name_ar);
+  if (!prayerCounter) throw new Error("the category progress panel did not render the PRAYER counter");
+  check(
+    prayerCounter.required === 1 && prayerCounter.max === 2,
+    "the PRAYER counter renders accepted / required / max from the stage limits",
+    JSON.stringify({ accepted: prayerCounter.accepted, required: prayerCounter.required, max: prayerCounter.max })
+  );
+
+  while (prayerCounter.accepted < prayerCounter.max) {
+    if (++fillAttempts > 30) throw new Error("could not fill the PRAYER capacity in 30 draws");
+    const drawn = await drawCard(hostLobby);
+    if (drawn.claim.category === prayer.name_ar) await placeCard(hostLobby);
+    else await returnCard(hostLobby);
+    prayerCounter = (await readBoard(hostLobby)).counters.find(counter => counter.name === prayer.name_ar);
+  }
+  check(
+    prayerCounter.full,
+    "the category panel marks PRAYER as FULL once the ceiling is reached",
+    prayerCounter.note
+  );
+  check(
+    prayerCounter.accepted === 2 && prayerCounter.required === 1,
+    "the maximum-mode stage accepted one card beyond the required target",
+    `${prayerCounter.accepted} / ${prayerCounter.required}`
+  );
+  await shot(hostLobby, "24-category-progress.png");
+
+  // ---- Phase 2: a further PRAYER card must be rejected --------------------
+  log("phase 2: drawing one more PRAYER card and placing it");
+  let rejectionToast = null;
+  for (let attempt = 0; attempt < 30 && !rejectionToast; attempt += 1) {
+    const drawn = await drawCard(hostLobby);
+    if (drawn.claim.category !== prayer.name_ar) {
+      await returnCard(hostLobby);
+      continue;
+    }
+    await shot(hostLobby, "25-category-full-before-place.png");
+    await placeCard(hostLobby);
+    rejectionToast = await waitFor(
+      async () => (await readBoard(hostLobby)).toasts.find(toast => toast.includes("هذه المجموعة اكتملت")) ?? null,
+      { label: "the category-full toast", timeout: 10000 }
+    ).catch(() => null);
+  }
+  check(
+    rejectionToast === REJECTION_MESSAGE,
+    "placing a card from a full category is rejected with the exact Arabic message",
+    String(rejectionToast)
+  );
+  await shot(hostLobby, "25-category-full-rejection.png");
+
+  const boardAfterReject = await readBoard(hostLobby);
+  check(!boardAfterReject.claim, "the rejected card leaves the claim panel");
+  const prayerAfterReject = boardAfterReject.counters.find(counter => counter.name === prayer.name_ar);
+  check(
+    prayerAfterReject.accepted === 2,
+    "the rejected card does not raise the PRAYER counter",
+    String(prayerAfterReject.accepted)
+  );
+
+  const returnedClaim = await sql(
+    `select claims.status
+       from public.card_claims claims
+       join public.game_sessions sessions on sessions.id = claims.session_id
+       join public.game_rooms rooms on rooms.id = sessions.room_id
+      where rooms.code = $1
+      order by claims.id desc
+      limit 1`,
+    [code]
+  );
+  check(
+    returnedClaim[0]?.status === "returned",
+    "the rejected claim is recorded as returned to the deck",
+    returnedClaim[0]?.status
+  );
+
+  // ---- Phase 3: play the room to completion -------------------------------
+  log("phase 3: playing both teams to completion");
+  let rounds = 0;
+  let completed = false;
+  while (rounds < 40 && !completed) {
+    rounds += 1;
+    for (const [label, page] of players) {
+      const board = await readBoard(page);
+      if (board.results || teamFinished(board)) continue;
+      if (board.claim) {
+        const counter = board.counters.find(item => item.name === board.claim.category);
+        if (counter && counter.accepted >= counter.required) await returnCard(page);
+        else await placeCard(page);
+        continue;
+      }
+      if (teamWaiting(board) || board.deckCount <= 0) continue;
+      const drawn = await drawCard(page);
+      const counter = drawn.counters.find(item => item.name === drawn.claim.category);
+      if (counter && counter.accepted >= counter.required) await returnCard(page);
+      else await placeCard(page);
+      if (label === "guest-one") {
+        // The two-player team acts twice per round so both teams progress.
+        const next = await readBoard(page);
+        if (!next.results && !teamFinished(next) && !teamWaiting(next) && !next.claim && next.deckCount > 0) {
+          const second = await drawCard(page);
+          const secondCounter = second.counters.find(item => item.name === second.claim.category);
+          if (secondCounter && secondCounter.accepted >= secondCounter.required) await returnCard(page);
+          else await placeCard(page);
+        }
+      }
+    }
+    completed = (await Promise.all(players.map(([, page]) => readBoard(page)))).every(board => board.results);
+  }
+
+  // ---- Results ------------------------------------------------------------
+  for (const [label, page] of players) {
+    const board = await waitFor(
+      async () => {
+        const current = await readBoard(page);
+        return current.results ? current : null;
+      },
+      { label: `${label} to reach the results screen`, timeout: 30000 }
+    );
+    check(/أحسنتم يا/.test(board.heading ?? ""), `${label} sees the completed-screen greeting`, board.heading);
+    check(
+      board.toasts.includes(COMPLETION_TOAST),
+      `${label} received the room-complete toast`,
+      board.toasts.join(" | ")
+    );
+  }
+
+  const results = await hostLobby.evaluate(() => {
+    const text = node => (node?.textContent || "").replace(/\s+/g, " ").trim();
+    return {
+      groups: [...document.querySelectorAll(".category-results__group")].map(group => ({
+        name: text(group.querySelector(".card-category-badge")),
+        count: text(group.querySelector(".category-results__group-head small")),
+        cards: [...group.querySelectorAll("li")].map(item => text(item)),
+      })),
+      emptyGroups: document.querySelectorAll(".category-results__empty").length,
+    };
+  });
+  check(results.groups.length === 3, "the results screen groups accepted cards by the three categories", String(results.groups.length));
+  check(
+    results.groups.every(group => group.cards.length > 0),
+    "every category group lists at least one accepted card",
+    JSON.stringify(results.groups)
+  );
+  check(
+    results.groups.some(group => group.name === prayer.name_ar),
+    "the results screen shows the PRAYER group by name",
+    results.groups.map(group => group.name).join(", ")
+  );
+  await shot(hostLobby, "26-category-results.png");
+
+  // ---- Database agreement -------------------------------------------------
+  log("database: checking the persisted outcome");
+  const room = await sql("select id, status from public.game_rooms where code = $1", [code]);
+  check(room[0]?.status === "completed", "the room is completed in the database", room[0]?.status);
+
+  const acceptedByCategory = await sql(
+    `select categories.code, count(*)::int as accepted
+       from public.accepted_stage_cards accepted
+       join public.card_categories categories on categories.id = accepted.category_id
+       join public.game_rooms rooms on rooms.id = accepted.game_room_id
+      where rooms.code = $1
+      group by 1
+      order by 1`,
+    [code]
+  );
+  const acceptedCount = code2 => acceptedByCategory.find(row => row.code === code2)?.accepted ?? 0;
+  check(acceptedCount("PRAYER") >= 2, "at least two PRAYER cards were accepted", JSON.stringify(acceptedByCategory));
+  check(acceptedCount("SITUATION") >= 1, "at least one SITUATION card was accepted", JSON.stringify(acceptedByCategory));
+  check(acceptedCount("RESPONSE") >= 1, "at least one RESPONSE card was accepted", JSON.stringify(acceptedByCategory));
+
+  const progress = await sql(
+    `select progress.team_id, categories.code, progress.accepted_count
+       from public.game_stage_category_progress progress
+       join public.card_categories categories on categories.id = progress.category_id
+       join public.game_rooms rooms on rooms.id = progress.game_room_id
+      where rooms.code = $1
+      order by 1, 2`,
+    [code]
+  );
+  const teams = [...new Set(progress.map(row => row.team_id))];
+  check(teams.length >= 2, "both teams recorded category progress", teams.join(", "));
+  for (const team of teams) {
+    const rows = progress.filter(row => row.team_id === team);
+    const codes = rows.map(row => row.code);
+    check(
+      ["PRAYER", "SITUATION", "RESPONSE"].every(code2 => codes.includes(code2)),
+      `team ${team} has progress in all three categories`,
+      codes.join(", ")
+    );
+    check(
+      rows.every(row => row.accepted_count >= 1),
+      `team ${team} accepted at least the required card in every category`,
+      JSON.stringify(rows)
+    );
+  }
+  check(
+    progress.some(row => row.code === "PRAYER" && row.accepted_count === 2),
+    "the database kept the extra PRAYER card from the maximum-mode ceiling",
+    JSON.stringify(progress.filter(row => row.code === "PRAYER"))
+  );
+
+  const stageProgress = await sql(
+    `select progress.team_id, progress.revealed_pieces, progress.total_pieces, progress.status
+       from public.team_stage_progress progress
+       join public.game_sessions sessions on sessions.id = progress.session_id
+       join public.game_rooms rooms on rooms.id = sessions.room_id
+      where rooms.code = $1
+      order by 1`,
+    [code]
+  );
+  check(stageProgress.length > 0, "team stage progress was recorded", JSON.stringify(stageProgress));
+  check(
+    stageProgress.every(row => row.status === "completed"),
+    "every team completed its stage",
+    JSON.stringify(stageProgress.map(row => [row.team_id, row.status]))
+  );
+  check(
+    stageProgress.every(row => row.revealed_pieces === row.total_pieces),
+    "every team revealed the whole puzzle",
+    JSON.stringify(stageProgress.map(row => [row.revealed_pieces, row.total_pieces]))
+  );
+
+  const activeClaims = await sql(
+    `select count(*)::int as count
+       from public.card_claims claims
+       join public.game_sessions sessions on sessions.id = claims.session_id
+       join public.game_rooms rooms on rooms.id = sessions.room_id
+      where rooms.code = $1 and claims.status = 'claimed'`,
+    [code]
+  );
+  check(activeClaims[0]?.count === 0, "no claim is left open after the run", String(activeClaims[0]?.count));
+
+  const rejections = await sql(
+    `select count(*)::int as count
+       from public.card_claims claims
+       join public.game_sessions sessions on sessions.id = claims.session_id
+       join public.game_rooms rooms on rooms.id = sessions.room_id
+      where rooms.code = $1 and claims.status = 'returned'`,
+    [code]
+  );
+  check(rejections[0]?.count >= 1, "the run recorded at least one returned card", String(rejections[0]?.count));
+
+  if (errors.length) {
+    log(`page errors: ${errors.join(" | ")}`);
+    failures.push(...errors.map(error => `page error — ${error}`));
+  }
+
+  return { code, players: players.length, rounds };
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+let stack = null;
+let browser = null;
+let exitCode = 0;
+
+try {
+  const port = Number(option("port", 0)) || (await freePort());
+  const baseUrl = baseUrlOption ?? `http://127.0.0.1:${port}`;
+
+  if (!baseUrlOption) {
+    buildStaticIfNeeded();
+    log(`starting the local stack on port ${port}`);
+    stack = await startStack(port);
+  }
+  await waitForStack(baseUrl);
+  log(`stack ready at ${baseUrl}`);
+
+  browser = await chromium.launch({ headless });
+  log(`browser launched (${headless ? "headless" : "headed"} chromium)`);
+
+  const result = await runScenario({
+    baseUrl,
+    browser,
+    screenshots: screenshotsDir ? path.resolve(ROOT, screenshotsDir) : null,
+  });
+  log(`scenario finished: room ${result.code}, ${result.players} players, ${result.rounds} rounds`);
+} catch (error) {
+  failures.push(`scenario aborted — ${error.message}`);
+  log(`aborted: ${error.message}`);
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  if (stack) {
+    stack.kill("SIGTERM");
+    await sleep(500);
+    if (stack.exitCode === null) stack.kill("SIGKILL");
+  }
+}
+
+console.log("");
+if (failures.length) {
+  console.log(`[acceptance] FAILED — ${failures.length} problem(s):`);
+  for (const failure of failures) console.log(`  - ${failure}`);
+  exitCode = 1;
+} else {
+  console.log("[acceptance] PASSED — the browser acceptance run completed.");
+}
+process.exit(exitCode);

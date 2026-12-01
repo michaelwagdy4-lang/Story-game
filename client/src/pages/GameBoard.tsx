@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { categoryIcon, categoryStyle, type CardCategory } from "@/lib/categories";
 import { useRoomChannel } from "@/lib/roomChannel";
 import { trpc } from "@/lib/trpc";
 import {
@@ -90,12 +91,26 @@ export default function GameBoard() {
       void utils.game.state.invalidate();
       if (result.completed) toast.success("اكتملت المرحلة! ننتقل إلى المرحلة التالية.");
     },
-    onError: error => toast.error(error.message),
+    onError: error => {
+      toast.error(error.message);
+      // A rejected placement (a full category, for example) returns the card to
+      // the deck server-side, so refresh or the stale claim stays on screen and
+      // blocks the next draw.
+      void utils.game.state.invalidate();
+    },
   });
 
   const activeClaim = state.data?.activeTeamClaims[0];
   const progress = state.data?.progress;
   const stage = progress?.stage;
+  const categories = useMemo(() => state.data?.categories ?? [], [state.data?.categories]);
+  const categoriesById = useMemo(() => new Map(categories.map(category => [category.id, category])), [categories]);
+  const categoryProgress = state.data?.categoryProgress ?? [];
+  const categoryLimits = state.data?.categoryLimits ?? [];
+  const completionMode = stage?.completionMode === "maximum" ? "maximum" : "exact";
+  const activeCategory = activeClaim?.card?.categoryId
+    ? categoriesById.get(activeClaim.card.categoryId)
+    : undefined;
   const teamColor = useMemo(() => colors[state.data?.player.teamId ? "teal" : "gold"], [state.data?.player.teamId]);
   const progressPercent = progress ? Math.round((progress.revealedPieces / Math.max(1, progress.totalPieces)) * 100) : 0;
 
@@ -116,7 +131,26 @@ export default function GameBoard() {
   const puzzleColumns = Math.max(1, ...puzzlePieces.map(piece => piece.columnIndex + 1));
   const discoveredPieceIds = new Set(data.puzzle.discoveredPieceIds ?? []);
   if (data.room.status === "completed")
-    return <div className="game-shell"><main className="results-shell"><div className="game-complete"><Trophy size={48} /><span className="studio-kicker">JOURNEY COMPLETE / {data.room.code}</span><h1>أحسنتم يا {data.player.displayName}!</h1><p>اكتملت القصة. نتيجتك الفردية <strong>{data.player.individualScore}</strong> نقطة.</p><Button className="button-gold" onClick={() => navigate(`/join/${code}`)}>العودة إلى اللوبي</Button></div><Leaderboard data={data.leaderboard} final /></main></div>;
+    return (
+      <div className="game-shell">
+        <main className="results-shell">
+          <div className="game-complete">
+            <Trophy size={48} />
+            <span className="studio-kicker">JOURNEY COMPLETE / {data.room.code}</span>
+            <h1>أحسنتم يا {data.player.displayName}!</h1>
+            <p>اكتملت القصة. نتيجتك الفردية <strong>{data.player.individualScore}</strong> نقطة.</p>
+            <Button className="button-gold" onClick={() => navigate(`/join/${code}`)}>العودة إلى اللوبي</Button>
+          </div>
+          <CategoryResults
+            categories={data.categories ?? []}
+            limits={data.allCategoryLimits ?? []}
+            accepted={data.acceptedCards ?? []}
+            stages={data.stages}
+          />
+          <Leaderboard data={data.leaderboard} final />
+        </main>
+      </div>
+    );
 
   return (
     <div className="game-shell">
@@ -169,12 +203,116 @@ export default function GameBoard() {
         <aside className="game-side-card">
           <div className="game-team-head"><div className="team-dot" style={{ background: teamColor }} /><div><span>فريقك</span><strong>الفريق #{data.player.teamId ?? "—"}</strong></div><div className="game-individual-score"><strong>{data.player.individualScore}</strong><small>نقاطي</small></div></div>
           <div className="deck-card"><div className="deck-card__icon"><Layers3 size={30} /></div><div><strong>{data.deckCount}</strong><span>كارت متاح في الـ deck</span></div><Button className="button-gold" onClick={() => draw.mutate({ code, playerId, guestSession })} disabled={Boolean(activeClaim) || draw.isPending || !progress}>{draw.isPending ? <Loader2 className="animate-spin" size={17} /> : <Layers3 size={17} />} سحب كارت</Button></div>
-          {activeClaim ? <div className="claimed-card"><span className="studio-kicker">YOUR TEAM CARD</span><h2>{activeClaim.card.title}</h2><p>{activeClaim.card.body}</p>{activeClaim.card.biblicalReference && <small>{activeClaim.card.biblicalReference}</small>}<div className="claimed-card__actions"><Button className="button-gold" onClick={() => place.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={place.isPending}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} وضع على الصورة</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={returnCard.isPending}><Undo2 size={16} /> إرجاع للـ deck</Button></div></div> : <div className="empty-claim"><RotateCcw size={23} /><strong>لا يوجد كارت محجوز</strong><span>اسحب كارتًا ليظهر لفريقك فقط.</span></div>}
+          {categoryLimits.length > 0 && (
+            <div className="category-panel" aria-label="تقدم الفئات">
+              <div className="category-panel__head">
+                <span className="studio-kicker">CATEGORY PROGRESS</span>
+                <small>{completionMode === "exact" ? "إكمال دقيق" : "سعة قصوى"}</small>
+              </div>
+              {categoryLimits.map(limit => {
+                const category = categoriesById.get(limit.categoryId);
+                const accepted = categoryProgress.find(item => item.categoryId === limit.categoryId)?.acceptedCount ?? 0;
+                const capacity = completionMode === "exact" ? limit.requiredCount : limit.maxCount;
+                const percent = capacity > 0 ? Math.min(100, Math.round((accepted / capacity) * 100)) : 100;
+                const full = accepted >= capacity;
+                const requiredDone = accepted >= limit.requiredCount;
+                const Icon = categoryIcon(category);
+                return (
+                  <div className="category-counter" key={limit.categoryId} style={categoryStyle(category?.color)}>
+                    <div className="category-counter__head">
+                      <span className="card-category-badge">
+                        <Icon size={13} aria-hidden="true" />
+                        {category?.nameAr ?? `فئة ${limit.categoryId}`}
+                      </span>
+                      <span className="category-counter__value">
+                        {accepted} / {limit.requiredCount}
+                        <small>الأقصى {limit.maxCount}</small>
+                      </span>
+                    </div>
+                    <div className="category-counter__bar" role="progressbar" aria-valuemin={0} aria-valuemax={capacity} aria-valuenow={accepted}>
+                      <span style={{ width: `${percent}%` }} />
+                    </div>
+                    <small className="category-counter__note">
+                      {full
+                        ? "FULL — اكتملت هذه الفئة"
+                        : requiredDone && limit.maxCount > limit.requiredCount
+                          ? `اكتمل المطلوب — ${limit.maxCount - accepted} مقعد إضافي متاح`
+                          : `متبقي ${Math.max(0, capacity - accepted)}`}
+                    </small>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {activeClaim ? <div className="claimed-card" style={categoryStyle(activeCategory?.color)}><span className="studio-kicker">YOUR TEAM CARD</span>{activeCategory && (<span className="card-category-badge">{(() => { const Icon = categoryIcon(activeCategory); return <Icon size={13} aria-hidden="true" />; })()}{activeCategory.nameAr}</span>)}<h2>{activeClaim.card.title}</h2><p>{activeClaim.card.body}</p>{activeClaim.card.biblicalReference && <small>{activeClaim.card.biblicalReference}</small>}<div className="claimed-card__actions"><Button className="button-gold" onClick={() => place.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={place.isPending}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} وضع على الصورة</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={returnCard.isPending}><Undo2 size={16} /> إرجاع للـ deck</Button></div></div> : <div className="empty-claim"><RotateCcw size={23} /><strong>لا يوجد كارت محجوز</strong><span>اسحب كارتًا ليظهر لفريقك فقط.</span></div>}
           {progress && <div className="game-stats"><div><span>الكروت الصحيحة</span><strong>{progress.correctCards}</strong></div><div><span>المحاولات الخاطئة</span><strong>{progress.wrongCards}</strong></div><div><span>تقدم المرحلة</span><strong>{progress.revealedPieces}/{progress.totalPieces}</strong></div></div>}
         </aside>
       </main>
       <section className="game-leaderboard-wrap"><Leaderboard data={data.leaderboard} /></section>
     </div>
+  );
+}
+
+function CategoryResults({
+  categories,
+  limits,
+  accepted,
+  stages,
+}: {
+  categories: CardCategory[];
+  limits: Array<{ stageId: number; categoryId: number; requiredCount: number; maxCount: number }>;
+  accepted: Array<{ id: number; cardId: number; stageId: number; categoryId: number; title: string }>;
+  stages: Array<{ id: number; stageNumber: number; title: string }>;
+}) {
+  const categoryById = new Map(categories.map(category => [category.id, category]));
+  const stagesWithResults = [...stages].sort((a, b) => a.stageNumber - b.stageNumber);
+  return (
+    <section className="category-results">
+      <div className="leaderboard-heading">
+        <div>
+          <span className="studio-kicker">EDUCATIONAL REVIEW</span>
+          <h2>الكروت المجمّعة حسب الفئة</h2>
+        </div>
+      </div>
+      {stagesWithResults.map(stage => {
+        const stageLimits = limits.filter(limit => limit.stageId === stage.id);
+        const stageCards = accepted.filter(card => card.stageId === stage.id);
+        if (!stageLimits.length && !stageCards.length) return null;
+        return (
+          <div className="category-results__stage" key={stage.id}>
+            <h3>
+              المرحلة {stage.stageNumber} — {stage.title}
+            </h3>
+            <div className="category-results__grid">
+              {stageLimits.map(limit => {
+                const category = categoryById.get(limit.categoryId);
+                const cards = stageCards.filter(card => card.categoryId === limit.categoryId);
+                const Icon = categoryIcon(category);
+                return (
+                  <div className="category-results__group" key={limit.categoryId} style={categoryStyle(category?.color)}>
+                    <div className="category-results__group-head">
+                      <span className="card-category-badge">
+                        <Icon size={13} aria-hidden="true" />
+                        {category?.nameAr ?? `فئة ${limit.categoryId}`}
+                      </span>
+                      <small>
+                        {cards.length} / {limit.requiredCount}
+                      </small>
+                    </div>
+                    <ul>
+                      {cards.map(card => (
+                        <li key={card.id}>{card.title}</li>
+                      ))}
+                      {!cards.length && <li className="category-results__empty">لا توجد كروت مقبولة</li>}
+                    </ul>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 

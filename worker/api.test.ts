@@ -152,6 +152,15 @@ function fixtures(): Tables {
       },
     ],
     team_puzzle_discoveries: [],
+    card_categories: [
+      { id: 1, code: "PRAYER", name_ar: "صلاة", name_en: "Prayer", color: "#8B5CF6", icon: "hands", description: null, display_order: 1, is_active: true },
+      { id: 2, code: "SITUATION", name_ar: "موقف", name_en: "Situation", color: "#3B82F6", icon: "compass", description: null, display_order: 2, is_active: true },
+      { id: 3, code: "RESPONSE", name_ar: "استجابة", name_en: "Response", color: "#10B981", icon: "chat", description: null, display_order: 3, is_active: true },
+      { id: 4, code: "PRESENT", name_ar: "حاضرا", name_en: "Present", color: "#F59E0B", icon: "calendar", description: null, display_order: 4, is_active: true },
+    ],
+    stage_category_limits: [],
+    game_stage_category_progress: [],
+    accepted_stage_cards: [],
     score_ledger: [],
     card_claims: [
       {

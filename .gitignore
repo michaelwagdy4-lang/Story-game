@@ -31,6 +31,10 @@ Thumbs.db
 # Logs
 logs
 *.log
+.dev-logs/
+
+# Generated acceptance evidence (screenshots, reports)
+artifacts/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

@@ -26,6 +26,7 @@ function embedsOf(columns?: string): string[] {
 
 class Builder {
   private filters: { column: string; value: unknown; negate: boolean }[] = [];
+  private inFilters: { column: string; values: unknown[] }[] = [];
   private orderBy: { column: string; ascending: boolean } | null = null;
   private rowLimit: number | null = null;
   private deleteMode = false;
@@ -51,6 +52,11 @@ class Builder {
 
   neq(column: string, value: unknown) {
     this.filters.push({ column, value, negate: true });
+    return this;
+  }
+
+  in(column: string, values: unknown[]) {
+    this.inFilters.push({ column, values });
     return this;
   }
 
@@ -115,17 +121,22 @@ class Builder {
 
   private copyFrom(other: Builder): Builder {
     this.filters = [...other.filters];
+    this.inFilters = [...other.inFilters];
     this.orderBy = other.orderBy;
     this.rowLimit = other.rowLimit;
     return this;
   }
 
   private matching(): Row[] {
-    return this.rows.filter(row =>
-      this.filters.every(filter => {
-        const matches = row[filter.column] === filter.value;
-        return filter.negate ? !matches : matches;
-      })
+    return this.rows.filter(
+      row =>
+        this.filters.every(filter => {
+          const matches = row[filter.column] === filter.value;
+          return filter.negate ? !matches : matches;
+        }) &&
+        this.inFilters.every(filter =>
+          filter.values.some(value => String(value) === String(row[filter.column]))
+        )
     );
   }
 

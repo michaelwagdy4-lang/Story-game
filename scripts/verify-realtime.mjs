@@ -1,31 +1,39 @@
 #!/usr/bin/env node
 // Two-client realtime verification against the real Worker + Durable Object.
 //
-// What is real here: workerd, the Worker router, the ROOM_COORDINATOR Durable
-// Object, its alarm, the WebSocket handshake and the shared protocol schema.
-// What is simulated: only PostgreSQL. A tiny PostgREST stand-in serves the two
-// tables and the one SQL function the room coordinator touches, so this runs
-// offline in CI with no Supabase credentials and no Cloudflare account.
+// What is real here: workerd, the Worker router and tRPC procedures, the
+// ROOM_COORDINATOR Durable Object and its alarm, the WebSocket handshake and
+// shared protocol, the PostgreSQL migrations, and every `sq_*` gameplay
+// function (scoring, idempotency, answer projection).
 //
-// It is therefore a deterministic gate for presence, ready synchronisation, host
-// authorisation, countdown authority, single transition, reconnect recovery,
-// schema validation and rate limiting. Live-database behaviour is covered by
-// `scripts/verify-supabase-schema.mjs` (PGlite) and by running this same script
-// against `wrangler dev` with real keys.
+// What is emulated: only the Supabase HTTP surface. `scripts/lib/local-supabase.mjs`
+// runs PGlite with the project's real migrations and speaks PostgREST (`/rest/v1`)
+// and GoTrue (`/auth/v1`) so no Supabase credentials are needed. The database is
+// therefore real PostgreSQL, not a fixture object.
+//
+// The gameplay section drives a genuine mutation through the public API —
+// `game.drawCard` over tRPC — and proves that:
+//   * the row is committed before the event is broadcast;
+//   * both connected clients receive the same `game:update`;
+//   * the event carries only safe metadata (no answer, no card payload);
+//   * both players can read the updated authoritative state;
+//   * a duplicate placement does not score or reveal twice;
+//   * a rejected mutation broadcasts nothing.
 
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
-import { createServer } from "node:http";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { startLocalSupabase } from "./lib/local-supabase.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
-const HOST_PROFILE = "11111111-1111-1111-1111-111111111111";
+const ROOM_CODE = "RT1234";
 const HOST_SESSION = "realtime-host-session-0001";
 const GUEST_SESSION = "realtime-guest-session-002";
-const ROOM_CODE = "RT1234";
 const COUNTDOWN_SECONDS = 3;
+const HOST_EMAIL = "host@storyquest.test";
+const HOST_PASSWORD = "storyquest-host-password";
 
 const sha256 = value => createHash("sha256").update(value).digest("hex");
 const log = (...args) => console.log("[realtime]", ...args);
@@ -40,136 +48,110 @@ const check = (condition, label, detail = "") => {
 };
 
 // ---------------------------------------------------------------------------
-// 1. PostgREST stand-in
+// Fixtures: written with SQL into the real schema
 // ---------------------------------------------------------------------------
 
-const room = {
-  id: 1,
-  code: ROOM_CODE,
-  name: "Realtime verification room",
-  host_id: HOST_PROFILE,
-  status: "lobby",
-  countdown_seconds: COUNTDOWN_SECONDS,
-  max_players: 8,
-  requires_password: false,
-  story_id: 1,
-};
+async function seed(db, hostProfileId) {
+  const story = await db.query(
+    `insert into public.stories (slug, title, subtitle, status, created_by)
+     values ('realtime-probe', 'Realtime probe', 'Verification story', 'draft', $1) returning id`,
+    [hostProfileId]
+  );
+  const storyId = story.rows[0].id;
 
-const players = [
-  {
-    id: 1,
-    room_id: 1,
-    team_id: 1,
-    profile_id: HOST_PROFILE,
-    display_name: "Host",
-    status: "waiting",
-    guest_session_hash: sha256(HOST_SESSION),
-    joined_at: "2026-01-01T00:00:00.000Z",
-  },
-  {
-    id: 2,
-    room_id: 1,
-    team_id: 2,
-    profile_id: null,
-    display_name: "Guest",
-    status: "waiting",
-    guest_session_hash: sha256(GUEST_SESSION),
-    joined_at: "2026-01-01T00:00:01.000Z",
-  },
-];
+  const stage = await db.query(
+    `insert into public.story_stages (story_id, stage_number, title, hint, image_path)
+     values ($1, 1, 'The wall', 'Who rebuilt the wall?', '/art/stage-1.jpg') returning id`,
+    [storyId]
+  );
+  const stageId = stage.rows[0].id;
 
-const numericColumns = new Set(["id", "room_id", "team_id", "story_id", "countdown_seconds", "max_players"]);
+  // Four PRAYER (1) cards and two SITUATION (2) cards. The PRAYER capacity is
+  // two, so a third PRAYER card can be drawn and rejected once the category is
+  // full — while the stage is still incomplete because SITUATION needs two.
+  const cards = await db.query(
+    `insert into public.cards (story_id, stage_id, title, body, question, answer, educational_explanation, biblical_reference, category_id)
+     values
+       ($1, $2, 'Nehemiah', 'He left the palace to rebuild the wall.', 'Who rebuilt the wall?',
+        'Nehemiah', 'Nehemiah led the rebuild in fifty-two days.', 'Nehemiah 6:15', 1),
+       ($1, $2, 'The gates', 'The gates were burned with fire.', 'What happened to the gates?',
+        'They were burned', 'The city lay in ruins before the rebuild.', 'Nehemiah 1:3', 2),
+       ($1, $2, 'Prayer', 'He prayed before he answered the king.', 'What did he do first?',
+        'He prayed', 'Prayer preceded the request.', 'Nehemiah 2:4', 1),
+       ($1, $2, 'The watch', 'Half worked and half held spears.', 'How did they guard the work?',
+        'Half held spears', 'The workers guarded while they built.', 'Nehemiah 4:16', 1),
+       ($1, $2, 'Fasting', 'The people fasted and confessed.', 'What did the people do?',
+        'They fasted', 'Repentance came before the rebuild.', 'Nehemiah 9:1', 1),
+       ($1, $2, 'The report', 'The report came from Jerusalem.', 'Where did the report come from?',
+        'Jerusalem', 'The news reached Susa.', 'Nehemiah 1:2', 2)
+     returning id, title, category_id`,
+    [storyId, stageId]
+  );
 
-function filterRows(rows, url) {
-  let filtered = rows;
-  for (const [key, raw] of url.searchParams) {
-    if (["select", "order", "limit", "offset", "columns"].includes(key)) continue;
-    const match = /^(eq|neq|in)\.(.*)$/s.exec(raw);
-    if (!match) continue;
-    const [, operator, value] = match;
-    const expected = numericColumns.has(key) && /^\d+$/.test(value) ? Number(value) : value;
-    filtered = filtered.filter(row => {
-      if (operator === "eq") return row[key] === expected;
-      if (operator === "neq") return row[key] !== expected;
-      return value.split(",").includes(String(row[key]));
-    });
+  await db.query(
+    `insert into public.stage_puzzle_configs (stage_id, grid_rows, grid_columns, total_pieces)
+     values ($1, 2, 2, 4)`,
+    [stageId]
+  );
+  for (let piece = 0; piece < 4; piece += 1) {
+    await db.query(
+      `insert into public.puzzle_pieces
+         (stage_id, piece_index, row_index, column_index, x_percent, y_percent, width_percent, height_percent)
+       values ($1, $2, $3, $4, $5, $6, 50, 50)`,
+      [stageId, piece, Math.floor(piece / 2), piece % 2, (piece % 2) * 50, Math.floor(piece / 2) * 50]
+    );
   }
-  const order = url.searchParams.get("order");
-  if (order) {
-    const column = order.split(".")[0];
-    filtered = [...filtered].sort((a, b) => String(a[column] ?? "").localeCompare(String(b[column] ?? "")));
-  }
-  return filtered;
-}
 
-function readBody(request) {
-  return new Promise(resolve => {
-    let raw = "";
-    request.on("data", chunk => (raw += chunk));
-    request.on("end", () => {
-      try {
-        resolve(raw ? JSON.parse(raw) : null);
-      } catch {
-        resolve(null);
-      }
-    });
-  });
-}
+  // Category capacity for stage 1: PRAYER accepts at most two (one required),
+  // SITUATION exactly two. Completion needs both targets, so filling PRAYER
+  // alone never completes the stage.
+  await db.query(
+    `insert into public.stage_category_limits (stage_id, category_id, required_count, max_count)
+     values ($1, 1, 2, 2), ($1, 2, 2, 2)`,
+    [stageId]
+  );
 
-function startFakeDatabase() {
-  const server = createServer(async (request, response) => {
-    const url = new URL(request.url ?? "/", "http://127.0.0.1");
-    const send = (status, body) => {
-      response.writeHead(status, { "content-type": "application/json" });
-      response.end(body === undefined ? "" : JSON.stringify(body));
-    };
+  // Publication after the cards exist (the trigger refuses a card-less story).
+  await db.query("update public.stories set status = 'published' where id = $1", [storyId]);
 
-    if (url.pathname === "/rest/v1/game_rooms" && request.method === "GET") {
-      const rows = filterRows([room], url);
-      const single = String(request.headers.accept ?? "").includes("vnd.pgrst.object");
-      return single ? send(rows.length ? 200 : 406, rows[0] ?? null) : send(200, rows);
-    }
+  const room = await db.query(
+    `insert into public.game_rooms
+       (code, name, story_id, host_id, status, max_players, team_count, players_per_team, countdown_seconds)
+     values ($1, 'Realtime verification room', $2, $3, 'lobby', 4, 2, 2, $4) returning id`,
+    [ROOM_CODE, storyId, hostProfileId, COUNTDOWN_SECONDS]
+  );
+  const roomId = room.rows[0].id;
 
-    if (url.pathname === "/rest/v1/room_players" && request.method === "GET") {
-      const rows = filterRows(players, url);
-      const single = String(request.headers.accept ?? "").includes("vnd.pgrst.object");
-      return single ? send(rows.length ? 200 : 406, rows[0] ?? null) : send(200, rows);
-    }
+  const teams = await db.query(
+    `insert into public.room_teams (room_id, name, color, max_players, status)
+     values ($1, 'Gold', 'gold', 2, 'waiting'), ($1, 'Teal', 'teal', 2, 'waiting')
+     returning id, name`,
+    [roomId]
+  );
+  const goldTeam = teams.rows.find(row => row.name === "Gold").id;
 
-    if (url.pathname === "/rest/v1/room_players" && request.method === "PATCH") {
-      const body = (await readBody(request)) ?? {};
-      const rows = filterRows(players, url);
-      for (const row of rows) Object.assign(row, body);
-      return send(204);
-    }
+  const players = await db.query(
+    `insert into public.room_players (room_id, team_id, profile_id, display_name, guest_session_hash, status)
+     values ($1, $2, $3, 'Host', $4, 'waiting'), ($1, $2, null, 'Guest', $5, 'waiting')
+     returning id, display_name`,
+    [roomId, goldTeam, hostProfileId, sha256(HOST_SESSION), sha256(GUEST_SESSION)]
+  );
 
-    if (url.pathname === "/rest/v1/game_rooms" && request.method === "PATCH") {
-      const body = (await readBody(request)) ?? {};
-      const rows = filterRows([room], url);
-      for (const row of rows) Object.assign(row, body);
-      return send(204);
-    }
-
-    if (url.pathname === "/rest/v1/rpc/sq_activate_room" && request.method === "POST") {
-      const body = (await readBody(request)) ?? {};
-      if (body.p_actor !== room.host_id) {
-        return send(400, { code: "ROOM_FORBIDDEN", message: "ROOM_FORBIDDEN: Only the host can start" });
-      }
-      room.status = "active";
-      for (const player of players) player.status = "playing";
-      return send(200, { sessionId: 7 });
-    }
-
-    return send(404, { message: `Unhandled ${request.method} ${url.pathname}` });
-  });
-
-  return new Promise(resolve => {
-    server.listen(0, "127.0.0.1", () => resolve({ server, port: server.address().port }));
-  });
+      return {
+    storyId,
+    stageId,
+    cardIds: cards.rows.map(row => row.id),
+    prayerCardIds: cards.rows.filter(row => Number(row.category_id) === 1).map(row => row.id),
+    situationCardIds: cards.rows.filter(row => Number(row.category_id) === 2).map(row => row.id),
+    roomId,
+    players: players.rows,
+    hostPlayerId: players.rows.find(row => row.display_name === "Host").id,
+    guestPlayerId: players.rows.find(row => row.display_name === "Guest").id,
+  };
 }
 
 // ---------------------------------------------------------------------------
-// 2. Worker under workerd
+// Worker under workerd
 // ---------------------------------------------------------------------------
 
 function freePort() {
@@ -204,8 +186,32 @@ async function waitForWorker(port, deadline) {
   throw new Error("Worker did not become ready in time");
 }
 
+/**
+ * Calls a tRPC procedure exactly the way the SPA's httpBatchLink does: GET with
+ * an `input` parameter for queries, POST with a batched body for mutations.
+ */
+async function trpc(port, procedure, input, kind = "mutation") {
+  const batch = JSON.stringify({ "0": { json: input } });
+  const url =
+    kind === "query"
+      ? `http://127.0.0.1:${port}/api/trpc/${procedure}?batch=1&input=${encodeURIComponent(batch)}`
+      : `http://127.0.0.1:${port}/api/trpc/${procedure}?batch=1`;
+  const response = await fetch(url, {
+    method: kind === "query" ? "GET" : "POST",
+    headers: { "content-type": "application/json" },
+    ...(kind === "query" ? {} : { body: batch }),
+  });
+  const payload = await response.json();
+  const entry = Array.isArray(payload) ? payload[0] : payload;
+  if (entry?.error) {
+    const error = entry.error.json ?? entry.error;
+    return { ok: false, code: error?.data?.code ?? "TRPC_ERROR", message: error?.message ?? "tRPC error" };
+  }
+  return { ok: true, data: entry?.result?.data?.json ?? null };
+}
+
 // ---------------------------------------------------------------------------
-// 3. WebSocket client with an event log
+// WebSocket client with an event log
 // ---------------------------------------------------------------------------
 
 class Client {
@@ -214,7 +220,6 @@ class Client {
     this.playerId = playerId;
     this.events = [];
     this.waiters = [];
-    this.errors = [];
     const query = new URLSearchParams({ playerId: String(playerId), guestSession });
     this.url = `ws://127.0.0.1:${port}/api/ws/room/${ROOM_CODE}?${query.toString()}`;
   }
@@ -239,6 +244,7 @@ class Client {
       } catch {
         return;
       }
+      payload.receivedAt = Date.now();
       this.events.push(payload);
       this.waiters = this.waiters.filter(waiter => {
         if (!waiter.match(payload)) return true;
@@ -251,6 +257,10 @@ class Client {
 
   send(payload) {
     this.socket.send(JSON.stringify(payload));
+  }
+
+  ofType(type) {
+    return this.events.filter(event => event.type === type);
   }
 
   waitFor(match, timeoutMs = 8_000, label = "event") {
@@ -279,6 +289,7 @@ class Client {
 }
 
 const ofType = type => payload => payload.type === type;
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Raw WebSocket handshake, so we can read the HTTP status of a refused upgrade. */
 function handshakeStatus(port, pathAndQuery) {
@@ -312,9 +323,22 @@ function handshakeStatus(port, pathAndQuery) {
 
 async function main() {
   ensureAssets();
-  const { server, port: dbPort } = await startFakeDatabase();
+
+  const supabase = await startLocalSupabase({
+    root: ROOT,
+    log,
+    users: {
+      [HOST_EMAIL]: { password: HOST_PASSWORD, role: "game_host", displayName: "Host" },
+    },
+  });
+  const hostProfileId = supabase.users[HOST_EMAIL].id;
+  const fixtures = await seed(supabase.db, hostProfileId);
+  const playerA = fixtures.hostPlayerId;
+  const playerB = fixtures.guestPlayerId;
+  log(`fixtures: player A=${playerA} (host), player B=${playerB}, room ${ROOM_CODE}`);
+
   const workerPort = await freePort();
-  log(`database stand-in on :${dbPort}, worker on :${workerPort}`);
+  log(`worker on :${workerPort}`);
 
   const wrangler = spawn(
     "pnpm",
@@ -329,7 +353,7 @@ async function main() {
       "--ip",
       "127.0.0.1",
       "--var",
-      `SUPABASE_URL:http://127.0.0.1:${dbPort}`,
+      `SUPABASE_URL:${supabase.url}`,
       "--var",
       "SUPABASE_SERVICE_ROLE_KEY:local-service-role-key",
       "--var",
@@ -346,20 +370,26 @@ async function main() {
 
   let host;
   let guest;
+  let guestAgain;
   try {
     await waitForWorker(workerPort, Date.now() + 90_000);
     log("worker ready");
 
+    const roomStatus = async () => {
+      const result = await supabase.query("select status from public.game_rooms where code = $1", [ROOM_CODE]);
+      return result.rows[0]?.status ?? "missing";
+    };
+
     // ---- Unauthorised connections -----------------------------------------
     const forged = await handshakeStatus(
       workerPort,
-      `/api/ws/room/${ROOM_CODE}?playerId=2&guestSession=wrong-session-000000`
+      `/api/ws/room/${ROOM_CODE}?playerId=${playerB}&guestSession=wrong-session-000000`
     );
     check(forged === 403, "a forged guest session is rejected (403)", `got ${forged}`);
 
     const wrongRoom = await handshakeStatus(
       workerPort,
-      `/api/ws/room/ZZZZ99?playerId=2&guestSession=${GUEST_SESSION}`
+      `/api/ws/room/ZZZZ99?playerId=${playerB}&guestSession=${GUEST_SESSION}`
     );
     check(wrongRoom === 404, "a player cannot attach to another room", `got ${wrongRoom}`);
 
@@ -370,17 +400,17 @@ async function main() {
     check(plainPost.status === 426, "internal broadcast paths are unreachable over HTTP", `got ${plainPost.status}`);
 
     // ---- Presence ----------------------------------------------------------
-    host = await new Client("host", workerPort, 1, HOST_SESSION).connect();
+    host = await new Client("host", workerPort, playerA, HOST_SESSION).connect();
     const hostHello = await host.waitFor(ofType("hello"), 8_000, "host hello");
     check(hostHello.you?.isHost === true, "host receives the host flag from the server");
     check(hostHello.protocolVersion === 2, "protocol version is negotiated in hello", `v=${hostHello.protocolVersion}`);
 
-    guest = await new Client("guest", workerPort, 2, GUEST_SESSION).connect();
+    guest = await new Client("guest", workerPort, playerB, GUEST_SESSION).connect();
     const guestHello = await guest.waitFor(ofType("hello"), 8_000, "guest hello");
     check(guestHello.you?.isHost === false, "guest is not the host");
 
     const hostSeesGuest = await host.waitFor(
-      payload => payload.type === "presence" && payload.presence.some(entry => entry.playerId === 2),
+      payload => payload.type === "presence" && payload.presence.some(entry => entry.playerId === playerB),
       8_000,
       "presence with the guest"
     );
@@ -390,21 +420,21 @@ async function main() {
       "presence has no duplicate players"
     );
 
-    // ---- Ready synchronisation --------------------------------------------
+    // ---- Ready synchronisation ---------------------------------------------
     guest.send({ v: 2, type: "ready", ready: true });
     const guestReady = await host.waitFor(
-      payload => payload.type === "presence" && payload.presence.some(entry => entry.playerId === 2 && entry.ready),
+      payload => payload.type === "presence" && payload.presence.some(entry => entry.playerId === playerB && entry.ready),
       8_000,
       "guest ready broadcast"
     );
-    check(guestReady.presence.find(entry => entry.playerId === 2)?.ready === true, "ready state is broadcast to the other player");
-    check(guestReady.presence.find(entry => entry.playerId === 1)?.ready === false, "one player cannot ready another player");
+    check(guestReady.presence.find(entry => entry.playerId === playerB)?.ready === true, "ready state is broadcast to the other player");
+    check(guestReady.presence.find(entry => entry.playerId === playerA)?.ready === false, "one player cannot ready another player");
 
     // ---- Authorisation -----------------------------------------------------
     guest.send({ v: 2, type: "start" });
     const forbidden = await guest.waitFor(ofType("error"), 5_000, "non-host start error");
     check(forbidden.code === "FORBIDDEN", "non-host start is rejected", forbidden.code);
-    check(room.status !== "countdown", "a rejected start does not change the room status");
+    check((await roomStatus()) !== "countdown", "a rejected start does not change the room status");
 
     guest.send({ v: 2, type: "cancel" });
     const cancelForbidden = await guest.waitFor(
@@ -439,7 +469,7 @@ async function main() {
 
     host.send({ v: 2, type: "start" });
     const duplicate = await host.waitFor(
-      payload => payload.type === "countdown" && host.events.filter(event => event.type === "countdown").length >= 2,
+      payload => payload.type === "countdown" && host.ofType("countdown").length >= 2,
       5_000,
       "duplicate start replay"
     );
@@ -449,15 +479,12 @@ async function main() {
     const hostActive = await host.waitFor(ofType("room:active"), 10_000, "host room:active");
     const guestActive = await guest.waitFor(ofType("room:active"), 10_000, "guest room:active");
     check(hostActive.roomId === guestActive.roomId, "both clients receive the same activation");
-    await new Promise(resolve => setTimeout(resolve, 1_500));
-    check(
-      host.events.filter(event => event.type === "room:active").length === 1,
-      "the game starts exactly once"
-    );
-    check(room.status === "active", "the authoritative room status is active");
+    await sleep(1_500);
+    check(host.ofType("room:active").length === 1, "the game starts exactly once");
+    check((await roomStatus()) === "active", "the authoritative room status is active");
 
     // ---- Schema validation / no client-authored gameplay -------------------
-    const before = host.events.length;
+    const beforeInjection = host.events.length;
     host.send({ v: 2, type: "game:update", reason: "placeCard", score: 999 });
     const invalid = await host.waitFor(
       payload => payload.type === "error" && payload.code === "INVALID_MESSAGE",
@@ -465,30 +492,420 @@ async function main() {
       "invalid frame error"
     );
     check(invalid.code === "INVALID_MESSAGE", "a client cannot inject a gameplay event");
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await sleep(300);
     check(
-      host.events.slice(before).every(event => event.type !== "game:update"),
+      host.events.slice(beforeInjection).every(event => event.type !== "game:update"),
       "the rejected frame is not rebroadcast"
     );
 
     // ---- Disconnect and reconnect ----------------------------------------
     guest.close();
     const disconnected = await host.waitFor(
-      payload => payload.type === "presence" && payload.presence.some(entry => entry.playerId === 2 && entry.connected === false),
+      payload => payload.type === "presence" && payload.presence.some(entry => entry.playerId === playerB && entry.connected === false),
       8_000,
       "presence after disconnect"
     );
-    check(disconnected.presence.find(entry => entry.playerId === 2)?.connected === false, "disconnect updates presence immediately");
+    check(disconnected.presence.find(entry => entry.playerId === playerB)?.connected === false, "disconnect updates presence immediately");
 
-    const guestAgain = await new Client("guest-2", workerPort, 2, GUEST_SESSION).connect();
+    guestAgain = await new Client("guest-2", workerPort, playerB, GUEST_SESSION).connect();
     const recovery = await guestAgain.waitFor(ofType("hello"), 8_000, "reconnect hello");
     check(recovery.room.status === "active", "reconnect restores the authoritative room status", recovery.room.status);
+    check(recovery.presence.filter(entry => entry.playerId === playerB).length === 1, "reconnect does not duplicate the player");
+
+    // =======================================================================
+    // Real gameplay mutation: draw → commit → broadcast → authoritative state
+    // =======================================================================
+    guest.close();
+    const viewer = guestAgain;
+
+    const hostBefore = host.events.length;
+    const guestBefore = viewer.events.length;
+
+    const draw = await trpc(workerPort, "game.drawCard", {
+      code: ROOM_CODE,
+      playerId: playerA,
+      guestSession: HOST_SESSION,
+    });
+    check(draw.ok, "game.drawCard succeeds through the real API", draw.ok ? "" : `${draw.code}: ${draw.message}`);
+    const claimId = draw.ok ? Number(draw.data.claimId) : null;
     check(
-      recovery.presence.filter(entry => entry.playerId === 2).length === 1,
-      "reconnect does not duplicate the player"
+      draw.ok && draw.data.card && !("answer" in draw.data.card) && !("educationalExplanation" in draw.data.card),
+      "the mutation response itself hides the answer (H1)",
+      draw.ok ? Object.keys(draw.data.card ?? {}).join(",") : ""
+    );
+
+    if (!draw.ok) throw new Error(`drawCard failed: ${draw.code} ${draw.message}`);
+
+    // The tRPC call only resolves after the SQL function committed, so a direct
+    // SQL read now is proof of persistence rather than of an in-flight promise.
+    const committedAt = supabase.lastCommitAt;
+    const claimRow = await supabase.query(
+      "select id, status, player_id, team_id, card_id from public.card_claims where id = $1",
+      [claimId]
+    );
+    check(claimRow.rows.length === 1 && claimRow.rows[0].status === "claimed", "the claim is committed to PostgreSQL");
+    check(Number(claimRow.rows[0].player_id) === Number(playerA), "the committed claim belongs to player A");
+
+    const hostEvent = await host.waitFor(
+      payload => payload.type === "game:update" && payload.claimId === claimId,
+      8_000,
+      "host game:update"
+    );
+    const guestEvent = await viewer.waitFor(
+      payload => payload.type === "game:update" && payload.claimId === claimId,
+      8_000,
+      "guest game:update"
+    );
+
+    log(`    mutation: claim ${claimId} committed at ${committedAt}`);
+    log(`    player A received ${hostEvent.type} seq=${hostEvent.seq} at ${hostEvent.receivedAt}`);
+    log(`    player B received ${guestEvent.type} seq=${guestEvent.seq} at ${guestEvent.receivedAt}`);
+
+    check(Boolean(hostEvent), "player A receives game:update over the socket");
+    check(Boolean(guestEvent), "player B receives game:update over the socket");
+    check(hostEvent.reason === "drawCard", "the event reason matches the mutation", hostEvent.reason);
+    check(
+      hostEvent.playerId === playerA && guestEvent.playerId === playerA,
+      "the event carries the acting player id",
+      `A=${hostEvent.playerId} B=${guestEvent.playerId}`
+    );
+    check(hostEvent.claimId === claimId && guestEvent.claimId === claimId, "the event carries the committed claim id");
+    check(hostEvent.v === 2 && guestEvent.v === 2, "the event carries protocol version 2", `A=${hostEvent.v} B=${guestEvent.v}`);
+    check(
+      hostEvent.seq > 0 && guestEvent.seq >= hostEvent.seq,
+      "the event carries a monotonic sequence number",
+      `A=${hostEvent.seq} B=${guestEvent.seq}`
+    );
+    check(
+      typeof hostEvent.serverTime === "number" && Math.abs(hostEvent.serverTime - Date.now()) < 120_000,
+      "the event carries a server timestamp"
+    );
+    check(
+      hostEvent.receivedAt >= committedAt && guestEvent.receivedAt >= committedAt,
+      "the event arrives only after the database commit",
+      `commit=${committedAt} A=${hostEvent.receivedAt} B=${guestEvent.receivedAt}`
+    );
+
+    const eventKeys = Object.keys(hostEvent).filter(key => key !== "receivedAt").sort();
+    check(
+      eventKeys.join(",") === "claimId,playerId,reason,seq,serverTime,type,v",
+      "the event contains only safe metadata",
+      eventKeys.join(",")
+    );
+    const serialised = JSON.stringify({ ...hostEvent, receivedAt: undefined });
+    check(
+      !/Nehemiah|burned|prayed|answer|educational|explanation/i.test(serialised),
+      "the event leaks no card text, answer or explanation",
+      serialised
+    );
+    check(
+      host.events.slice(hostBefore).filter(event => event.type === "game:update").length === 1 &&
+        viewer.events.slice(guestBefore).filter(event => event.type === "game:update").length === 1,
+      "exactly one game:update is emitted per mutation"
+    );
+
+    // ---- Authoritative state for both players ------------------------------
+    const stateA = await trpc(
+      workerPort,
+      "game.state",
+      { code: ROOM_CODE, playerId: playerA, guestSession: HOST_SESSION },
+      "query"
+    );
+    const stateB = await trpc(
+      workerPort,
+      "game.state",
+      { code: ROOM_CODE, playerId: playerB, guestSession: GUEST_SESSION },
+      "query"
+    );
+    check(stateA.ok && stateB.ok, "both players can read the authoritative game state");
+    for (const [label, state] of [
+      ["player A", stateA],
+      ["player B", stateB],
+    ]) {
+      const claim = state.ok ? state.data.activeTeamClaims.find(item => item.id === claimId) : null;
+      check(Boolean(claim), `${label} sees the claimed card in the authoritative state`);
+      check(
+        Boolean(claim?.card?.title) && !("answer" in (claim?.card ?? {})),
+        `${label} receives the card without its answer (H1)`,
+        claim ? Object.keys(claim.card).join(",") : ""
+      );
+      check(state.ok && state.data.room.status === "active", `${label} sees the room as active`);
+      check(
+        state.ok && state.data.leaderboard && Array.isArray(state.data.leaderboard.teams),
+        `${label} receives a leaderboard in the state`
+      );
+    }
+    check(
+      stateA.ok && stateB.ok && stateA.data.deckCount === stateB.data.deckCount,
+      "both players agree on the remaining deck count",
+      `${stateA.ok ? stateA.data.deckCount : "?"} vs ${stateB.ok ? stateB.data.deckCount : "?"}`
+    );
+
+    // ---- Successful placement, then a duplicate that must not score twice ---
+    const place = await trpc(workerPort, "game.placeCard", { claimId, playerId: playerA, guestSession: HOST_SESSION });
+    check(place.ok && place.data.correct === true, "placing the stage card is scored as correct");
+    check(place.ok && place.data.puzzlePiece, "a correct placement reveals a puzzle piece");
+    const afterPlace = await supabase.query(
+      "select individual_score from public.room_players where id = $1",
+      [playerA]
+    );
+    const scoreAfterPlace = Number(afterPlace.rows[0].individual_score);
+
+    const replay = await trpc(workerPort, "game.placeCard", { claimId, playerId: playerA, guestSession: HOST_SESSION });
+    check(replay.ok && replay.data.score === scoreAfterPlace, "a duplicate placement reports the same score");
+    const ledger = await supabase.query(
+      "select event_type, count(*)::int as count from public.score_ledger where event_type = 'correct_card' group by 1"
+    );
+    check(
+      ledger.rows.length === 1 && Number(ledger.rows[0].count) === 1,
+      "a duplicate placement writes no second ledger entry",
+      JSON.stringify(ledger.rows)
+    );
+    const discoveries = await supabase.query("select count(*)::int as count from public.team_puzzle_discoveries");
+    check(Number(discoveries.rows[0].count) === 1, "a duplicate placement reveals no second piece", `${discoveries.rows[0].count}`);
+    const scoreAfterReplay = await supabase.query(
+      "select individual_score from public.room_players where id = $1",
+      [playerA]
+    );
+    check(
+      Number(scoreAfterReplay.rows[0].individual_score) === scoreAfterPlace,
+      "a duplicate placement awards no extra points",
+      `${scoreAfterPlace} → ${Number(scoreAfterReplay.rows[0].individual_score)}`
+    );
+
+    // =======================================================================
+    // Category capacity end-to-end: fill PRAYER, then a third PRAYER is
+    // rejected by the SQL function and surfaced by the API with the Arabic
+    // message — and nothing is scored, revealed or broadcast.
+    // =======================================================================
+    const acceptedInCategory = async categoryId => {
+      const result = await supabase.query(
+        `select coalesce((
+           select progress.accepted_count from public.game_stage_category_progress progress
+           where progress.game_room_id = $1 and progress.category_id = $2
+             and progress.team_id = (select team_id from public.room_players where id = $3)
+         ), 0)::int as accepted`,
+        [fixtures.roomId, categoryId, playerA]
+      );
+      return Number(result.rows[0].accepted);
+    };
+
+    // `game.drawCard` picks a random card, so draw and return until the wanted
+    // category arrives — both calls are committed mutations on the real deck.
+    const drawCategory = async (categoryId, label) => {
+      for (let attempt = 1; attempt <= 12; attempt += 1) {
+        const drawn = await trpc(workerPort, "game.drawCard", {
+          code: ROOM_CODE,
+          playerId: playerA,
+          guestSession: HOST_SESSION,
+        });
+        if (!drawn.ok) throw new Error(`${label}: draw failed ${drawn.code} ${drawn.message}`);
+        if (Number(drawn.data.card?.categoryId) === categoryId) {
+          return { claimId: Number(drawn.data.claimId), card: drawn.data.card };
+        }
+        const returned = await trpc(workerPort, "game.returnCard", {
+          claimId: Number(drawn.data.claimId),
+          playerId: playerA,
+          guestSession: HOST_SESSION,
+        });
+        if (!returned.ok) throw new Error(`${label}: return failed ${returned.code} ${returned.message}`);
+      }
+      throw new Error(`${label}: no card of category ${categoryId} could be drawn`);
+    };
+
+    const placeCard = (claimId, guestSession = HOST_SESSION) =>
+      trpc(workerPort, "game.placeCard", { claimId, playerId: playerA, guestSession });
+
+    // Fill PRAYER to its max_count (the first harness placement may already
+    // have been a PRAYER card, so the loop is state-driven, not count-driven).
+    let prayerAccepted = await acceptedInCategory(1);
+    for (let guard = 0; prayerAccepted < 2 && guard < 4; guard += 1) {
+      const card = await drawCategory(1, `prayer-${prayerAccepted + 1}`);
+      const placed = await placeCard(card.claimId);
+      check(
+        placed.ok && placed.data.acceptedCount === prayerAccepted + 1,
+        `PRAYER card ${prayerAccepted + 1}/2 is accepted`,
+        placed.ok ? `acceptedCount=${placed.data.acceptedCount}` : `${placed.code}: ${placed.message}`
+      );
+      prayerAccepted = await acceptedInCategory(1);
+    }
+    check(prayerAccepted === 2, "PRAYER reaches its max_count of 2", `${prayerAccepted}`);
+    const stageBeforeRejection = await supabase.query(
+      "select status, revealed_pieces, total_pieces from public.team_stage_progress where session_id = (select id from public.game_sessions where room_id = $1) and team_id = (select team_id from public.room_players where id = $2)",
+      [fixtures.roomId, playerA]
+    );
+    check(
+      stageBeforeRejection.rows[0]?.status === "playing",
+      "the stage is still playing while SITUATION is short of its target",
+      stageBeforeRejection.rows[0]?.status
+    );
+
+    // Draw a third PRAYER card and try to place it: the category is full.
+    const stateBeforeDraw = await trpc(
+      workerPort,
+      "game.state",
+      { code: ROOM_CODE, playerId: playerA, guestSession: HOST_SESSION },
+      "query"
+    );
+    const deckBeforeDraw = stateBeforeDraw.ok ? stateBeforeDraw.data.deckCount : null;
+    const fullCard = await drawCategory(1, "prayer-full");
+    const scoreBeforeReject = await supabase.query(
+      "select individual_score from public.room_players where id = $1",
+      [playerA]
+    );
+    const ledgerBeforeReject = await supabase.query(
+      "select count(*)::int as count from public.score_ledger where event_type = 'correct_card'"
+    );
+    const piecesBeforeReject = await supabase.query(
+      "select count(*)::int as count from public.team_puzzle_discoveries"
+    );
+    const hostBeforeReject = host.events.length;
+    const viewerBeforeReject = viewer.events.length;
+
+    const categoryFull = await placeCard(fullCard.claimId);
+    check(!categoryFull.ok, "placing a card from a full category is rejected", categoryFull.ok ? "accepted" : categoryFull.code);
+    check(
+      !categoryFull.ok && categoryFull.code === "CONFLICT",
+      "the rejection is a CONFLICT from the API contract",
+      categoryFull.ok ? "none" : categoryFull.code
+    );
+    check(
+      !categoryFull.ok &&
+        categoryFull.message === "هذه المجموعة اكتملت، لا يمكن إضافة كروت أخرى من هذه الفئة.",
+      "the rejection carries the Arabic category-full message",
+      categoryFull.ok ? "" : categoryFull.message
+    );
+
+    await sleep(700);
+    check(
+      host.events.slice(hostBeforeReject).every(event => event.type !== "game:update") &&
+        viewer.events.slice(viewerBeforeReject).every(event => event.type !== "game:update"),
+      "a category-full rejection broadcasts no game:update",
+      `A=${host.events.slice(hostBeforeReject).length} B=${viewer.events.slice(viewerBeforeReject).length}`
+    );
+
+    const rejectedClaim = await supabase.query(
+      "select status from public.card_claims where id = $1",
+      [fullCard.claimId]
+    );
+    check(
+      rejectedClaim.rows[0]?.status === "returned",
+      "the rejected card returns to the deck instead of being consumed",
+      rejectedClaim.rows[0]?.status
+    );
+    check((await acceptedInCategory(1)) === 2, "the rejected card does not raise the PRAYER count");
+    const scoreAfterReject = await supabase.query(
+      "select individual_score from public.room_players where id = $1",
+      [playerA]
+    );
+    check(
+      Number(scoreAfterReject.rows[0].individual_score) === Number(scoreBeforeReject.rows[0].individual_score),
+      "the rejected card awards no points",
+      `${scoreBeforeReject.rows[0].individual_score} → ${scoreAfterReject.rows[0].individual_score}`
+    );
+    const ledgerAfterReject = await supabase.query(
+      "select count(*)::int as count from public.score_ledger where event_type = 'correct_card'"
+    );
+    check(
+      Number(ledgerAfterReject.rows[0].count) === Number(ledgerBeforeReject.rows[0].count),
+      "the rejected card writes no ledger entry",
+      `${ledgerBeforeReject.rows[0].count} → ${ledgerAfterReject.rows[0].count}`
+    );
+    const piecesAfterReject = await supabase.query(
+      "select count(*)::int as count from public.team_puzzle_discoveries"
+    );
+    check(
+      Number(piecesAfterReject.rows[0].count) === Number(piecesBeforeReject.rows[0].count),
+      "the rejected card reveals no puzzle piece",
+      `${piecesBeforeReject.rows[0].count} → ${piecesAfterReject.rows[0].count}`
+    );
+    const stateAfterReject = await trpc(
+      workerPort,
+      "game.state",
+      { code: ROOM_CODE, playerId: playerA, guestSession: HOST_SESSION },
+      "query"
+    );
+    check(
+      stateAfterReject.ok && stateAfterReject.data.deckCount === deckBeforeDraw,
+      "the rejected card is returned to the deck (deck count restored)",
+      `${deckBeforeDraw} → ${stateAfterReject.ok ? stateAfterReject.data.deckCount : "?"}`
+    );
+    check(
+      stateAfterReject.ok &&
+        stateAfterReject.data.categoryProgress.some(
+          item => item.categoryId === 1 && item.acceptedCount === 2
+        ),
+      "the authoritative category progress still reports 2/2 for PRAYER",
+      JSON.stringify(stateAfterReject.ok ? stateAfterReject.data.categoryProgress : null)
+    );
+
+    // ---- Completing every category target finishes the stage ---------------
+    let stageCompleted = false;
+    let situationPlacements = 0;
+    for (let guard = 0; guard < 4 && !stageCompleted; guard += 1) {
+      const card = await drawCategory(2, `situation-${guard + 1}`);
+      const placed = await placeCard(card.claimId);
+      situationPlacements += 1;
+      check(
+        placed.ok,
+        `SITUATION card ${situationPlacements} is accepted`,
+        placed.ok ? "" : `${placed.code}: ${placed.message}`
+      );
+      stageCompleted = placed.ok && placed.data.completed === true;
+    }
+    check(stageCompleted, "the stage completes once every category reaches its required count");
+    const completedStage = await supabase.query(
+      "select status, revealed_pieces, total_pieces from public.team_stage_progress where session_id = (select id from public.game_sessions where room_id = $1) and team_id = (select team_id from public.room_players where id = $2)",
+      [fixtures.roomId, playerA]
+    );
+    check(completedStage.rows[0]?.status === "completed", "the authoritative stage status is completed", completedStage.rows[0]?.status);
+    check(
+      Number(completedStage.rows[0].revealed_pieces) === Number(completedStage.rows[0].total_pieces),
+      "completing the category targets reveals the whole picture",
+      `${completedStage.rows[0].revealed_pieces}/${completedStage.rows[0].total_pieces}`
+    );
+    const acceptedRows = await supabase.query(
+      `select category_id, count(*)::int as count from public.accepted_stage_cards
+        where game_room_id = $1 group by 1 order by 1`,
+      [fixtures.roomId]
+    );
+    check(
+      acceptedRows.rows.length === 2 &&
+        Number(acceptedRows.rows.find(row => Number(row.category_id) === 1)?.count) === 2 &&
+        Number(acceptedRows.rows.find(row => Number(row.category_id) === 2)?.count) === 2,
+      "accepted_stage_cards records exactly the capacity for each category",
+      JSON.stringify(acceptedRows.rows)
+    );
+
+    // ---- A rejected mutation must broadcast nothing ------------------------
+    const rejectedBeforeHost = host.events.length;
+    const rejectedBeforeGuest = viewer.events.length;
+    const rejectedClaims = await supabase.query("select count(*)::int as count from public.card_claims");
+    const rejected = await trpc(workerPort, "game.drawCard", {
+      code: ROOM_CODE,
+      playerId: playerA,
+      guestSession: "not-the-real-session-000",
+    });
+    check(!rejected.ok, "a mutation with a wrong guest session is rejected", rejected.code);
+    check(
+      rejected.ok ? false : String(rejected.message ?? "").length > 0,
+      "the rejection carries an error message",
+      rejected.message
+    );
+    await sleep(700);
+    check(
+      host.events.slice(rejectedBeforeHost).every(event => event.type !== "game:update") &&
+        viewer.events.slice(rejectedBeforeGuest).every(event => event.type !== "game:update"),
+      "a rejected mutation emits no game:update"
+    );
+    const rejectedAfter = await supabase.query("select count(*)::int as count from public.card_claims");
+    check(
+      Number(rejectedAfter.rows[0].count) === Number(rejectedClaims.rows[0].count),
+      "a rejected mutation writes no claim row"
     );
 
     // ---- Rate limiting ----------------------------------------------------
+    // Reconnect first: the flood test deliberately exhausts the host's budget.
     for (let index = 0; index < 60; index += 1) host.send({ v: 2, type: "ping", at: Date.now() });
     const limited = await host.waitFor(
       payload => payload.type === "error" && payload.code === "RATE_LIMITED",
@@ -497,7 +914,7 @@ async function main() {
     );
     check(limited.code === "RATE_LIMITED", "a message flood is rate limited");
 
-    guestAgain.close();
+    viewer.close();
 
     // ---- Heartbeat --------------------------------------------------------
     const ping = await host.waitFor(ofType("pong"), 8_000, "pong");
@@ -510,8 +927,9 @@ async function main() {
   } finally {
     host?.close();
     guest?.close();
+    guestAgain?.close();
     wrangler.kill("SIGTERM");
-    server.close();
+    await supabase.close();
     if (failures.length) {
       log("--- worker output (tail) ---");
       log(output.join("").split("\n").slice(-40).join("\n"));
@@ -523,7 +941,7 @@ async function main() {
     for (const failure of failures) console.error(` - ${failure}`);
     process.exit(1);
   }
-  log("all realtime checks passed (real workerd + Durable Object, two clients)");
+  log("all realtime checks passed (real workerd + Durable Object + PostgreSQL, two clients)");
   process.exit(0);
 }
 

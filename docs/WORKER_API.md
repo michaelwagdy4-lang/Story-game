@@ -83,11 +83,51 @@ Inputs are validated with zod; the shapes below are the ones the SPA uses.
 | `content.createStage` / `updateStage` / `deleteStage` | mutation | stage fields |
 | `content.getPuzzleConfig` | query | `{ storyId, stageId }` |
 | `content.savePuzzleConfig` | mutation | `{ storyId, stageId, rows, columns, totalPieces }` |
-| `content.createCard` / `updateCard` / `deleteCard` | mutation | card fields (answers included — admin only) |
+| `content.createCard` / `updateCard` / `deleteCard` | mutation | card fields (answers included — admin only); `categoryId` is required |
+| `content.listCategories` | query | — | the four card categories with code, Arabic/English name, colour, icon, order, active flag |
+| `content.updateCategory` | mutation (super admin) | `{ id, nameAr?, nameEn?, color?, icon?, description?, displayOrder?, isActive? }` |
+| `content.saveStageCategoryLimits` | mutation | `{ storyId, stageId, completionMode: "exact" \| "maximum", limits: [{ categoryId, requiredCount, maxCount }] }` |
 | `content.uploadImage` | mutation | `{ fileName, contentType, dataBase64 }` → `{ url }` |
 
 `validateStory` is a pure port of `server/contentValidation.ts`; the database
-enforces the same rule on publish (`stories_guard_publication`).
+enforces the same rule on publish (`stories_guard_publication`). Category-aware
+publication adds `CARD_CATEGORY_MISSING`, `CATEGORY_LIMIT_INVALID`
+(`max < required`), `INSUFFICIENT_CATEGORY_CARDS` (fewer eligible cards than
+`required_count`) and `CATEGORY_LIMITS_EMPTY` (a stage with cards but no
+configured limits).
+
+### Card categories and per-stage limits
+
+Every card belongs to exactly one of four categories (`card_categories`):
+`PRAYER` (صلاة, `#8B5CF6`), `SITUATION` (موقف, `#3B82F6`), `RESPONSE`
+(استجابة, `#10B981`) and `PRESENT` (حاضرا, `#F59E0B`). Colour is never the only
+signal: every surface renders the Arabic label and an icon (RTL) beside it.
+
+Each stage configures its own limits in `stage_category_limits` — a required
+count and a maximum per category, independent per stage, with `required <= max`.
+`story_stages.completion_mode` decides when the stage finishes:
+
+* `exact` (default) — accepts up to `required_count`, then rejects with
+  `CATEGORY_FULL` and completes once every category reaches its required count.
+* `maximum` — accepts up to `max_count`, then completes on the same condition.
+
+A stage with **no** limits keeps the legacy rule (`revealed_pieces >=
+total_pieces`), so existing stories behave exactly as before.
+
+Capacity is enforced inside `sq_resolve_claim` while it holds the existing
+`pg_advisory_xact_lock` and the `FOR UPDATE` row lock on
+`game_stage_category_progress`, so two concurrent submissions can never exceed a
+category's cap. Rejections come back as data (`rejected: "CATEGORY_FULL" |
+"CARD_ALREADY_ACCEPTED"`) so the claim returns to the shared deck in the same
+committed transaction, and the Worker maps them to `TRPCError CONFLICT` with:
+
+> هذه المجموعة اكتملت، لا يمكن إضافة كروت أخرى من هذه الفئة.
+
+Accepted cards are recorded once in `accepted_stage_cards` (unique per room and
+card, plus a unique `idempotency_key`), so replays never double-score or reveal a
+second piece. `sq_submit_stage_card(room_id, player_id, card_id, idempotency_key)`
+is the direct entry point; `sq_stage_category_state(room_id)` returns the
+authoritative counters.
 
 ### rooms
 
@@ -109,11 +149,11 @@ All take `{ code, playerId, guestSession }` (except `returnCard` /
 
 | Procedure | Kind | Output |
 | --- | --- | --- |
-| `game.state` | query | room, story, player, team score, progress, puzzle, deck count, leaderboard, active team claims |
+| `game.state` | query | room, story, stages, player, team score, progress, puzzle, deck count, leaderboard, active team claims, `categories`, `categoryLimits`, `allCategoryLimits`, `categoryProgress`, `acceptedCards` |
 | `game.leaderboard` | query | teams, players, stages |
 | `game.drawCard` | mutation | `{ claimId, card }` — **public card fields only** |
 | `game.returnCard` | mutation | `{ success: true }` |
-| `game.placeCard` | mutation | `{ correct, score, completed, puzzlePiece }` |
+| `game.placeCard` | mutation | `{ correct, score, completed, puzzlePiece, categoryId?, acceptedCount? }`; `CONFLICT` when the category is full or the card was already accepted (the claim is already back in the deck) |
 | `game.submitAnswer` | mutation | `{ correct, score, completed, alreadyProcessed, answer, educationalExplanation, biblicalReference }` |
 
 `game.submitAnswer` is the only player-facing procedure that returns the stored
