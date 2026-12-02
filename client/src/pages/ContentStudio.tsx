@@ -1191,6 +1191,13 @@ export default function ContentStudio() {
   }, [editingStageId, selected?.categoryLimits]);
   const stageCompletionMode: CompletionMode =
     stageForEdit?.completionMode === "maximum" ? "maximum" : "exact";
+  // Every hook must run before the loading/permission early returns below.
+  // Declaring this mutation after them made the hook count change when
+  // `canManageContent` flipped to true, which crashed the studio with React
+  // error #310 ("Rendered more hooks than during the previous render").
+  const saveLimitsMutation = trpc.content.saveStageCategoryLimits.useMutation({
+    onError: error => toast.error(error.message),
+  });
 
   if (auth.loading || foundation.isLoading)
     return (
@@ -1226,9 +1233,6 @@ export default function ContentStudio() {
     if (modal === "story" && !story) createStoryMutation.mutate(payload);
     else if (story) updateStoryMutation.mutate({ id: story.id, ...payload });
   };
-  const saveLimitsMutation = trpc.content.saveStageCategoryLimits.useMutation({
-    onError: error => toast.error(error.message),
-  });
   const submitStage = async (draft: StageDraft, limits: LimitDraft, mode: CompletionMode) => {
     if (!selectedId) return;
     const payload = {
