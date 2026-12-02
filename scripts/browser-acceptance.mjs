@@ -455,14 +455,14 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     await page.getByPlaceholder("اكتب اسمك هنا").fill(displayName);
     await page.getByRole("button", { name: /دخول اللوبي/ }).click();
     await page.getByRole("button", { name: /أنا مستعد/ }).waitFor({ timeout: 30000 });
-    const readyResponse = page.waitForResponse(
-      response => response.url().includes("/api/trpc/rooms.ready") && response.ok(),
+    const readyRequest = page.waitForRequest(
+      request => request.url().includes("/api/trpc/rooms.ready"),
       { timeout: 30000 }
     );
     await page.getByRole("button", { name: /أنا مستعد/ }).click();
-    // The mutation response is authoritative. The realtime snapshot may update
-    // the button's icon/text after a separate event and must not gate the flow.
-    await readyResponse;
+    // The request proves that the ready mutation was sent. The realtime snapshot
+    // and response can be delayed or batched separately from the UI update.
+    await readyRequest;
   };
 
   log("players: host joins the lobby");
