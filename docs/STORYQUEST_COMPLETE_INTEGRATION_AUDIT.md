@@ -109,7 +109,7 @@ The head commits of the merged fork PRs (#3, #4, #5, #6) and of PR #2 are not ob
 | 8 | COMPLETE | fetch-cause classification for Worker health | merged | — | — | — |
 | 9 | **READY FOR REVIEW** (was BLOCKED) | `service_role` grants, `backend:verify`, HSTS, sign-in redirect | conflict with `main` (#10 touched `supabase.ts`); grants not in `main` | sign-in redirect superseded by #10 | fixed on the branch in this task | 1st |
 | 10 | COMPLETE | email confirmation callback + OTP recovery + resend | merged | supersedes #9's redirect | live Supabase Site URL/redirect list still unset (platform) | — |
-| 11 | **READY FOR REVIEW** | `card_categories` idempotency, preview-only workflow, stale repo refs, audit doc | not in `main` | does not duplicate #7/#9 by design | depends on #9 for a working Worker data path; seed collision fixed in this task | 2nd |
+| 11 | **READY FOR REVIEW** (`MERGEABLE`, CI re-running) | `card_categories` idempotency, preview-only workflow, stale repo refs, audit doc | not in `main` | does not duplicate #7/#9 by design | depends on #9 for a working Worker data path; seed collision fixed in this task | 2nd |
 
 ## 3. Complete / superseded / duplicated / blocked
 
@@ -207,8 +207,8 @@ this audit.** Do not treat the category-limit UI as verified.
 | PR | Rollup | Notes |
 |---|---|---|
 | #7 (`65c60dd`) | FAILURE | only `Workers Builds: story-game`; lint/typecheck/test/build, Cloudflare Pages, mobile, Supabase Preview all pass or skip |
-| #9 (`a6b48fd`, before this task) | SUCCESS | new head `82465eb` pushed by this task — CI result not observed here |
-| #11 (`4254947`, before this task) | SUCCESS | new head after this task — CI result not observed here |
+| #9 (`82465eb`, after this task) | **SUCCESS** | GitHub reports `MERGEABLE` / merge state `CLEAN`; lint/typecheck/test/build, Cloudflare Pages, mobile and Supabase Preview all pass or skip |
+| #11 (`bf73cef`, after this task) | PENDING | previous head `4254947` was SUCCESS; the new run had not finished when this audit closed, so GitHub reports `MERGEABLE` with state `UNSTABLE` |
 
 ## 8. Database schema and migration reconciliation
 
