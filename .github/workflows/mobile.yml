@@ -89,10 +89,12 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      # @capacitor/android 7 sets Java 21 as its source/target release, so a 17 JDK
+      # fails with "invalid source release: 21".
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
       # GitHub's ubuntu runners ship the Android SDK preinstalled, so use it as-is
       # instead of a setup action that trips over the existing ANDROID_HOME.
       - name: Verify Android SDK

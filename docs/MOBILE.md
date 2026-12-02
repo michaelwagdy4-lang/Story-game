@@ -32,7 +32,9 @@ privileged secret is embedded in either variant.
 
 ## Local build
 
-Requires JDK 17 and the Android SDK (`ANDROID_HOME` set, `platform-tools` installed).
+Requires **JDK 21** (`@capacitor/android` 7 compiles with Java 21 source/target; JDK 17 fails with
+`invalid source release: 21`) and the Android SDK with `platforms;android-35` and
+`build-tools;35.0.0` (`ANDROID_HOME` set).
 
 ```bash
 pnpm install --frozen-lockfile
@@ -52,8 +54,8 @@ Release variants replace `Debug` with `Release`.
 ## CI workflow
 
 `.github/workflows/mobile.yml` runs on pushes to `main`/`security/**`, on pull requests
-and manually. It sets up JDK 17 and the Android SDK, installs with the repository package
-manager, builds the web bundle, syncs Capacitor, assembles **both** flavors, verifies each
+and manually. It sets up JDK 21, installs the pinned Android SDK packages with `sdkmanager`, and installs
+with the repository package manager, builds the web bundle, syncs Capacitor, assembles **both** flavors, verifies each
 APK is non-empty, checks the packaged `applicationId` with `aapt2`, writes
 `SHA256SUMS.txt`, and uploads `storyquest-apks-<sha>`.
 
