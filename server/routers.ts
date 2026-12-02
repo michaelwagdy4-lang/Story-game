@@ -62,13 +62,17 @@ import {
   makePuzzleDiscoveryKey,
   selectNextPuzzlePiece,
 } from "./puzzle";
+import { toPlayerSafeCard } from "./playerCard";
 import { storagePut } from "./storage";
+import { hashRoomPassword, makeRoomCode, verifyRoomPassword } from "./roomSecurity";
+import { JoinRateLimiter } from "./joinRateLimit";
 
 const normalizeRole = (role: string) => {
   if (role === "admin") return "super_admin";
   if (role === "user") return "player";
   return role;
 };
+const legacyJoinRateLimiter = new JoinRateLimiter();
 
 const nullableText = (value?: string | null) => {
   const trimmed = value?.trim();
@@ -167,7 +171,6 @@ const guestInput = z.object({
 });
 const hashGuest = (value: string) =>
   createHash("sha256").update(value).digest("hex");
-const makeRoomCode = () => Math.random().toString(36).slice(2, 8).toUpperCase();
 const teamColors = [
   "gold",
   "teal",
@@ -766,7 +769,7 @@ export const appRouter = router({
         }
         const maxPlayers = input.teamCount * input.playersPerTeam;
         const code = makeRoomCode();
-        const passwordHash = input.password ? hashGuest(input.password) : null;
+        const passwordHash = input.password ? hashRoomPassword(input.password) : null;
         const roomId = await createGameRoom(
           {
             code,
@@ -837,31 +840,45 @@ export const appRouter = router({
             teamId: z.number().int().positive().optional(),
           })
       )
-      .mutation(async ({ input }) => {
+      .mutation(async ({ ctx, input }) => {
+        const joinKey = `${ctx.req.ip ?? ctx.req.socket.remoteAddress ?? "unknown"}:${input.code.trim().toUpperCase()}`;
+        const retryAfter = legacyJoinRateLimiter.admit(joinKey);
+        if (retryAfter > 0) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: `Too many join attempts; retry in ${retryAfter}s` });
+        }
         const found = await getRoomByCode(input.code);
-        if (!found)
+        if (!found) {
+          legacyJoinRateLimiter.failure(joinKey);
           throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+        }
         if (!["open", "lobby"].includes(found.room.status))
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "This room is no longer accepting players",
           });
-        if (
-          found.room.passwordHash &&
-          hashGuest(input.password ?? "") !== found.room.passwordHash
-        )
+        const verification = found.room.passwordHash
+          ? verifyRoomPassword(input.password ?? "", found.room.passwordHash)
+          : { valid: true, needsUpgrade: false };
+        if (!verification.valid) {
+          legacyJoinRateLimiter.failure(joinKey);
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "Incorrect room password",
           });
+        }
+        if (found.room.passwordHash && verification.needsUpgrade) {
+          await updateGameRoom(found.room.id, { passwordHash: hashRoomPassword(input.password ?? "") });
+        }
         const guestSessionHash = hashGuest(input.guestSession);
         const existing = await findRoomPlayer(found.room.id, guestSessionHash);
-        if (existing)
+        if (existing) {
+          legacyJoinRateLimiter.reset(joinKey);
           return {
             playerId: existing.id,
             roomCode: found.room.code,
             teamId: existing.teamId,
           };
+        }
         const currentCount = await countRoomPlayers(found.room.id);
         if (currentCount >= found.room.maxPlayers)
           throw new TRPCError({
@@ -898,6 +915,7 @@ export const appRouter = router({
           individualScore: 0,
         });
         await updateGameRoom(found.room.id, { status: "lobby" });
+        legacyJoinRateLimiter.reset(joinKey);
         return { playerId, roomCode: found.room.code, teamId: team.id };
       }),
     ready: publicProcedure
@@ -1058,7 +1076,7 @@ export const appRouter = router({
           },
           deckCount: deckCards.length,
           leaderboard,
-          activeTeamClaims: activeTeamClaims.map(claim => ({ id: claim.id, card: claim.card, playerId: claim.playerId, claimedAt: claim.claimedAt })),
+          activeTeamClaims: activeTeamClaims.map(claim => ({ id: claim.id, card: toPlayerSafeCard(claim.card), playerId: claim.playerId, claimedAt: claim.claimedAt })),
         };
       }),
     leaderboard: publicProcedure
@@ -1107,7 +1125,7 @@ export const appRouter = router({
           }
           throw error;
         }
-        return { claimId, card };
+        return { claimId, card: toPlayerSafeCard(card) };
       }),
     returnCard: publicProcedure
       .input(z.object({ claimId: z.number().int().positive(), playerId: z.number().int().positive(), guestSession: z.string().trim().min(16).max(200) }))

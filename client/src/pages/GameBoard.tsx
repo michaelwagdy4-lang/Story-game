@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { categoryIcon, categoryStyle, type CardCategory } from "@/lib/categories";
+import { wrongAnswerFeedback } from "@/lib/gameFeedback";
 import { useRoomChannel } from "@/lib/roomChannel";
 import { trpc } from "@/lib/trpc";
 import {
@@ -165,6 +166,22 @@ export default function GameBoard() {
           <span>الغرفة {data.room.code}</span>
         </div>
       </header>
+      {!live && channel.status !== "idle" && (
+        <div className="game-connection-banner" role="status" aria-live="polite">
+          <span>
+            {channel.status === "replaced"
+              ? "تم فتح اللاعب من جهاز آخر. أعد الاتصال هنا إذا كنت تريد متابعة اللعب من هذا الجهاز."
+              : channel.status === "reconnecting"
+                ? "انقطع الاتصال المباشر؛ نحاول إعادة الاتصال تلقائيًا. تظل حالة اللعب محفوظة."
+                : "الاتصال المباشر غير متاح. يمكنك إعادة الاتصال لمتابعة تحديثات الغرفة فورًا."}
+          </span>
+          {(channel.status === "replaced" || channel.status === "disconnected") && (
+            <Button variant="outline" size="sm" onClick={channel.reconnect}>
+              <RotateCcw size={15} /> إعادة الاتصال
+            </Button>
+          )}
+        </div>
+      )}
       <main className="game-layout">
         <section className="game-main-card">
           <div className="game-heading">
@@ -197,7 +214,7 @@ export default function GameBoard() {
             <div className="stage-art__progress"><span style={{ width: `${progressPercent}%` }} /></div>
           </div>
           <div className={`game-feedback ${feedback ? `game-feedback--${feedback}` : ""}`}>
-            {feedback === "correct" ? <><Check size={19} /> صحيح! ظهرت قطعة جديدة من الصورة.</> : feedback === "wrong" ? <><X size={19} /> ليس من هذه المرحلة. خُصمت نقطة وأُعيد الكارت.</> : <><CircleHelp size={18} /> اسحب كارتًا ثم قرر: هل يشرح هذه المرحلة؟</>}
+            {feedback === "correct" ? <><Check size={19} /> صحيح! ظهرت قطعة جديدة من الصورة.</> : feedback === "wrong" ? <><X size={19} /> {wrongAnswerFeedback(data.room.wrongPenalty)}</> : <><CircleHelp size={18} /> اسحب كارتًا ثم قرر: هل يشرح هذه المرحلة؟</>}
           </div>
         </section>
         <aside className="game-side-card">

@@ -36,6 +36,7 @@
 // No gameplay or scoring rule is changed for the test.
 
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -127,11 +128,15 @@ function buildStaticIfNeeded() {
   if (build.status !== 0) throw new Error("`pnpm build:static` failed");
 }
 
-async function startStack(port) {
+async function startStack(port, testSqlToken) {
   const child = spawn(
     process.execPath,
     [path.join(ROOT, "scripts", "local-browser-stack.mjs"), "--port", String(port)],
-    { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] }
+    {
+      cwd: ROOT,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, STORYQUEST_LOCAL_SQL_TOKEN: testSqlToken },
+    }
   );
   child.stdout.on("data", chunk => process.stdout.write(`  ${chunk}`));
   child.stderr.on("data", chunk => process.stderr.write(`  ${chunk}`));
@@ -208,11 +213,150 @@ const readBoard = page =>
   });
 
 async function openPage(browser, label, errors) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 960 },
+    isMobile: true,
+    hasTouch: true,
+  });
   const page = await context.newPage();
   page.on("pageerror", error => errors.push(`${label}: ${error.message}`));
+  page.on("console", message => {
+    if (message.type() === "error") errors.push(`${label} console: ${message.text()}`);
+  });
   await page.addInitScript(TOAST_RECORDER);
   return page;
+}
+
+async function readReadyPlayer(page, displayName) {
+  return page.locator(".room-team__players span").evaluateAll((nodes, name) => {
+    const player = nodes.find(node => (node.textContent || "").includes(name));
+    return player
+      ? {
+          found: true,
+          ready: player.classList.contains("is-ready"),
+          text: (player.textContent || "").replace(/\s+/g, " ").trim(),
+          title: player.getAttribute("title"),
+        }
+      : { found: false, ready: false, text: null, title: null };
+  }, displayName);
+}
+
+function findPlayerId(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  if (Array.isArray(payload)) {
+    for (const item of payload) {
+      const found = findPlayerId(item);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (Number.isInteger(payload.playerId) && payload.playerId > 0) return payload.playerId;
+  for (const value of Object.values(payload)) {
+    const found = findPlayerId(value);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+const RESPONSIVE_VIEWPORTS = [
+  [320, 568], [360, 800], [375, 812], [390, 844], [412, 915],
+  [430, 932], [768, 1024], [1024, 1366], [1366, 768], [1920, 1080],
+];
+
+async function auditResponsive(page, label) {
+  const issues = [];
+  const smallTargets = [];
+  for (const [width, height] of RESPONSIVE_VIEWPORTS) {
+    await page.setViewportSize({ width, height });
+    const layout = await page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const root = document.documentElement;
+      const visible = node => node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden";
+      const intersectsViewport = node => {
+        const box = node.getBoundingClientRect();
+        return box.right > 0 && box.bottom > 0 && box.left < root.clientWidth && box.top < root.clientHeight;
+      };
+      const dialog = [...document.querySelectorAll(".room-modal, .studio-modal, [role=dialog]")].find(visible);
+      const rect = dialog?.getBoundingClientRect();
+      const smallControls = [...document.querySelectorAll("button, a[href], input, select, textarea, [role=button]")]
+        .filter(node => visible(node) && intersectsViewport(node))
+        .map(node => {
+          const box = node.getBoundingClientRect();
+          return {
+            label: (node.getAttribute("aria-label") || node.textContent || node.tagName).trim().slice(0, 40),
+            tag: node.tagName.toLowerCase(),
+            className: String(node.className?.baseVal ?? node.className ?? "").slice(0, 50),
+            href: node instanceof HTMLAnchorElement ? node.getAttribute("href") : null,
+            width: Math.round(box.width),
+            height: Math.round(box.height),
+          };
+        })
+        .filter(box => box.width < 40 || box.height < 40);
+      const safeAreaProbe = document.createElement("div");
+      safeAreaProbe.style.cssText = "position:fixed;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);visibility:hidden";
+      document.body.append(safeAreaProbe);
+      const safeArea = getComputedStyle(safeAreaProbe);
+      const safeInsets = [safeArea.paddingTop, safeArea.paddingRight, safeArea.paddingBottom, safeArea.paddingLeft];
+      safeAreaProbe.remove();
+      const overflowingElements = [...document.body.querySelectorAll("*")]
+        .filter(visible)
+        .map(node => {
+          const box = node.getBoundingClientRect();
+          return { tag: node.tagName, className: String(node.className?.baseVal ?? node.className ?? "").slice(0, 80), left: Math.round(box.left), right: Math.round(box.right), width: Math.round(box.width) };
+        })
+        .filter(box => box.left < -1 || box.right > root.clientWidth + 1)
+        .sort((a, b) => Math.max(Math.abs(a.left), a.right - root.clientWidth) - Math.max(Math.abs(b.left), b.right - root.clientWidth))
+        .slice(-5);
+      return {
+        viewportWidth: root.clientWidth,
+        documentWidth: root.scrollWidth,
+        documentHeight: root.scrollHeight,
+        viewportHeight: root.clientHeight,
+        dialogBounds: rect ? { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom } : null,
+        smallControls,
+        safeInsets,
+        overflowingElements,
+      };
+    });
+    if (layout.documentWidth > layout.viewportWidth + 1) {
+      issues.push(`${width}x${height}: horizontal overflow ${layout.documentWidth - layout.viewportWidth}px (elements: ${JSON.stringify(layout.overflowingElements)})`);
+    }
+    if (layout.dialogBounds) {
+      const box = layout.dialogBounds;
+      if (box.left < -1 || box.right > layout.viewportWidth + 1 || box.top < -1 || box.bottom > layout.viewportHeight + 1) {
+        issues.push(`${width}x${height}: dialog outside viewport ${JSON.stringify(box)}`);
+      }
+    }
+    if (layout.smallControls.length) {
+      smallTargets.push(`${width}x${height}: ${layout.smallControls.length} visible controls under 40px (sample: ${layout.smallControls.slice(0, 3).map(item => `${item.label} ${item.width}x${item.height} <${item.tag}${item.className ? `.${item.className}` : ""}${item.href ? ` href=${item.href}` : ""}>`).join(", ")})`);
+    }
+  }
+
+  // Exercise logical layout at representative phone, tablet and desktop widths.
+  const originalDir = await page.locator("html").getAttribute("dir");
+  for (const [width, height] of [RESPONSIVE_VIEWPORTS[0], RESPONSIVE_VIEWPORTS[6], RESPONSIVE_VIEWPORTS[8]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator("html").evaluate(node => { node.dir = "ltr"; });
+    const ltrWidth = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (ltrWidth > 1) issues.push(`${width}x${height}: LTR horizontal overflow ${ltrWidth}px`);
+    await page.locator("html").evaluate((node, dir) => { if (dir) node.dir = dir; else node.removeAttribute("dir"); }, originalDir);
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  const firstInput = page.locator("input:visible").first();
+  if (await firstInput.count()) {
+    await firstInput.focus();
+    const focusedInputVisible = await page.evaluate(() => {
+      const node = document.activeElement;
+      if (!(node instanceof HTMLElement)) return false;
+      const rect = node.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    });
+    check(focusedInputVisible, `${label} first form field remains visible when focused at 320x568`);
+    await firstInput.evaluate(node => node.blur());
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  check(issues.length === 0, `${label} responsive overflow/dialog bounds across ${RESPONSIVE_VIEWPORTS.length} viewports`, issues.join("; "));
+    if (smallTargets.length) log(`  note  ${label} small touch targets: ${smallTargets.slice(0, 3).join("; ")}`);
 }
 
 async function drawCard(page) {
@@ -226,7 +370,7 @@ async function drawCard(page) {
     .then(() => true)
     .catch(() => false);
   if (!enabled) throw new Error(`the deck draw button never became enabled (${JSON.stringify(await readBoard(page))})`);
-  await button.click();
+  await button.tap();
   return waitFor(
     async () => {
       const board = await readBoard(page);
@@ -240,12 +384,12 @@ async function drawCard(page) {
 }
 
 const placeCard = async page => {
-  await page.locator('.claimed-card button:has-text("وضع على الصورة")').click();
+  await page.locator('.claimed-card button:has-text("وضع على الصورة")').tap();
   await waitFor(async () => !(await readBoard(page)).claim, { label: "the placement to resolve" });
 };
 
 const returnCard = async page => {
-  await page.locator('.claimed-card button:has-text("إرجاع")').click();
+  await page.locator('.claimed-card button:has-text("إرجاع")').tap();
   await waitFor(async () => !(await readBoard(page)).claim, { label: "the card to return to the deck" });
 };
 
@@ -260,11 +404,14 @@ const teamWaiting = board => !board.canDraw && board.counters.length === 0;
 // Database view (read-only, through the same origin the browser uses)
 // ---------------------------------------------------------------------------
 
-function sqlClient(baseUrl) {
+function sqlClient(baseUrl, testSqlToken) {
   return async (sql, params = []) => {
     const response = await fetch(`${baseUrl}${SUPABASE_PREFIX}/__test__/sql`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        "x-storyquest-test-token": testSqlToken,
+      },
       body: JSON.stringify({ sql, params }),
     });
     const payload = await response.json();
@@ -279,9 +426,9 @@ function sqlClient(baseUrl) {
 // Scenario
 // ---------------------------------------------------------------------------
 
-async function runScenario({ baseUrl, browser, screenshots }) {
+async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   const errors = [];
-  const sql = sqlClient(baseUrl);
+  const sql = sqlClient(baseUrl, testSqlToken);
   const url = pathname => `${baseUrl}${pathname}`;
   const shot = async (page, name) => {
     if (!screenshots) return;
@@ -297,15 +444,26 @@ async function runScenario({ baseUrl, browser, screenshots }) {
   log("host: signing in");
   const host = await openPage(browser, "host", errors);
   await host.goto(url("/login"), { waitUntil: "domcontentloaded" });
+  await auditResponsive(host, "login");
   await host.getByLabel(/البريد الإلكتروني/).fill(HOST_EMAIL);
   await host.getByLabel(/كلمة المرور/).fill(HOST_PASSWORD);
   await host.getByRole("button", { name: /تسجيل الدخول/ }).click();
   await host.waitForURL(/\/workspace/, { timeout: 30000 });
+  await auditResponsive(host, "host administration dashboard");
+  await host.getByRole("button", { name: "Switch to English layout" }).tap();
+  check(
+    (await host.locator("html").getAttribute("dir")) === "ltr" && (await host.locator("html").getAttribute("lang")) === "en",
+    "the actual English-layout toggle sets LTR direction and English document language"
+  );
+  await auditResponsive(host, "host administration dashboard (English LTR layout)");
+  await host.getByRole("button", { name: "التبديل إلى العربية" }).tap();
 
   log("host: creating a two-team room");
   await host.goto(url("/workspace/rooms"), { waitUntil: "domcontentloaded" });
   await host.getByRole("heading", { name: "غرف اللعب واللوبي" }).waitFor({ timeout: 30000 });
+  await auditResponsive(host, "host room management");
   await host.getByRole("button", { name: /غرفة جديدة/ }).click();
+  await auditResponsive(host, "room creation form");
   await host.getByLabel("اسم الغرفة").fill("جلسة القبول الآلي");
   const storySelect = host.getByLabel("القصة");
   const storyValue = await storySelect.locator("option").nth(1).getAttribute("value");
@@ -327,11 +485,116 @@ async function runScenario({ baseUrl, browser, screenshots }) {
   // ---- Players: host joins the lobby, two guests join and ready up ---------
   const joinRoom = async (page, displayName) => {
     await page.goto(url(`/join/${code}`), { waitUntil: "domcontentloaded" });
+    if (displayName === "Host Captain") await auditResponsive(page, "room join form");
     await page.getByPlaceholder("اكتب اسمك هنا").fill(displayName);
+    const joinResponse = page.waitForResponse(
+      response => response.url().includes("/api/trpc/rooms.join") && response.ok(),
+      { timeout: 30000 }
+    );
     await page.getByRole("button", { name: /دخول اللوبي/ }).click();
-    await page.getByRole("button", { name: /أنا مستعد/ }).waitFor({ timeout: 30000 });
-    await page.getByRole("button", { name: /أنا مستعد/ }).click();
-    await page.getByRole("button", { name: /^مستعد$/ }).waitFor({ timeout: 30000 });
+    const joinedPayload = await (await joinResponse).json();
+    const playerId = findPlayerId(joinedPayload);
+    if (!playerId) throw new Error(`${displayName} joined without a stable player ID`);
+
+    const readiness = {
+      playerId,
+      initialState: null,
+      finalState: null,
+      transitionObserved: false,
+      initialAt: null,
+      finalAt: null,
+      httpRequest: false,
+      httpResponse: false,
+      httpStatus: null,
+      webSocket: false,
+      authoritativePlayerId: null,
+    };
+    const onRequest = request => {
+      if (request.url().includes("/api/trpc/rooms.ready")) readiness.httpRequest = true;
+    };
+    const onResponse = response => {
+      if (!response.url().includes("/api/trpc/rooms.ready")) return;
+      readiness.httpResponse = response.ok();
+      readiness.httpStatus = response.status();
+    };
+    const onWebSocket = socket => {
+      socket.on("framereceived", frame => {
+        try {
+          const payload = JSON.parse(String(frame));
+          if (payload?.type === "hello" && payload.you?.playerId === playerId) {
+            readiness.authoritativePlayerId = playerId;
+          }
+          const player = payload?.presence?.find?.(entry => entry.playerId === playerId);
+          if (player) {
+            readiness.authoritativePlayerId = playerId;
+            readiness.finalState = player.ready ? "ready" : "not-ready";
+            if (readiness.initialState === null) readiness.initialState = readiness.finalState;
+          }
+        } catch {
+          // Ignore non-JSON frames; the rendered lobby is checked below.
+        }
+      });
+      socket.on("framesent", frame => {
+        try {
+          const payload = JSON.parse(String(frame));
+          if (payload?.type === "ready") readiness.webSocket = true;
+        } catch {
+          // Ignore non-JSON frames; the authoritative lobby state is checked below.
+        }
+      });
+    };
+    page.on("request", onRequest);
+    page.on("response", onResponse);
+    page.on("websocket", onWebSocket);
+
+    try {
+      const initial = await waitFor(
+        async () => {
+          const player = await readReadyPlayer(page, displayName);
+          return player.found ? player : null;
+        },
+        { label: `${displayName} initial authoritative lobby state`, timeout: 30000 }
+      );
+      readiness.initialState = initial.ready ? "ready" : "not-ready";
+      readiness.initialAt = new Date().toISOString();
+
+      if (initial.ready) {
+        readiness.finalState = "ready";
+        log(`[readiness] ${JSON.stringify({ ...readiness, result: "PASS", reason: "already-ready" })}`);
+        return;
+      }
+
+      await page.getByRole("button", { name: /أنا مستعد/ }).click();
+      await waitFor(
+        async () => {
+          const player = await readReadyPlayer(page, displayName);
+          if (!player.found || !player.ready) return null;
+          readiness.finalState = "ready";
+          readiness.finalAt = new Date().toISOString();
+          readiness.transitionObserved = readiness.initialState === "not-ready";
+          return { readiness, player };
+        },
+        { label: `${displayName} readiness via HTTP/WebSocket and authoritative lobby state`, timeout: 30000 }
+      );
+      const transportObserved = readiness.httpResponse || readiness.webSocket;
+      log(
+        `[readiness] ${JSON.stringify({
+          ...readiness,
+          transportObserved,
+          result: "PASS",
+          ...(transportObserved ? {} : { warning: "transport instrumentation did not capture the readiness event" }),
+        })}`
+      );
+    } catch (error) {
+      const player = await readReadyPlayer(page, displayName).catch(() => ({ found: false, ready: false }));
+      throw new Error(
+        `${error.message}; player=${displayName}; readiness=${JSON.stringify(readiness)}; lobby=${JSON.stringify(player)}; pageErrors=${JSON.stringify(errors.slice(-5))}`
+      );
+    } finally {
+      page.off("request", onRequest);
+      page.off("response", onResponse);
+      page.off("websocket", onWebSocket);
+    }
   };
 
   log("players: host joins the lobby");
@@ -339,6 +602,7 @@ async function runScenario({ baseUrl, browser, screenshots }) {
   hostLobby.on("pageerror", error => errors.push(`host-lobby: ${error.message}`));
   await hostLobby.addInitScript(TOAST_RECORDER);
   await joinRoom(hostLobby, "Host Captain");
+  await auditResponsive(hostLobby, "room lobby");
 
   log("players: guest one joins");
   const guestOne = await openPage(browser, "guest-one", errors);
@@ -366,6 +630,11 @@ async function runScenario({ baseUrl, browser, screenshots }) {
     await page.locator(".game-main-card").waitFor({ timeout: 30000 });
   }
   log(`all three players are on the board (room ${code})`);
+  await auditResponsive(hostLobby, "game board");
+
+  await drawCard(hostLobby);
+  await auditResponsive(hostLobby, "question/answer card and puzzle image");
+  await returnCard(hostLobby);
 
   const hostTeam = (await readBoard(hostLobby)).team;
   check(Boolean(hostTeam), "the board shows the host's team", String(hostTeam));
@@ -521,6 +790,7 @@ async function runScenario({ baseUrl, browser, screenshots }) {
     "the results screen shows the PRAYER group by name",
     results.groups.map(group => group.name).join(", ")
   );
+  await auditResponsive(hostLobby, "game results");
   await shot(hostLobby, "26-category-results.png");
 
   // ---- Database agreement -------------------------------------------------
@@ -634,14 +904,25 @@ let exitCode = 0;
 try {
   const port = Number(option("port", 0)) || (await freePort());
   const baseUrl = baseUrlOption ?? `http://127.0.0.1:${port}`;
+  const testSqlToken = process.env.STORYQUEST_LOCAL_SQL_TOKEN ?? (!baseUrlOption ? randomBytes(32).toString("hex") : "");
+  if (testSqlToken.length < 32) {
+    throw new Error("A local SQL token is required; omit --url to start a protected local stack, or set STORYQUEST_LOCAL_SQL_TOKEN (32+ characters).");
+  }
 
   if (!baseUrlOption) {
     buildStaticIfNeeded();
     log(`starting the local stack on port ${port}`);
-    stack = await startStack(port);
+    stack = await startStack(port, testSqlToken);
   }
   await waitForStack(baseUrl);
   log(`stack ready at ${baseUrl}`);
+  const untrustedSqlResponse = await fetch(`${baseUrl}${SUPABASE_PREFIX}/__test__/sql`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sql: "select 1" }),
+  });
+  check(untrustedSqlResponse.status === 404, "test SQL endpoint rejects requests without the private token");
+  if (untrustedSqlResponse.status !== 404) throw new Error("the local test SQL endpoint is not protected");
 
   browser = await chromium.launch({ headless });
   log(`browser launched (${headless ? "headless" : "headed"} chromium)`);
@@ -650,6 +931,7 @@ try {
     baseUrl,
     browser,
     screenshots: screenshotsDir ? path.resolve(ROOT, screenshotsDir) : null,
+    testSqlToken,
   });
   log(`scenario finished: room ${result.code}, ${result.players} players, ${result.rounds} rounds`);
 } catch (error) {

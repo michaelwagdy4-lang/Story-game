@@ -30,8 +30,9 @@ pnpm test
 pnpm build
 ```
 
-`pnpm test` currently runs 17 unit tests and skips 3 database integration tests
-unless `TEST_DATABASE_URL` points at an isolated, non-production database.
+`pnpm test` runs server, worker, shared, client and script unit tests and skips
+database integration tests unless `TEST_DATABASE_URL` points at an isolated,
+non-production database.
 Never point `TEST_DATABASE_URL` at a shared or production database — the suite
 seeds and deletes rows.
 

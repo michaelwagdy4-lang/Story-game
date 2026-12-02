@@ -17,7 +17,8 @@ import {
   type StageRow,
   type StoryRow,
 } from "./dto";
-import { unwrap } from "./supabase";
+import { DbError, unwrap } from "./supabase";
+import { RoomCodeCollisionError } from "./roomSecurity";
 
 export type Db = SupabaseClient;
 
@@ -104,7 +105,7 @@ export type LedgerRow = {
 // Serialisers
 // ---------------------------------------------------------------------------
 
-/** Room as the browser sees it. `password_hash` never leaves the server. */
+/** Room as the browser sees it. Internal account IDs and password hashes stay server-side. */
 export function roomDto(row: RoomRow, storyTitle?: string | null) {
   return {
     id: Number(row.id),
@@ -112,7 +113,6 @@ export function roomDto(row: RoomRow, storyTitle?: string | null) {
     name: row.name,
     description: row.description ?? null,
     storyId: Number(row.story_id),
-    hostUserId: row.host_id,
     status: row.status,
     maxPlayers: row.max_players,
     teamCount: row.team_count,
@@ -142,18 +142,15 @@ export function teamDto(row: TeamRow) {
   };
 }
 
-/** Player as the browser sees it. `guest_session_hash` is deliberately absent. */
+/** Player as the browser sees it. Auth IDs, session hashes and activity timestamps stay server-side. */
 export function playerDto(row: PlayerRow) {
   return {
     id: Number(row.id),
     roomId: Number(row.room_id),
     teamId: row.team_id === null ? null : Number(row.team_id),
-    profileId: row.profile_id,
     displayName: row.display_name,
     status: row.status,
     individualScore: row.individual_score,
-    joinedAt: row.joined_at,
-    lastSeenAt: row.last_seen_at,
   };
 }
 
@@ -536,28 +533,34 @@ export async function createRoom(
   input: RoomCreateInput,
   teams: { name: string; color: string; maxPlayers: number }[]
 ) {
-  const room = await unwrap<{ id: number }>(
-    db
-      .from("game_rooms")
-      .insert({
-        code: input.code,
-        name: input.name,
-        description: input.description,
-        story_id: input.storyId,
-        host_id: input.hostId,
-        password_hash: input.passwordHash,
-        status: "open",
-        max_players: input.teamCount * input.playersPerTeam,
-        team_count: input.teamCount,
-        players_per_team: input.playersPerTeam,
-        countdown_seconds: input.countdownSeconds,
-        correct_points: input.correctPoints,
-        wrong_penalty: input.wrongPenalty,
-        completion_bonus: input.completionBonus,
-      })
-      .select("id")
-      .single()
-  );
+  let room: { id: number };
+  try {
+    room = await unwrap<{ id: number }>(
+      db
+        .from("game_rooms")
+        .insert({
+          code: input.code,
+          name: input.name,
+          description: input.description,
+          story_id: input.storyId,
+          host_id: input.hostId,
+          password_hash: input.passwordHash,
+          status: "open",
+          max_players: input.teamCount * input.playersPerTeam,
+          team_count: input.teamCount,
+          players_per_team: input.playersPerTeam,
+          countdown_seconds: input.countdownSeconds,
+          correct_points: input.correctPoints,
+          wrong_penalty: input.wrongPenalty,
+          completion_bonus: input.completionBonus,
+        })
+        .select("id")
+        .single()
+    );
+  } catch (error) {
+    if (error instanceof DbError && error.code === "23505") throw new RoomCodeCollisionError();
+    throw error;
+  }
 
   const { error } = await db.from("room_teams").insert(
     teams.map(team => ({

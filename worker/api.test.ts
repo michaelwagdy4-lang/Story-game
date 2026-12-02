@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { appRouter } from "./router";
+import { verifyRoomPassword } from "./roomSecurity";
 import { FakeSupabase, type Tables } from "./testing/fake-supabase";
 
 const GUEST_TOKEN = "guest-session-token-1234567890";
@@ -106,7 +107,7 @@ function fixtures(): Tables {
         id: 5,
         room_id: 9,
         team_id: 1,
-        profile_id: null,
+        profile_id: "22222222-2222-4222-8222-222222222222",
         display_name: "Player",
         guest_session_hash: guestHash,
         status: "playing",
@@ -205,6 +206,91 @@ describe("game.state (H1)", () => {
     await expect(
       callerFor(fake).game.state({ code: "ABC123", playerId: 5, guestSession: "another-session-token-0000" })
     ).rejects.toThrow(/Player session is invalid/);
+  });
+});
+
+describe("rooms.getLobby privacy", () => {
+  it("omits account identifiers and exact activity timestamps from public lobby data", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.tables.game_rooms[0].password_hash = "private-password-hash-not-for-clients";
+    const lobby = await callerFor(fake).rooms.getLobby({ code: "ABC123" });
+    const serialized = JSON.stringify(lobby);
+
+    expect(lobby.players[0]).toMatchObject({ id: 5, displayName: "Player", teamId: 1 });
+    expect(serialized).not.toContain("profileId");
+    expect(serialized).not.toContain("joinedAt");
+    expect(serialized).not.toContain("lastSeenAt");
+    expect(serialized).not.toContain("hostUserId");
+    expect(serialized).not.toContain("22222222-2222-4222-8222-222222222222");
+    expect(serialized).not.toContain(HOST_ID);
+    expect(serialized).not.toContain("private-password-hash-not-for-clients");
+    expect(lobby.room.requiresPassword).toBe(true);
+  });
+});
+
+describe("rooms.join password migration", () => {
+  const joinInput = { code: "ABC123", guestSession: GUEST_TOKEN, displayName: "New Player" };
+
+  it("checks a legacy SHA-256 password, joins without changing the RPC contract, then upgrades it", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const legacyHash = createHash("sha256").update("old-room-password").digest("hex");
+    fake.tables.game_rooms[0].password_hash = legacyHash;
+    fake.rpcHandlers.sq_join_room = args => {
+      expect(args.p_password_hash).toBe(legacyHash);
+      return { playerId: 8, roomCode: "ABC123", teamId: 1, rejoined: false };
+    };
+
+    const result = await callerFor(fake).rooms.join({ ...joinInput, password: "old-room-password" });
+    const upgradedHash = String(fake.tables.game_rooms[0].password_hash);
+    expect(result).toEqual({ playerId: 8, roomCode: "ABC123", teamId: 1 });
+    expect(upgradedHash).toMatch(/^pbkdf2-sha256\$v1\$/);
+    expect(await verifyRoomPassword("old-room-password", upgradedHash)).toEqual({ valid: true, needsUpgrade: false });
+    expect(JSON.stringify(result)).not.toContain(upgradedHash);
+    expect(JSON.stringify(fake.rpcCalls)).not.toContain("old-room-password");
+  });
+
+  it("rejects an invalid password before calling the join RPC", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const legacyHash = createHash("sha256").update("correct-password").digest("hex");
+    fake.tables.game_rooms[0].password_hash = legacyHash;
+    await expect(callerFor(fake).rooms.join({ ...joinInput, password: "wrong-password" })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(fake.rpcCalls).toHaveLength(0);
+    expect(fake.tables.game_rooms[0].password_hash).toBe(legacyHash);
+  });
+});
+
+describe("rooms.create password storage", () => {
+  it("stores a salted PBKDF2 hash and returns only the room id and code", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const caller = appRouter.createCaller({
+      db: fake as never,
+      user: {
+        id: HOST_ID,
+        name: "Host",
+        email: "host@example.test",
+        role: "game_host",
+        lastSignedIn: null,
+      },
+    });
+    const result = await caller.rooms.create({
+      name: "Protected room",
+      storyId: 3,
+      password: "create-room-password",
+      teamCount: 2,
+      playersPerTeam: 4,
+      wrongPenalty: 0,
+    });
+    const storedHash = String(fake.tables.game_rooms.at(-1)?.password_hash);
+    expect(result.code).toMatch(/^[A-Z0-9]{6}$/);
+    expect(storedHash).toMatch(/^pbkdf2-sha256\$v1\$210000\$/);
+    expect(await verifyRoomPassword("create-room-password", storedHash)).toEqual({
+      valid: true,
+      needsUpgrade: false,
+    });
+    expect(JSON.stringify(result)).not.toContain(storedHash);
+    expect(JSON.stringify(result)).not.toContain("create-room-password");
   });
 });
 

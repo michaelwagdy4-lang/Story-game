@@ -72,11 +72,9 @@ export type PresenceEntry = {
   playerId: number;
   displayName: string;
   teamId: number | null;
-  profileId: string | null;
   isHost: boolean;
   connected: boolean;
   ready: boolean;
-  joinedAt: string | null;
 };
 
 export type CountdownState = {
@@ -224,7 +222,7 @@ export function mergePresence(
   for (const entry of incoming) byPlayer.set(entry.playerId, entry);
   return [...byPlayer.values()].sort((a, b) => {
     if (a.isHost !== b.isHost) return a.isHost ? -1 : 1;
-    return (a.joinedAt ?? "").localeCompare(b.joinedAt ?? "") || a.playerId - b.playerId;
+    return a.playerId - b.playerId;
   });
 }
 

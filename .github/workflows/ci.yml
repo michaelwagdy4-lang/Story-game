@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'security/**']
   pull_request:
   workflow_dispatch:
 
@@ -73,3 +73,11 @@ jobs:
       # credentials are involved, so the Pages layer is covered on every push.
       - name: Cloudflare Pages layer on the local Workers runtime
         run: pnpm cf:verify
+
+      # Full player journey on the isolated PGlite-backed stack: no Supabase,
+      # Cloudflare, Manus credentials, or shared database are used.
+      - name: Install Chromium for local browser acceptance
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Full two-team browser game acceptance
+        run: pnpm browser:accept

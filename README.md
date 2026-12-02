@@ -46,6 +46,22 @@ pnpm worker:dev                  # http://127.0.0.1:8787
 For local `vite dev` (no Worker in front), set `VITE_SUPABASE_URL` and
 `VITE_SUPABASE_ANON_KEY` so `/api/config` is served by the dev plugin.
 
+### Safe local game trial (no credentials)
+
+The full browser trial uses the real Worker, Durable Object, PostgreSQL migrations,
+and an isolated in-memory PGlite database. It needs no `.env`, Supabase project,
+production database, or Cloudflare account:
+
+```bash
+pnpm install
+pnpm browser:install       # one-time Chromium download
+pnpm browser:accept        # starts and stops its own isolated game stack
+```
+
+The local stack's SQL inspection endpoint is disabled unless the acceptance
+runner supplies a fresh, private per-run token. Never reuse this test harness
+with production credentials or expose a manually started stack as a public service.
+
 Deployment, secrets and rollback: [docs/DEPLOYMENT_ROLLBACK.md](docs/DEPLOYMENT_ROLLBACK.md).
 API reference: [docs/WORKER_API.md](docs/WORKER_API.md).
 
@@ -88,8 +104,36 @@ and marked server-side vs. public.
 | `pnpm cf:preflight` | Read-only check of `CLOUDFLARE_API_TOKEN`: account, Pages project and permissions |
 | `pnpm worker:dev` | Worker + Durable Object + SPA assets on the local Workers runtime (port 8787) |
 | `pnpm worker:dry-run` | Bundle the Worker for workerd and validate the Durable Object migration (no credentials) |
+| `pnpm browser:install` | Download Playwright Chromium for the isolated local acceptance run |
+| `pnpm browser:accept` | Run the full two-team browser game trial on disposable local PGlite (no production credentials) |
 | `pnpm worker:deploy` | Deploy the Worker (requires `CLOUDFLARE_API_TOKEN`) |
 | `pnpm dev:static` / `pnpm build:static` | Static client only (no API) |
+
+## Mobile platform status
+
+This checkout currently ships a responsive web SPA only. It has no Capacitor
+configuration, Android Gradle project, or Xcode/iOS project, so it is **not yet
+a native Android or iOS release build**. The client currently derives its API,
+Supabase configuration, authentication callbacks, and room WebSocket endpoint
+from the web origin. Before adding a Capacitor wrapper, define and test the
+deployed service origin, authentication/deep-link callbacks, and WebSocket
+transport for the packaged app; pointing a WebView at its local asset origin
+would not by itself connect it to the game's backend.
+
+For a future Android release, add and verify the Capacitor Android project and
+its Gradle build before enabling APK/AAB CI. Debug artifacts can be built without
+private signing material. Release signing must use a dedicated keystore encoded
+in a protected GitHub Actions secret (for example `ANDROID_KEYSTORE_BASE64`) and
+password/alias values stored only as GitHub Secrets; never commit a keystore,
+password, or signing key. Configure protected branch/environment access and
+rotate any signing credentials that may have been exposed. Google Play readiness
+requires a successful signed release build and device/store checks.
+
+For iOS, a valid Xcode project and macOS runner are required. The account owner
+must configure Apple Developer signing, certificates, provisioning profiles,
+and App Store Connect access as protected CI secrets; do not commit those files
+or private keys. A successful simulator build is not App Store readiness without
+the required Apple signing and release validation.
 
 ## Project structure
 
@@ -154,9 +198,9 @@ authority.
 
 ## Testing
 
-`pnpm test` runs 17 unit tests (platform/auth, puzzle geometry, content
-validation) and skips 3 database-backed gameplay integration tests unless
-`TEST_DATABASE_URL` points at an isolated database. `pnpm db:verify` runs 25
+`pnpm test` runs the worker, server, shared, client, and script unit tests and
+skips database-backed integration tests unless `TEST_DATABASE_URL` points at an
+isolated database. `pnpm db:verify` runs 25
 assertions against the Supabase migrations in an in-process PostgreSQL.
 
 ## License

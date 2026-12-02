@@ -19,6 +19,8 @@ export default defineConfig({
       "server/**/*.spec.ts",
       "worker/**/*.test.ts",
       "shared/**/*.test.ts",
+      "client/src/**/*.test.ts",
+      "scripts/**/*.test.ts",
     ],
   },
 });

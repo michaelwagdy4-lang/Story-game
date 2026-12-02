@@ -11,7 +11,7 @@ import {
   type PresenceEntry,
 } from "./realtime";
 
-const base = { playerId: 1, displayName: "ليلى", teamId: 2, profileId: null, isHost: false, connected: true, ready: false, joinedAt: "2026-01-01T00:00:00Z" };
+const base = { playerId: 1, displayName: "ليلى", teamId: 2, isHost: false, connected: true, ready: false };
 
 describe("client message validation", () => {
   it("accepts every documented client message", () => {
@@ -93,6 +93,8 @@ describe("presence", () => {
     const merged = mergePresence([{ ...base, connected: true, ready: true }], [{ ...base, connected: false, ready: false }]);
     expect(merged).toHaveLength(1);
     expect(merged[0]).toMatchObject({ connected: false, ready: false });
+    expect(JSON.stringify(merged)).not.toContain("profileId");
+    expect(JSON.stringify(merged)).not.toContain("joinedAt");
   });
 });
 
