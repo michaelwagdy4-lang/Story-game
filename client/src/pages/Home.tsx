@@ -1,5 +1,6 @@
 import { startLogin } from "@/const";
 import { useAuth } from "@/_core/hooks/useAuth";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { trpc } from "@/lib/trpc";
 import { Badge } from "@/components/ui/badge";
@@ -95,42 +96,30 @@ function StatusDot({
 
 function ThemeDirectionControls() {
   const { theme, toggleTheme } = useTheme();
-  const [direction, setDirection] = useState<"rtl" | "ltr">(() => {
-    if (typeof window === "undefined") return "rtl";
-    return (
-      (localStorage.getItem("storyquest-direction") as "rtl" | "ltr") || "rtl"
-    );
-  });
-
-  useEffect(() => {
-    document.documentElement.dir = direction;
-    document.documentElement.lang = direction === "rtl" ? "ar" : "en";
-    localStorage.setItem("storyquest-direction", direction);
-  }, [direction]);
+  const { language, toggleLanguage, t } = useLanguage();
 
   return (
     <div className="header-controls">
       <button
         className="control-button"
         type="button"
-        onClick={() =>
-          setDirection(current => (current === "rtl" ? "ltr" : "rtl"))
-        }
+        onClick={toggleLanguage}
         aria-label={
-          direction === "rtl"
-            ? "Switch to English layout"
-            : "التبديل إلى العربية"
+          language === "ar"
+            ? t("lang.switchToEnglish")
+            : t("lang.switchToArabic")
         }
-        title={direction === "rtl" ? "English layout" : "الواجهة العربية"}
+        title={language === "ar" ? "English" : "العربية"}
+        lang={language === "ar" ? "en" : "ar"}
       >
-        {direction === "rtl" ? "EN" : "ع"}
+        {language === "ar" ? "EN" : "ع"}
       </button>
       <button
         className="control-button"
         type="button"
         onClick={toggleTheme}
-        aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"}
-        title={theme === "dark" ? "Light theme" : "Dark theme"}
+        aria-label={theme === "dark" ? t("theme.toLight") : t("theme.toDark")}
+        title={theme === "dark" ? t("theme.toLight") : t("theme.toDark")}
       >
         {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
       </button>
@@ -173,7 +162,7 @@ function LoginLanding() {
               دخول المشرفين والقادة <ArrowLeft size={18} />
             </Button>
             <span className="landing-hero__note">
-              <ShieldCheck size={16} /> دخول آمن بحساب Manus
+              <ShieldCheck size={16} /> دخول آمن
             </span>
           </div>
         </div>
@@ -270,15 +259,22 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
     enabled: Boolean(user),
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { language, t } = useLanguage();
   const role = bootstrap.data?.user.role ?? "player";
+
+  // Switching language must never leave the drawer open (it would then cover
+  // the page it was just re-rendered into) — close it on every language change.
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [language]);
   const info = roleInfo[role] ?? roleInfo.player;
   const stats = bootstrap.data?.stats;
 
   if (bootstrap.isLoading) {
     return (
-      <div className="loading-screen">
+              <div className="loading-screen">
         <div className="loading-spinner" />
-        <span>نجهّز مساحة الرحلة…</span>
+        <span>{t("workspace.loading")}</span>
       </div>
     );
   }
@@ -287,9 +283,9 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
     return (
       <div className="loading-screen">
         <CircleHelp size={28} />
-        <span>تعذر تحميل مساحة العمل. جرّب تحديث الصفحة.</span>
+        <span>{t("workspace.error")}</span>
         <Button variant="outline" onClick={() => bootstrap.refetch()}>
-          إعادة المحاولة
+          {t("action.retry")}
         </Button>
       </div>
     );
@@ -305,75 +301,75 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
           <button
             className="sidebar-close"
             onClick={() => setSidebarOpen(false)}
-            aria-label="إغلاق القائمة"
+            aria-label={t("menu.close")}
           >
             <ArrowLeft size={19} />
           </button>
         </div>
         <div className="workspace-sidebar__brand">
           <BrandMark />
-          <span className="workspace-sidebar__tag">مساحة الإدارة والتجهيز</span>
+          <span className="workspace-sidebar__tag">{t("brand.tag")}</span>
         </div>
-        <nav className="workspace-nav" aria-label="التنقل الرئيسي">
-          <div className="workspace-nav__label">مساحتك</div>
+        <nav className="workspace-nav" aria-label={t("nav.aria")}>
+          <div className="workspace-nav__label">{t("nav.yourSpace")}</div>
           <a
             className="workspace-nav__item workspace-nav__item--active"
             href="#overview"
           >
             <LayoutDashboard size={18} />
-            <span>نظرة عامة</span>
+            <span>{t("nav.overview")}</span>
             <ChevronLeft size={15} />
           </a>
-          <div className="workspace-nav__label">إدارة الرحلة</div>
+          <div className="workspace-nav__label">{t("nav.journey")}</div>
           {bootstrap.data.permissions.canManageContent ? (
             <Link className="workspace-nav__item" href="/workspace/content">
               <BookOpenCheck size={18} />
-              <span>القصص والمراحل</span>
+              <span>{t("nav.stories")}</span>
               <ChevronLeft size={15} />
             </Link>
           ) : (
             <span className="workspace-nav__item workspace-nav__item--muted">
               <BookOpenCheck size={18} />
-              <span>القصص والمراحل</span>
-              <small>قريبًا</small>
+              <span>{t("nav.stories")}</span>
+              <small>{t("nav.adminsOnly")}</small>
             </span>
           )}
           {bootstrap.data.permissions.canManageContent ? (
             <Link className="workspace-nav__item" href="/workspace/content">
               <FileStack size={18} />
-              <span>مكتبة الكروت</span>
-              <small>مفتوحة</small>
+              <span>{t("nav.cards")}</span>
+              <small>{t("nav.open")}</small>
             </Link>
           ) : (
             <span className="workspace-nav__item workspace-nav__item--muted">
               <FileStack size={18} />
-              <span>مكتبة الكروت</span>
-              <small>قريبًا</small>
+              <span>{t("nav.cards")}</span>
+              <small>{t("nav.adminsOnly")}</small>
             </span>
           )}
           {bootstrap.data.permissions.canManageRooms ? (
             <Link className="workspace-nav__item" href="/workspace/rooms">
               <RadioTower size={18} />
-              <span>غرف اللعب</span>
+              <span>{t("nav.rooms")}</span>
               <ChevronLeft size={15} />
             </Link>
           ) : (
             <span className="workspace-nav__item workspace-nav__item--muted">
               <RadioTower size={18} />
-              <span>غرف اللعب</span>
-              <small>قريبًا</small>
+              <span>{t("nav.rooms")}</span>
+              <small>{t("nav.adminsOnly")}</small>
             </span>
           )}
-          <div className="workspace-nav__label">النظام</div>
+          <div className="workspace-nav__label">{t("nav.system")}</div>
           <span className="workspace-nav__item workspace-nav__item--muted">
             <ShieldCheck size={18} />
-            <span>الأدوار والصلاحيات</span>
-            <small>أساس</small>
+            <span>{t("nav.roles")}</span>
+            <small>{t("nav.core")}</small>
           </span>
           <span className="workspace-nav__item workspace-nav__item--muted">
             <CircleHelp size={18} />
-            <span>مركز المساعدة</span>
-            <small>قريبًا</small>
+            <span>{t("nav.help")}</span>
+            <small>{t("nav.unavailable")}</small>
           </span>
         </nav>
         <div className="workspace-sidebar__bottom">
@@ -382,12 +378,12 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
               {(user?.name || "S").slice(0, 1).toUpperCase()}
             </div>
             <div>
-              <strong>{user?.name || "مستخدم StoryQuest"}</strong>
+              <strong>{user?.name || t("user.fallback")}</strong>
               <span>{info.label}</span>
             </div>
           </div>
           <button className="logout-link" onClick={() => void onLogout()}>
-            <LogOut size={16} /> تسجيل الخروج
+            <LogOut size={16} /> {t("action.logout")}
           </button>
         </div>
       </aside>
@@ -397,16 +393,18 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
           <button
             className="mobile-menu"
             onClick={() => setSidebarOpen(true)}
-            aria-label="فتح القائمة"
+            aria-label={t("menu.open")}
           >
             <Menu size={21} />
           </button>
           <div>
-            <span className="workspace-breadcrumb">StoryQuest / لوحة الإدارة</span>
-            <h1>أهلًا بك في مركز StoryQuest</h1>
+            <span className="workspace-breadcrumb">
+              {t("workspace.breadcrumb")}
+            </span>
+            <h1>{t("workspace.welcome")}</h1>
           </div>
           <div className="workspace-header__actions">
-            <StatusDot label="النظام جاهز" />
+            <StatusDot label={t("system.ready")} />
             <ThemeDirectionControls />
           </div>
         </header>

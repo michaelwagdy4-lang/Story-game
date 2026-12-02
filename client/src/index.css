@@ -295,9 +295,14 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
   .landing-hero__visual { height: 340px; margin: 10px 0 0; transform: scale(.82); }
   .landing-principles { grid-template-columns: 1fr; gap: 16px; padding-block: 23px; }
   .landing-footer { flex-direction: column; gap: 7px; line-height: 1.5; }
-  .workspace-sidebar { position: fixed; inset-block: 0; inset-inline-start: 0; transform: translateX(105%); transition: transform .25s ease; box-shadow: -15px 0 35px rgba(0,0,0,.2); }
-  [dir="ltr"] .workspace-sidebar { transform: translateX(-105%); inset-inline-start: auto; inset-inline-end: 0; }
-  .workspace-sidebar--open { transform: translateX(0); }
+  /* The mobile drawer always sits on the inline-start edge and is hidden by
+     moving it *off that same edge*. LTR and RTL therefore only differ by the
+     sign of the translation — the previous LTR rule anchored the panel on the
+     right but translated it left, dragging it across the page whenever the
+     direction changed. */
+  .workspace-sidebar { position: fixed; inset-block: 0; inset-inline-start: 0; transform: translateX(-105%); transition: transform .25s ease; box-shadow: 15px 0 35px rgba(0,0,0,.2); pointer-events: none; }
+  [dir="rtl"] .workspace-sidebar { transform: translateX(105%); box-shadow: -15px 0 35px rgba(0,0,0,.2); }
+  .workspace-sidebar--open, [dir="rtl"] .workspace-sidebar--open { transform: translateX(0); pointer-events: auto; }
   .workspace-sidebar__top { display: flex; justify-content: space-between; align-items: center; margin: -4px 0 18px; }
   .sidebar-close { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid rgba(255,255,255,.14); border-radius: 9px; color: #fff; background: transparent; }
   .workspace-sidebar__brand { display: none; }
