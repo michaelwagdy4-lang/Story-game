@@ -28,6 +28,7 @@
 import { spawn } from "node:child_process";
 import { timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -154,6 +155,18 @@ async function seed() {
 }
 
 await seed();
+
+// Optional: apply the real Nahumia seed (the same SQL used against Supabase) and
+// publish it, so a browser run can inspect and play the shipped content.
+if (process.env.STORYQUEST_SEED_NAHUMIA === "1") {
+  const nahumiaSeed = await readFile(
+    path.join(root, "supabase", "seed", "20261202_nahumia_cards_seed.sql"),
+    "utf8"
+  );
+  await supabase.db.exec(nahumiaSeed);
+  await supabase.query("update public.stories set status = 'published' where slug = 'nahumia'");
+  log("seeded Nahumia (6 stages, 24 limits, 240 cards) and published it for the room studio");
+}
 
 // ---------------------------------------------------------------------------
 // Front proxy: one origin for the SPA, the Worker and the Supabase stand-in.

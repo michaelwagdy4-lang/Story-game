@@ -1846,7 +1846,7 @@ export default function ContentStudio() {
                                     <Badge variant="destructive">مشتت</Badge>
                                   )}
                                 </div>
-                                <p>{card.body}</p>
+                                {card.body !== card.title && <p>{card.body}</p>}
                                 <small>
                                   {cardTypeLabels[card.cardType]} ·{" "}
                                   {difficultyLabels[card.difficulty]} ·{" "}
