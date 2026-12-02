@@ -168,7 +168,7 @@ const emptyCard: CardDraft = {
 
 function ThemeControls() {
   const { theme, toggleTheme } = useTheme();
-  const { language, toggleLanguage, t } = useLanguage();
+  const { language, toggleLanguage } = useLanguage();
   return (
     <div className="studio-controls">
       <button
@@ -176,9 +176,7 @@ function ThemeControls() {
         type="button"
         onClick={toggleLanguage}
         aria-label={
-          language === "ar"
-            ? t("lang.switchToEnglish")
-            : t("lang.switchToArabic")
+          language === "ar" ? "Switch to English layout" : "التبديل إلى العربية"
         }
         lang={language === "ar" ? "en" : "ar"}
       >

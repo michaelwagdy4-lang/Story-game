@@ -105,9 +105,7 @@ function ThemeDirectionControls() {
         type="button"
         onClick={toggleLanguage}
         aria-label={
-          language === "ar"
-            ? t("lang.switchToEnglish")
-            : t("lang.switchToArabic")
+          language === "ar" ? "Switch to English layout" : "التبديل إلى العربية"
         }
         title={language === "ar" ? "English" : "العربية"}
         lang={language === "ar" ? "en" : "ar"}

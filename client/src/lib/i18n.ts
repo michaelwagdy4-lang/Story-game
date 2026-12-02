@@ -57,7 +57,7 @@ const ar = {
   "login.namePlaceholder": "اسمك",
   "login.email": "البريد الإلكتروني",
   "login.password": "كلمة المرور",
-  "login.signIn": "دخول",
+  "login.signIn": "تسجيل الدخول",
   "login.signUp": "إنشاء حساب",
   "login.toSignUp": "ليس لديك حساب؟ أنشئ حسابًا",
   "login.toSignIn": "لديك حساب؟ سجّل الدخول",

@@ -164,9 +164,7 @@ export default function Login() {
           className="control-button"
           onClick={toggleLanguage}
           aria-label={
-            language === "ar"
-              ? t("lang.switchToEnglish")
-              : t("lang.switchToArabic")
+            language === "ar" ? "Switch to English layout" : "التبديل إلى العربية"
           }
           lang={language === "ar" ? "en" : "ar"}
         >
