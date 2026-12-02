@@ -1191,6 +1191,11 @@ export default function ContentStudio() {
   }, [editingStageId, selected?.categoryLimits]);
   const stageCompletionMode: CompletionMode =
     stageForEdit?.completionMode === "maximum" ? "maximum" : "exact";
+  // Must stay above the loading/permission guards: a hook after an early return
+  // changes the hook order between renders and crashes the studio (React #310).
+  const saveLimitsMutation = trpc.content.saveStageCategoryLimits.useMutation({
+    onError: error => toast.error(error.message),
+  });
 
   if (auth.loading || foundation.isLoading)
     return (
@@ -1226,9 +1231,6 @@ export default function ContentStudio() {
     if (modal === "story" && !story) createStoryMutation.mutate(payload);
     else if (story) updateStoryMutation.mutate({ id: story.id, ...payload });
   };
-  const saveLimitsMutation = trpc.content.saveStageCategoryLimits.useMutation({
-    onError: error => toast.error(error.message),
-  });
   const submitStage = async (draft: StageDraft, limits: LimitDraft, mode: CompletionMode) => {
     if (!selectedId) return;
     const payload = {
@@ -1842,7 +1844,7 @@ export default function ContentStudio() {
                                     <Badge variant="destructive">مشتت</Badge>
                                   )}
                                 </div>
-                                <p>{card.body}</p>
+                                {card.body !== card.title && <p>{card.body}</p>}
                                 <small>
                                   {cardTypeLabels[card.cardType]} ·{" "}
                                   {difficultyLabels[card.difficulty]} ·{" "}

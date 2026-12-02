@@ -15,14 +15,16 @@
 // Mapping of the bundle onto the schema (schema is unchanged, no migrations):
 //   stage_name       -> story_stages.title
 //   stage_chapters   -> story_stages.subtitle
-//   text             -> cards.body
+//   text             -> cards.title and cards.body (the real card content is the
+//                       player-facing title, not a generic "صلاة · 3" label)
+//   id               -> cards.source_key (stable import identity)
 //   category         -> cards.category_id (card_categories.code)
-//   card label       -> cards.title ("صلاة · 3"); the JSON id is not stored
 //   stage limits     -> stage_category_limits (required = max = cards per category)
 //   puzzle           -> a 3x3 config + pieces, only when the stage has none
 //
 // Identity for idempotency: story by slug, stage by (story_id, stage_number),
-// card by (story_id, stage_id, title). Cards are created as `draft` content
+// card by (story_id, source_key), with the old generic title as a fallback for
+// rows created before source_key existed. Cards are created as `draft` content
 // (story status draft) so nothing reaches players until a host publishes it.
 
 import { readFile } from "node:fs/promises";
@@ -255,12 +257,13 @@ async function ensureStage(storyId, stage) {
 
 async function ensureCard(storyId, stageId, card, categories) {
   if (stageId === null) return { id: null, created: true, changed: true };
-  const title = cardLabel(card);
+  const title = card.text;
   const categoryId = categories.get(CATEGORY_CODES[card.category]);
   const desired = {
     story_id: storyId,
     stage_id: stageId,
     category_id: categoryId,
+    source_key: card.id,
     title,
     body: card.text,
     detail: null,
@@ -273,16 +276,31 @@ async function ensureCard(storyId, stageId, card, categories) {
     answer: null,
     active: true,
   };
-  const existing = await selectAll(
+  // Match the stable source key first; fall back to the generic title written
+  // by the first version of this importer so those rows are upgraded in place.
+  const bySourceKey = await selectAll(
     "cards",
-    `?select=id,title,body,category_id,active&story_id=eq.${storyId}&stage_id=eq.${stageId}&title=eq.${encodeURIComponent(title)}&limit=1`
+    `?select=id,title,body,category_id,active,source_key&story_id=eq.${storyId}&source_key=eq.${encodeURIComponent(card.id)}&limit=1`
   );
+  const existing = bySourceKey.length
+    ? bySourceKey
+    : await selectAll(
+        "cards",
+        `?select=id,title,body,category_id,active,source_key&story_id=eq.${storyId}&stage_id=eq.${stageId}&source_key=is.null&title=eq.${encodeURIComponent(cardLabel(card))}&limit=1`
+      );
   if (existing.length) {
     const row = existing[0];
-    const unchanged = row.body === desired.body && row.category_id === desired.category_id && row.active === true;
+    const unchanged =
+      row.title === title &&
+      row.body === desired.body &&
+      row.category_id === desired.category_id &&
+      row.source_key === card.id &&
+      row.active === true;
     if (unchanged) return { id: row.id, created: false, changed: false };
     if (!APPLY) return { id: row.id, created: false, changed: true };
     await updateRow("cards", row.id, {
+      source_key: desired.source_key,
+      title: desired.title,
       body: desired.body,
       category_id: desired.category_id,
       active: true,
