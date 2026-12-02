@@ -106,6 +106,22 @@ installing the new one.
 4. Download from the release page, or from the run's `storyquest-apks-<sha>` artifact.
 5. Verify with `sha256sum -c SHA256SUMS.txt`.
 
+## Latest build (real artifacts)
+
+Built by the mobile workflow from `main` (`0bb35d05488c8d82a38330c4efd486aa4646b75f`), run
+[46972420564](https://github.com/michaelwagdy4-lang/Story-game/actions/runs/46972420564):
+
+- Release: [v1.1.0-test.42](https://github.com/michaelwagdy4-lang/Story-game/releases/tag/v1.1.0-test.42)
+- Player: `com.storyquest.educationalpuzzle` 1.1.0 (2) — 4 389 339 bytes
+  - `3f8d3d49efbc925f8562c4ecfadbbfa230698c61bdf9d056ea5203c49f05dc09`
+- Admin: `com.storyquest.educationalpuzzle.admin` 1.1.0-admin (2) — 4 389 344 bytes
+  - `6e6ea0fd12bc235f38dee8e40a41d03d28d5858c8f02dc7eb66e84e5b179344a`
+- Run artifact: `storyquest-apks-0bb35d05488c8d82a38330c4efd486aa4646b75f`
+
+The published files were downloaded again and re-checked with `aapt2 dump badging`: the
+package names and versions above are what the attached APKs actually contain, and their
+SHA-256 digests match `SHA256SUMS.txt`.
+
 ## Testing status
 
 The APKs are compiled, package-verified and checksum-verified in CI. They have **not**
