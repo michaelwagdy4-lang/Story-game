@@ -1,0 +1,118 @@
+name: Mobile build readiness
+
+on:
+  push:
+    branches: [main, 'security/**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_release:
+        description: Build signed release artifacts when protected secrets are configured
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    name: Detect native projects
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.detect.outputs.android }}
+      ios: ${{ steps.detect.outputs.ios }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: detect
+        shell: bash
+        run: |
+          if [[ -f android/gradlew && -f android/settings.gradle* ]]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "android=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ -d ios && -n "$(find ios -maxdepth 2 -name '*.xcodeproj' -o -name '*.xcworkspace' -print -quit)" ]]; then
+            echo "ios=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ios=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  android:
+    name: Android APK/AAB
+    needs: detect
+    if: needs.detect.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Restore protected release signing material
+        if: github.event_name == 'workflow_dispatch' && inputs.build_release
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo '::error::ANDROID_KEYSTORE_BASE64 is required for release builds'; exit 1; }
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/release.keystore
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+      - name: Build signed release APK and AAB
+        if: github.event_name == 'workflow_dispatch' && inputs.build_release
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ github.workspace }}/android/release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew assembleRelease bundleRelease --no-daemon
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ github.sha }}
+          path: |
+            android/app/build/outputs/apk/**/*.apk
+            android/app/build/outputs/bundle/**/*.aab
+          if-no-files-found: error
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f android/release.keystore
+
+  android-not-configured:
+    name: Android status
+    needs: detect
+    if: needs.detect.outputs.android != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Android build is not configured: no Capacitor/Gradle project exists in this checkout. No APK or AAB was produced.'
+
+  ios:
+    name: iOS simulator build
+    needs: detect
+    if: needs.detect.outputs.ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app
+      - name: Build for simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          project=$(find ios -maxdepth 2 \( -name '*.xcodeproj' -o -name '*.xcworkspace' \) -print -quit)
+          test -n "$project"
+          echo "Detected $project"
+          # The exact scheme is project-specific; keep signing disabled for simulator readiness.
+          xcodebuild -project "$project" -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
+
+  ios-not-configured:
+    name: iOS status
+    needs: detect
+    if: needs.detect.outputs.ios != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'iOS build is not configured: no Xcode project exists in this checkout. No iOS artifact was produced.'
