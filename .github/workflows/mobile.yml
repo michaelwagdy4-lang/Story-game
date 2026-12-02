@@ -54,25 +54,33 @@ jobs:
 
   android:
     name: Android APK (player + admin)
-    needs: detect
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
       # A missing Android project is a failure, not a silent skip: the APKs are a
-      # release deliverable, so a broken checkout must turn the build red.
+      # release deliverable, so a broken checkout must turn the build red. The check
+      # reads the checkout directly instead of a job output so it cannot be skipped.
       - name: Require the Capacitor Android project
         shell: bash
         run: |
-          test "${{ needs.detect.outputs.android }}" = "true" || {
+          set -euo pipefail
+          if ! ls android/settings.gradle* >/dev/null 2>&1; then
             echo "::error::android/ project is missing; the Player and Admin APKs cannot be built."
             exit 1
-          }
-          test -f capacitor.config.ts || {
+          fi
+          if [ ! -f android/gradlew ] || [ ! -x android/gradlew ]; then
+            echo "::error::android/gradlew is missing or not executable."
+            exit 1
+          fi
+          if [ ! -f capacitor.config.ts ]; then
             echo "::error::capacitor.config.ts is missing."
             exit 1
-          }
+          fi
+          grep -q 'applicationId "com.storyquest.educationalpuzzle"' android/app/build.gradle
+          grep -q 'applicationId "com.storyquest.educationalpuzzle.admin"' android/app/build.gradle
+          echo "Android project present with player and admin flavors."
 
       - uses: pnpm/action-setup@v4
         with:
