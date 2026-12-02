@@ -93,7 +93,20 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: android-actions/setup-android@v3
+      # GitHub's ubuntu runners ship the Android SDK preinstalled, so use it as-is
+      # instead of a setup action that trips over the existing ANDROID_HOME.
+      - name: Verify Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$sdk" ] || [ ! -d "$sdk" ]; then
+            echo "::error::No Android SDK on this runner (ANDROID_HOME/ANDROID_SDK_ROOT unset)"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          ls "$sdk/build-tools" | sort -V | tail -1
+          ls "$sdk/platforms" | sort -V | tail -1
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
