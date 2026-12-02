@@ -52,6 +52,7 @@ const ar = {
   "login.headingSignUp": "إنشاء حساب جديد",
   "login.emailExists":
     "هذا البريد مسجّل بالفعل. سجّل الدخول بالحساب نفسه أو أعد تعيين كلمة المرور.",
+  "login.emailInvalid": "عنوان البريد الإلكتروني غير صالح. تحقّق منه وأعد المحاولة.",
   "login.name": "الاسم المعروض",
   "login.namePlaceholder": "اسمك",
   "login.email": "البريد الإلكتروني",
@@ -119,6 +120,8 @@ const en: Record<TranslationKey, string> = {
   "login.headingSignUp": "Create a new account",
   "login.emailExists":
     "This email is already registered. Sign in with that account or reset the password.",
+  "login.emailInvalid":
+    "That email address is not valid. Check it and try again.",
   "login.name": "Display name",
   "login.namePlaceholder": "Your name",
   "login.email": "Email",

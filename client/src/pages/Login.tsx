@@ -38,6 +38,8 @@ function describeAuthError(
     return t("login.invalidCredentials");
   if (code === "user_already_exists" || /already registered/i.test(raw))
     return t("login.emailExists");
+  if (code === "email_address_invalid" || /email address .* is invalid/i.test(raw))
+    return t("login.emailInvalid");
   if (
     code === "over_email_send_rate_limit" ||
     code === "over_request_rate_limit" ||

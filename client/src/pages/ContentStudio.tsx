@@ -1,5 +1,6 @@
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useTheme } from "@/contexts/ThemeContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { trpc } from "@/lib/trpc";
@@ -167,8 +168,22 @@ const emptyCard: CardDraft = {
 
 function ThemeControls() {
   const { theme, toggleTheme } = useTheme();
+  const { language, toggleLanguage, t } = useLanguage();
   return (
     <div className="studio-controls">
+      <button
+        className="studio-control"
+        type="button"
+        onClick={toggleLanguage}
+        aria-label={
+          language === "ar"
+            ? t("lang.switchToEnglish")
+            : t("lang.switchToArabic")
+        }
+        lang={language === "ar" ? "en" : "ar"}
+      >
+        {language === "ar" ? "EN" : "ع"}
+      </button>
       <button
         className="studio-control"
         type="button"
