@@ -1,7 +1,10 @@
 name: Deploy client to Cloudflare Pages
 
-# Dispatch only. Preview and Production are separate jobs and environments.
+# Production deploys automatically from main; preview and production can also be dispatched manually.
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       environment:
@@ -12,7 +15,7 @@ on:
         options: [preview, production]
 
 concurrency:
-  group: pages-${{ github.event.inputs.environment }}
+  group: pages-${{ github.event_name == 'push' && 'production' || github.event.inputs.environment }}
   cancel-in-progress: false
 
 permissions:
@@ -28,7 +31,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Reject feature-branch Production requests
         env:
-          DEPLOYMENT_ENVIRONMENT: ${{ github.event.inputs.environment }}
+          DEPLOYMENT_ENVIRONMENT: ${{ github.event_name == 'push' && 'production' || github.event.inputs.environment }}
           SOURCE_REF: ${{ github.ref }}
         run: node scripts/deployment-target-guard.mjs
 
@@ -88,7 +91,10 @@ jobs:
     name: Build and publish Production (main only)
     needs: validate-target
     # Defense in depth: both the requested environment AND source ref must match.
-    if: github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'production' && github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'production'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
