@@ -8,6 +8,11 @@
 // is never committed.
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import {
+  getEmailConfirmationRedirect,
+  inspectEmailConfirmationCallback,
+  type EmailConfirmationCallback,
+} from "./emailConfirmation";
 
 export type RuntimeConfig = {
   supabaseUrl: string;
@@ -17,14 +22,18 @@ export type RuntimeConfig = {
 
 let configPromise: Promise<RuntimeConfig> | null = null;
 let clientPromise: Promise<SupabaseClient | null> | null = null;
+let initialEmailConfirmationCallback: EmailConfirmationCallback = "none";
 let accessToken: string | null = null;
 const listeners = new Set<(token: string | null) => void>();
 
 export async function loadConfig(): Promise<RuntimeConfig> {
   if (!configPromise) {
-    configPromise = fetch("/api/config", { headers: { accept: "application/json" } })
+    configPromise = fetch("/api/config", {
+      headers: { accept: "application/json" },
+    })
       .then(async response => {
-        if (!response.ok) throw new Error(`Auth is not configured (${response.status})`);
+        if (!response.ok)
+          throw new Error(`Auth is not configured (${response.status})`);
         return (await response.json()) as RuntimeConfig;
       })
       .catch(error => {
@@ -37,15 +46,29 @@ export async function loadConfig(): Promise<RuntimeConfig> {
 
 export async function getSupabase(): Promise<SupabaseClient | null> {
   if (!clientPromise) {
+    // Snapshot only a classification before Supabase processes or cleans the URL.
+    initialEmailConfirmationCallback =
+      typeof window === "undefined"
+        ? "none"
+        : inspectEmailConfirmationCallback(window.location.href);
     clientPromise = loadConfig()
       .then(config =>
         createClient(config.supabaseUrl, config.supabaseAnonKey, {
-          auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+          auth: {
+            persistSession: true,
+            autoRefreshToken: true,
+            detectSessionInUrl: true,
+          },
         })
       )
       .catch(() => null);
   }
   return clientPromise;
+}
+
+/** Callback classification captured before Supabase's automatic URL handling. */
+export function getInitialEmailConfirmationCallback(): EmailConfirmationCallback {
+  return initialEmailConfirmationCallback;
 }
 
 /** Current access token, or null. Synchronous: used by the tRPC link. */
@@ -58,7 +81,9 @@ function setToken(token: string | null) {
   for (const listener of listeners) listener(token);
 }
 
-export function onTokenChange(listener: (token: string | null) => void): () => void {
+export function onTokenChange(
+  listener: (token: string | null) => void
+): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -85,25 +110,39 @@ export async function signIn(email: string, password: string) {
   await primeAuth();
 }
 
-export async function signUp(email: string, password: string, displayName?: string) {
+export async function signUp(
+  email: string,
+  password: string,
+  displayName?: string
+): Promise<{ confirmationRequired: boolean }> {
   const client = await getSupabase();
   if (!client) throw new Error("لم يتم إعداد المصادقة على هذا النشر.");
-  // Without an explicit redirect the confirmation link uses the project's
-  // Site URL, which is unset on a fresh project, so the user lands on
-  // localhost and the account is never confirmed.
-  const emailRedirectTo = `${window.location.origin}/login`;
   const { error, data } = await client.auth.signUp({
     email,
     password,
     options: {
+      emailRedirectTo: getEmailConfirmationRedirect(window.location.origin),
       data: { full_name: displayName ?? email.split("@")[0] },
-      emailRedirectTo,
     },
   });
   if (error) throw error;
   // A project with e-mail confirmation enabled returns a user but no session.
-  if (!data.session) throw new Error("تم إنشاء الحساب. أكّد بريدك الإلكتروني ثم سجّل الدخول.");
+  if (!data.session) return { confirmationRequired: true };
   await primeAuth();
+  return { confirmationRequired: false };
+}
+
+export async function resendSignupConfirmation(email: string): Promise<void> {
+  const client = await getSupabase();
+  if (!client) throw new Error("لم يتم إعداد المصادقة على هذا النشر.");
+  const { error } = await client.auth.resend({
+    type: "signup",
+    email,
+    options: {
+      emailRedirectTo: getEmailConfirmationRedirect(window.location.origin),
+    },
+  });
+  if (error) throw error;
 }
 
 export async function signOut() {
