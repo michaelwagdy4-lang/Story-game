@@ -144,8 +144,17 @@ try {
 
   // The trusted Worker path uses service_role with PostgREST. Without explicit
   // grants it gets "permission denied for table" even though the key is valid.
+  // Every table the Worker queries must be readable, and nothing more: no
+  // TRUNCATE, no DDL ownership.
+  const workerTables = [
+    "profiles", "stories", "story_stages", "cards", "card_categories", "stage_category_limits",
+    "stage_puzzle_configs", "puzzle_pieces", "game_rooms", "room_teams", "room_players",
+    "game_sessions", "team_stage_progress", "team_puzzle_discoveries",
+    "game_stage_category_progress", "card_claims", "accepted_stage_cards", "score_ledger",
+    "audit_events",
+  ];
   await db.exec("set role service_role");
-  for (const table of ["profiles", "stories", "story_stages", "cards", "card_categories", "game_rooms"]) {
+  for (const table of workerTables) {
     try {
       await db.query(`select * from public.${table} limit 1`);
       passes.push(`service_role can read ${table}`);
@@ -153,6 +162,18 @@ try {
       failures.push(`service_role can read ${table} — ${error?.message ?? error}`);
     }
   }
+  await expectRejected(
+    db,
+    "service_role has no TRUNCATE privilege",
+    "truncate table public.cards",
+    "permission denied"
+  );
+  await expectRejected(
+    db,
+    "service_role does not own the tables",
+    "drop table public.cards",
+    "must be owner"
+  );
   await db.exec("reset role");
 
   // --- fixtures -----------------------------------------------------------
