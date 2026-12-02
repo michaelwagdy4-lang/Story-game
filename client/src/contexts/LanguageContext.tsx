@@ -45,13 +45,11 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     applyLanguage(next);
   }, []);
 
+  // Derived outside the updater on purpose: the updater must stay pure (React
+  // invokes it twice in StrictMode), while applying the language is a side effect.
   const toggleLanguage = useCallback(() => {
-    setLanguageState(current => {
-      const next: Language = current === "ar" ? "en" : "ar";
-      applyLanguage(next);
-      return next;
-    });
-  }, []);
+    setLanguage(language === "ar" ? "en" : "ar");
+  }, [language, setLanguage]);
 
   // Keep the document in sync if the value is changed outside this provider.
   useEffect(() => {
