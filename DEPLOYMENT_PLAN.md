@@ -5,7 +5,7 @@
 | Environment | Purpose | Backend | URL |
 | --- | --- | --- | --- |
 | Local | Development | MySQL + Manus dev credentials | `http://localhost:3000` |
-| Preview | Review each change | Cloudflare Pages (branch deploy) + preview Node API + preview database | `<branch>.storyquest.pages.dev` |
+| Preview | Review each change | Cloudflare Pages (branch deploy) + preview Node API + preview database | `<branch>.story-game-ck6.pages.dev` |
 | Production | Live game | Cloudflare Pages (production branch) + production Node API + production database | custom domain via Cloudflare DNS |
 
 Preview and production must never share a database, a Supabase project or a
