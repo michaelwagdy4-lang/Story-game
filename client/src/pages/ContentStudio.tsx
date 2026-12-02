@@ -1191,8 +1191,10 @@ export default function ContentStudio() {
   }, [editingStageId, selected?.categoryLimits]);
   const stageCompletionMode: CompletionMode =
     stageForEdit?.completionMode === "maximum" ? "maximum" : "exact";
-  // Must stay above the loading/permission guards: a hook after an early return
-  // changes the hook order between renders and crashes the studio (React #310).
+  // Every hook must run before the loading/permission early returns below.
+  // Declaring this mutation after them made the hook count change when
+  // `canManageContent` flipped to true, which crashed the studio with React
+  // error #310 ("Rendered more hooks than during the previous render").
   const saveLimitsMutation = trpc.content.saveStageCategoryLimits.useMutation({
     onError: error => toast.error(error.message),
   });

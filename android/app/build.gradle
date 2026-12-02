@@ -1,0 +1,81 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace "com.storyquest.educationalpuzzle"
+    compileSdk rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.storyquest.educationalpuzzle"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 2
+        versionName "1.1.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+             // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
+             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    /**
+     * Two independently installable variants built from one code base:
+     *
+     *  - player: the normal player app, package com.storyquest.educationalpuzzle
+     *  - admin:  the admin/workspace app, package com.storyquest.educationalpuzzle.admin
+     *
+     * They differ only in package identity and launcher label. Admin privileges are
+     * enforced by the backend roles (super_admin / content_admin), never by the APK,
+     * so no privileged secret is embedded in either variant.
+     */
+    flavorDimensions "variant"
+    productFlavors {
+        player {
+            dimension "variant"
+            applicationId "com.storyquest.educationalpuzzle"
+            resValue "string", "app_name", "StoryQuest"
+            resValue "string", "title_activity_main", "StoryQuest"
+            versionNameSuffix ""
+        }
+        admin {
+            dimension "variant"
+            applicationId "com.storyquest.educationalpuzzle.admin"
+            resValue "string", "app_name", "StoryQuest Admin"
+            resValue "string", "title_activity_main", "StoryQuest Admin"
+            versionNameSuffix "-admin"
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+repositories {
+    flatDir{
+        dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+    implementation project(':capacitor-cordova-android-plugins')
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
