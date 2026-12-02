@@ -213,11 +213,116 @@ const readBoard = page =>
   });
 
 async function openPage(browser, label, errors) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 960 },
+    isMobile: true,
+    hasTouch: true,
+  });
   const page = await context.newPage();
   page.on("pageerror", error => errors.push(`${label}: ${error.message}`));
   await page.addInitScript(TOAST_RECORDER);
   return page;
+}
+
+const RESPONSIVE_VIEWPORTS = [
+  [320, 568], [360, 800], [375, 812], [390, 844], [412, 915],
+  [430, 932], [768, 1024], [1024, 1366], [1366, 768], [1920, 1080],
+];
+
+async function auditResponsive(page, label) {
+  const issues = [];
+  const smallTargets = [];
+  for (const [width, height] of RESPONSIVE_VIEWPORTS) {
+    await page.setViewportSize({ width, height });
+    const layout = await page.evaluate(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const root = document.documentElement;
+      const visible = node => node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden";
+      const intersectsViewport = node => {
+        const box = node.getBoundingClientRect();
+        return box.right > 0 && box.bottom > 0 && box.left < root.clientWidth && box.top < root.clientHeight;
+      };
+      const dialog = [...document.querySelectorAll(".room-modal, .studio-modal, [role=dialog]")].find(visible);
+      const rect = dialog?.getBoundingClientRect();
+      const smallControls = [...document.querySelectorAll("button, a[href], input, select, textarea, [role=button]")]
+        .filter(node => visible(node) && intersectsViewport(node))
+        .map(node => {
+          const box = node.getBoundingClientRect();
+          return {
+            label: (node.getAttribute("aria-label") || node.textContent || node.tagName).trim().slice(0, 40),
+            tag: node.tagName.toLowerCase(),
+            className: String(node.className?.baseVal ?? node.className ?? "").slice(0, 50),
+            href: node instanceof HTMLAnchorElement ? node.getAttribute("href") : null,
+            width: Math.round(box.width),
+            height: Math.round(box.height),
+          };
+        })
+        .filter(box => box.width < 40 || box.height < 40);
+      const safeAreaProbe = document.createElement("div");
+      safeAreaProbe.style.cssText = "position:fixed;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);visibility:hidden";
+      document.body.append(safeAreaProbe);
+      const safeArea = getComputedStyle(safeAreaProbe);
+      const safeInsets = [safeArea.paddingTop, safeArea.paddingRight, safeArea.paddingBottom, safeArea.paddingLeft];
+      safeAreaProbe.remove();
+      const overflowingElements = [...document.body.querySelectorAll("*")]
+        .filter(visible)
+        .map(node => {
+          const box = node.getBoundingClientRect();
+          return { tag: node.tagName, className: String(node.className?.baseVal ?? node.className ?? "").slice(0, 80), left: Math.round(box.left), right: Math.round(box.right), width: Math.round(box.width) };
+        })
+        .filter(box => box.left < -1 || box.right > root.clientWidth + 1)
+        .sort((a, b) => Math.max(Math.abs(a.left), a.right - root.clientWidth) - Math.max(Math.abs(b.left), b.right - root.clientWidth))
+        .slice(-5);
+      return {
+        viewportWidth: root.clientWidth,
+        documentWidth: root.scrollWidth,
+        documentHeight: root.scrollHeight,
+        viewportHeight: root.clientHeight,
+        dialogBounds: rect ? { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom } : null,
+        smallControls,
+        safeInsets,
+        overflowingElements,
+      };
+    });
+    if (layout.documentWidth > layout.viewportWidth + 1) {
+      issues.push(`${width}x${height}: horizontal overflow ${layout.documentWidth - layout.viewportWidth}px (elements: ${JSON.stringify(layout.overflowingElements)})`);
+    }
+    if (layout.dialogBounds) {
+      const box = layout.dialogBounds;
+      if (box.left < -1 || box.right > layout.viewportWidth + 1 || box.top < -1 || box.bottom > layout.viewportHeight + 1) {
+        issues.push(`${width}x${height}: dialog outside viewport ${JSON.stringify(box)}`);
+      }
+    }
+    if (layout.smallControls.length) {
+      smallTargets.push(`${width}x${height}: ${layout.smallControls.length} visible controls under 40px (sample: ${layout.smallControls.slice(0, 3).map(item => `${item.label} ${item.width}x${item.height} <${item.tag}${item.className ? `.${item.className}` : ""}${item.href ? ` href=${item.href}` : ""}>`).join(", ")})`);
+    }
+  }
+
+  // Exercise logical layout at representative phone, tablet and desktop widths.
+  const originalDir = await page.locator("html").getAttribute("dir");
+  for (const [width, height] of [RESPONSIVE_VIEWPORTS[0], RESPONSIVE_VIEWPORTS[6], RESPONSIVE_VIEWPORTS[8]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator("html").evaluate(node => { node.dir = "ltr"; });
+    const ltrWidth = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (ltrWidth > 1) issues.push(`${width}x${height}: LTR horizontal overflow ${ltrWidth}px`);
+    await page.locator("html").evaluate((node, dir) => { if (dir) node.dir = dir; else node.removeAttribute("dir"); }, originalDir);
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  const firstInput = page.locator("input:visible").first();
+  if (await firstInput.count()) {
+    await firstInput.focus();
+    const focusedInputVisible = await page.evaluate(() => {
+      const node = document.activeElement;
+      if (!(node instanceof HTMLElement)) return false;
+      const rect = node.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    });
+    check(focusedInputVisible, `${label} first form field remains visible when focused at 320x568`);
+    await firstInput.evaluate(node => node.blur());
+  }
+  await page.setViewportSize({ width: 1440, height: 960 });
+  check(issues.length === 0, `${label} responsive overflow/dialog bounds across ${RESPONSIVE_VIEWPORTS.length} viewports`, issues.join("; "));
+    if (smallTargets.length) log(`  note  ${label} small touch targets: ${smallTargets.slice(0, 3).join("; ")}`);
 }
 
 async function drawCard(page) {
@@ -231,7 +336,7 @@ async function drawCard(page) {
     .then(() => true)
     .catch(() => false);
   if (!enabled) throw new Error(`the deck draw button never became enabled (${JSON.stringify(await readBoard(page))})`);
-  await button.click();
+  await button.tap();
   return waitFor(
     async () => {
       const board = await readBoard(page);
@@ -245,12 +350,12 @@ async function drawCard(page) {
 }
 
 const placeCard = async page => {
-  await page.locator('.claimed-card button:has-text("وضع على الصورة")').click();
+  await page.locator('.claimed-card button:has-text("وضع على الصورة")').tap();
   await waitFor(async () => !(await readBoard(page)).claim, { label: "the placement to resolve" });
 };
 
 const returnCard = async page => {
-  await page.locator('.claimed-card button:has-text("إرجاع")').click();
+  await page.locator('.claimed-card button:has-text("إرجاع")').tap();
   await waitFor(async () => !(await readBoard(page)).claim, { label: "the card to return to the deck" });
 };
 
@@ -305,15 +410,26 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   log("host: signing in");
   const host = await openPage(browser, "host", errors);
   await host.goto(url("/login"), { waitUntil: "domcontentloaded" });
+  await auditResponsive(host, "login");
   await host.getByLabel(/البريد الإلكتروني/).fill(HOST_EMAIL);
   await host.getByLabel(/كلمة المرور/).fill(HOST_PASSWORD);
   await host.getByRole("button", { name: /تسجيل الدخول/ }).click();
   await host.waitForURL(/\/workspace/, { timeout: 30000 });
+  await auditResponsive(host, "host administration dashboard");
+  await host.getByRole("button", { name: "Switch to English layout" }).tap();
+  check(
+    (await host.locator("html").getAttribute("dir")) === "ltr" && (await host.locator("html").getAttribute("lang")) === "en",
+    "the actual English-layout toggle sets LTR direction and English document language"
+  );
+  await auditResponsive(host, "host administration dashboard (English LTR layout)");
+  await host.getByRole("button", { name: "التبديل إلى العربية" }).tap();
 
   log("host: creating a two-team room");
   await host.goto(url("/workspace/rooms"), { waitUntil: "domcontentloaded" });
   await host.getByRole("heading", { name: "غرف اللعب واللوبي" }).waitFor({ timeout: 30000 });
+  await auditResponsive(host, "host room management");
   await host.getByRole("button", { name: /غرفة جديدة/ }).click();
+  await auditResponsive(host, "room creation form");
   await host.getByLabel("اسم الغرفة").fill("جلسة القبول الآلي");
   const storySelect = host.getByLabel("القصة");
   const storyValue = await storySelect.locator("option").nth(1).getAttribute("value");
@@ -335,6 +451,7 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   // ---- Players: host joins the lobby, two guests join and ready up ---------
   const joinRoom = async (page, displayName) => {
     await page.goto(url(`/join/${code}`), { waitUntil: "domcontentloaded" });
+    if (displayName === "Host Captain") await auditResponsive(page, "room join form");
     await page.getByPlaceholder("اكتب اسمك هنا").fill(displayName);
     await page.getByRole("button", { name: /دخول اللوبي/ }).click();
     await page.getByRole("button", { name: /أنا مستعد/ }).waitFor({ timeout: 30000 });
@@ -347,6 +464,7 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   hostLobby.on("pageerror", error => errors.push(`host-lobby: ${error.message}`));
   await hostLobby.addInitScript(TOAST_RECORDER);
   await joinRoom(hostLobby, "Host Captain");
+  await auditResponsive(hostLobby, "room lobby");
 
   log("players: guest one joins");
   const guestOne = await openPage(browser, "guest-one", errors);
@@ -374,6 +492,11 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     await page.locator(".game-main-card").waitFor({ timeout: 30000 });
   }
   log(`all three players are on the board (room ${code})`);
+  await auditResponsive(hostLobby, "game board");
+
+  await drawCard(hostLobby);
+  await auditResponsive(hostLobby, "question/answer card and puzzle image");
+  await returnCard(hostLobby);
 
   const hostTeam = (await readBoard(hostLobby)).team;
   check(Boolean(hostTeam), "the board shows the host's team", String(hostTeam));
@@ -529,6 +652,7 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     "the results screen shows the PRAYER group by name",
     results.groups.map(group => group.name).join(", ")
   );
+  await auditResponsive(hostLobby, "game results");
   await shot(hostLobby, "26-category-results.png");
 
   // ---- Database agreement -------------------------------------------------

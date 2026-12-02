@@ -109,6 +109,32 @@ and marked server-side vs. public.
 | `pnpm worker:deploy` | Deploy the Worker (requires `CLOUDFLARE_API_TOKEN`) |
 | `pnpm dev:static` / `pnpm build:static` | Static client only (no API) |
 
+## Mobile platform status
+
+This checkout currently ships a responsive web SPA only. It has no Capacitor
+configuration, Android Gradle project, or Xcode/iOS project, so it is **not yet
+a native Android or iOS release build**. The client currently derives its API,
+Supabase configuration, authentication callbacks, and room WebSocket endpoint
+from the web origin. Before adding a Capacitor wrapper, define and test the
+deployed service origin, authentication/deep-link callbacks, and WebSocket
+transport for the packaged app; pointing a WebView at its local asset origin
+would not by itself connect it to the game's backend.
+
+For a future Android release, add and verify the Capacitor Android project and
+its Gradle build before enabling APK/AAB CI. Debug artifacts can be built without
+private signing material. Release signing must use a dedicated keystore encoded
+in a protected GitHub Actions secret (for example `ANDROID_KEYSTORE_BASE64`) and
+password/alias values stored only as GitHub Secrets; never commit a keystore,
+password, or signing key. Configure protected branch/environment access and
+rotate any signing credentials that may have been exposed. Google Play readiness
+requires a successful signed release build and device/store checks.
+
+For iOS, a valid Xcode project and macOS runner are required. The account owner
+must configure Apple Developer signing, certificates, provisioning profiles,
+and App Store Connect access as protected CI secrets; do not commit those files
+or private keys. A successful simulator build is not App Store readiness without
+the required Apple signing and release validation.
+
 ## Project structure
 
 ```
@@ -172,9 +198,9 @@ authority.
 
 ## Testing
 
-`pnpm test` runs 17 unit tests (platform/auth, puzzle geometry, content
-validation) and skips 3 database-backed gameplay integration tests unless
-`TEST_DATABASE_URL` points at an isolated database. `pnpm db:verify` runs 25
+`pnpm test` runs the worker, server, shared, client, and script unit tests and
+skips database-backed integration tests unless `TEST_DATABASE_URL` points at an
+isolated database. `pnpm db:verify` runs 25
 assertions against the Supabase migrations in an in-process PostgreSQL.
 
 ## License
