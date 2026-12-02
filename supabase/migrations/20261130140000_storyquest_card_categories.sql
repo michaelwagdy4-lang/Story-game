@@ -41,7 +41,10 @@ values
   (2, 'SITUATION', 'موقف',    'Situation', '#3B82F6', 'compass',       'كروت المواقف والأحداث التي نتأملها.', 2),
   (3, 'RESPONSE',  'استجابة', 'Response',  '#10B981', 'message-circle', 'كروت الاستجابة والقرارات العملية.', 3),
   (4, 'PRESENT',   'حاضرا',   'Present',   '#F59E0B', 'calendar-clock', 'كروت الحاضر والتطبيق اليومي.', 4)
-on conflict (code) do nothing;
+-- No conflict target: a manually provisioned table can collide on the primary
+-- key as well as on `code`, and a PK collision would abort the whole migration.
+-- `do nothing` keeps whatever customized rows already exist.
+on conflict do nothing;
 
 select setval(
   pg_get_serial_sequence('public.card_categories', 'id'),
