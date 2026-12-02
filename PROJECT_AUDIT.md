@@ -2,7 +2,7 @@
 
 Audit date: 2026-11-30
 Source: `archive/StoryQuest_PuzzleSchemaGuard_de6f01c.zip` (preserved unmodified)
-Repository: `michaelwagdy4-lang/Story-game-`
+Repository at the time of this follow-up: `michaelwagdy4-lang/Story-game` (the audit source archive below is historical).
 
 ## 1. Method
 

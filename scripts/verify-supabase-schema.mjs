@@ -142,6 +142,58 @@ try {
   const withoutRls = tables.rows.filter((row) => !row.rls).map((row) => row.name);
   check("RLS enabled on every public table", withoutRls.length === 0, withoutRls.join(", "));
 
+  // The trusted Worker path uses service_role with PostgREST. Without explicit
+  // grants it gets "permission denied for table" even though the key is valid.
+  // Every table the Worker queries must be readable, and nothing more: no
+  // TRUNCATE, no DDL ownership.
+  const workerTables = [
+    "profiles", "stories", "story_stages", "cards", "card_categories", "stage_category_limits",
+    "stage_puzzle_configs", "puzzle_pieces", "game_rooms", "room_teams", "room_players",
+    "game_sessions", "team_stage_progress", "team_puzzle_discoveries",
+    "game_stage_category_progress", "card_claims", "accepted_stage_cards", "score_ledger",
+    "audit_events",
+  ];
+  await db.exec("set role service_role");
+  for (const table of workerTables) {
+    try {
+      await db.query(`select * from public.${table} limit 1`);
+      passes.push(`service_role can read ${table}`);
+    } catch (error) {
+      failures.push(`service_role can read ${table} — ${error?.message ?? error}`);
+    }
+  }
+  await expectRejected(
+    db,
+    "service_role has no TRUNCATE privilege",
+    "truncate table public.cards",
+    "permission denied"
+  );
+  await db.exec("reset role");
+
+  // Live Supabase defaults leave service_role with TRUNCATE/REFERENCES/TRIGGER
+  // and no data privilege at all. Re-apply the grant migration over that shape
+  // and prove it converges on data privileges only.
+  await db.exec("grant all privileges on all tables in schema public to service_role");
+  await db.exec(
+    await readFile(path.join(migrationsDir, "20261130150000_storyquest_service_role_grants.sql"), "utf8")
+  );
+  await db.exec("set role service_role");
+  await expectRejected(
+    db,
+    "re-applying the grant migration revokes a blanket TRUNCATE privilege",
+    "truncate table public.cards",
+    "permission denied"
+  );
+  await expectRejected(
+    db,
+    "service_role does not own the tables",
+    "drop table public.cards",
+    "must be owner"
+  );
+  await db.query("select * from public.cards limit 1");
+  passes.push("service_role still reads the tables after the revoke");
+  await db.exec("reset role");
+
   // --- fixtures -----------------------------------------------------------
   const users = await db.query(`
     insert into auth.users (email, raw_user_meta_data) values
@@ -511,6 +563,27 @@ try {
       categories.rows.find(row => row.code === "PRESENT")?.color === "#F59E0B" &&
       categories.rows.every(row => row.name_ar && row.name_en)
   );
+
+  await db.exec(`
+    insert into public.card_categories (id, code, name_ar, name_en, color, icon, description, display_order)
+    values
+      (1, 'PRAYER', 'صلاة', 'Prayer', '#8B5CF6', 'hands-praying', 'كروت الصلاة والتواصل مع الله.', 1),
+      (2, 'SITUATION', 'موقف', 'Situation', '#3B82F6', 'compass', 'كروت المواقف والأحداث التي نتأملها.', 2),
+      (3, 'RESPONSE', 'استجابة', 'Response', '#10B981', 'message-circle', 'كروت الاستجابة والقرارات العملية.', 3),
+      (4, 'PRESENT', 'حاضرا', 'Present', '#F59E0B', 'calendar-clock', 'كروت الحاضر والتطبيق اليومي.', 4)
+    on conflict (code) do nothing;
+    select setval(
+      pg_get_serial_sequence('public.card_categories', 'id'),
+      greatest(coalesce((select max(id) from public.card_categories), 1), 1),
+      exists (select 1 from public.card_categories)
+    );
+  `);
+  check(
+    "category seeding is repeatable without overwriting or duplicating rows",
+    (await count(db, "select count(*) from public.card_categories")) === 4
+  );
+  const nextCategoryId = await db.query("select nextval(pg_get_serial_sequence('public.card_categories', 'id')) as id");
+  check("category identity sequence advances beyond seeded ids", Number(nextCategoryId.rows[0].id) > 4);
 
   await expectRejected(
     db,

@@ -1,7 +1,7 @@
 # StoryQuest — Project Setup Report
 
 Date: 2026-11-30
-Repository: `https://github.com/michaelwagdy4-lang/Story-game-`
+Repository: `https://github.com/michaelwagdy4-lang/Story-game`
 Source archive: `archive/StoryQuest_PuzzleSchemaGuard_de6f01c.zip` (unmodified)
 
 ## Executive summary

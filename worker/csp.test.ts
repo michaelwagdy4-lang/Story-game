@@ -137,6 +137,9 @@ describe("StoryQuest CSP regression", () => {
 
       expect(response, lastError).toBeDefined();
       expect(response!.headers.get("content-security-policy")).toBe((await readPolicy()).csp);
+      // Auth sessions and tokens travel over this origin; never allow a
+      // downgrade to plaintext after the first visit.
+      expect(response!.headers.get("strict-transport-security")).toContain("max-age=31536000");
     } finally {
       if (worker.exitCode === null) {
         worker.kill("SIGTERM");

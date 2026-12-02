@@ -1,6 +1,6 @@
 import { trpc } from "@/lib/trpc";
 import { currentAccessToken, primeAuth } from "@/lib/supabase";
-import { UNAUTHED_ERR_MSG } from '@shared/const';
+import { UNAUTHED_ERR_MSG } from "@shared/const";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, TRPCClientError } from "@trpc/client";
 import { createRoot } from "react-dom/client";
@@ -61,12 +61,17 @@ const trpcClient = trpc.createClient({
 
 // Prime the Supabase session before the first query, so authenticated screens
 // do not flicker through a guest state on reload.
-primeAuth().finally(() => {
-  createRoot(document.getElementById("root")!).render(
-    <trpc.Provider client={trpcClient} queryClient={queryClient}>
-      <QueryClientProvider client={queryClient}>
-        <App />
-      </QueryClientProvider>
-    </trpc.Provider>
-  );
-});
+primeAuth()
+  .catch(() => {
+    // Stale or invalid confirmation callbacks must not prevent the login screen
+    // from rendering; Login classifies the callback and offers a resend action.
+  })
+  .finally(() => {
+    createRoot(document.getElementById("root")!).render(
+      <trpc.Provider client={trpcClient} queryClient={queryClient}>
+        <QueryClientProvider client={queryClient}>
+          <App />
+        </QueryClientProvider>
+      </trpc.Provider>
+    );
+  });
