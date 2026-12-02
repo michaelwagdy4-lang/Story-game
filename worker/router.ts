@@ -60,6 +60,12 @@ import type { Env } from "./env";
 import { notifyRoom, startRoomCountdown } from "./notify";
 import { publicCard, publicStage, publicStory } from "./dto";
 import { DbError, toDbError } from "./supabase";
+import {
+  createWithRoomCodeRetries,
+  hashRoomPassword,
+  RoomCodeCollisionError,
+  verifyRoomPassword,
+} from "./roomSecurity";
 
 export type Context = {
   db: Db;
@@ -280,8 +286,6 @@ async function sha256(value: string) {
     .map(byte => byte.toString(16).padStart(2, "0"))
     .join("");
 }
-
-const makeRoomCode = () => Math.random().toString(36).slice(2, 8).toUpperCase();
 
 // ---------------------------------------------------------------------------
 // Router
@@ -950,37 +954,47 @@ export const appRouter = router({
         if (workspace.story.status !== "published") {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Only published stories can be used for a room" });
         }
-        const code = makeRoomCode();
-        const id = await createRoom(
-          ctx.db,
-          {
-            code,
-            name: input.name,
-            description: nullableText(input.description),
-            storyId: input.storyId,
-            hostId: ctx.user.id,
-            passwordHash: input.password ? await sha256(input.password) : null,
-            teamCount: input.teamCount,
-            playersPerTeam: input.playersPerTeam,
-            countdownSeconds: input.countdownSeconds,
-            correctPoints: input.correctPoints,
-            wrongPenalty: input.wrongPenalty,
-            completionBonus: input.completionBonus,
-          },
-          Array.from({ length: input.teamCount }, (_, index) => ({
-            name: TEAM_NAMES[index],
-            color: TEAM_COLORS[index],
-            maxPlayers: input.playersPerTeam,
-          }))
-        );
+        const passwordHash = input.password ? await hashRoomPassword(input.password) : null;
+        let created: { code: string; value: number };
+        try {
+          created = await createWithRoomCodeRetries(code =>
+            createRoom(
+              ctx.db,
+              {
+                code,
+                name: input.name,
+                description: nullableText(input.description),
+                storyId: input.storyId,
+                hostId: ctx.user.id,
+                passwordHash,
+                teamCount: input.teamCount,
+                playersPerTeam: input.playersPerTeam,
+                countdownSeconds: input.countdownSeconds,
+                correctPoints: input.correctPoints,
+                wrongPenalty: input.wrongPenalty,
+                completionBonus: input.completionBonus,
+              },
+              Array.from({ length: input.teamCount }, (_, index) => ({
+                name: TEAM_NAMES[index],
+                color: TEAM_COLORS[index],
+                maxPlayers: input.playersPerTeam,
+              }))
+            )
+          );
+        } catch (error) {
+          if (error instanceof RoomCodeCollisionError) {
+            throw new TRPCError({ code: "CONFLICT", message: "Could not allocate a unique room code; please try again" });
+          }
+          throw error;
+        }
         await recordAuditEvent(ctx.db, {
           actorId: ctx.user.id,
           action: "room.created",
           entityType: "room",
-          entityId: String(id),
+          entityId: String(created.value),
           metadata: { storyId: input.storyId },
         });
-        return { id, code };
+        return { id: created.value, code: created.code };
       } catch (error) {
         return fail(error);
       }
@@ -1022,19 +1036,59 @@ export const appRouter = router({
       )
       .mutation(async ({ ctx, input }) => {
         try {
-          const result = await rpc<{
-            playerId: number;
-            roomCode: string;
-            teamId: number | null;
-            rejoined: boolean;
-          }>(ctx.db, "sq_join_room", {
-            p_code: input.code,
-            p_guest_session_hash: await sha256(input.guestSession),
-            p_display_name: input.displayName,
-            p_password_hash: input.password ? await sha256(input.password) : null,
-            p_team_id: input.teamId ?? null,
-          });
-          return { playerId: Number(result.playerId), roomCode: result.roomCode, teamId: result.teamId };
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            const room = await getRoomByCode(ctx.db, input.code);
+            if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+            const storedHash = room.password_hash;
+            const verification = storedHash
+              ? await verifyRoomPassword(input.password ?? "", storedHash)
+              : { valid: true, needsUpgrade: false };
+            if (!verification.valid) {
+              throw new TRPCError({ code: "FORBIDDEN", message: "Incorrect room password" });
+            }
+
+            // Generate the replacement before joining, but persist it only after
+            // the SQL transaction validates the original stored value. This keeps
+            // the existing sq_join_room contract and makes upgrades race-safe.
+            const upgradedHash =
+              storedHash && verification.needsUpgrade ? await hashRoomPassword(input.password ?? "") : null;
+            let result: { playerId: number; roomCode: string; teamId: number | null; rejoined: boolean };
+            try {
+              result = await rpc(ctx.db, "sq_join_room", {
+                p_code: input.code,
+                p_guest_session_hash: await sha256(input.guestSession),
+                p_display_name: input.displayName,
+                // SQL compares this only to the value currently stored; the
+                // plaintext password has already been checked by the Worker.
+                p_password_hash: storedHash,
+                p_team_id: input.teamId ?? null,
+              });
+            } catch (error) {
+              // If another request upgraded the legacy hash while this request
+              // waited on the SQL row lock, re-read and verify the new format.
+              if (
+                attempt === 0 &&
+                error instanceof TRPCError &&
+                error.code === "FORBIDDEN" &&
+                error.message === "Incorrect room password"
+              ) {
+                continue;
+              }
+              throw error;
+            }
+
+            if (storedHash && upgradedHash) {
+              // Failure to persist the best-effort migration does not undo a
+              // completed join; legacy verification remains safe and functional.
+              await ctx.db
+                .from("game_rooms")
+                .update({ password_hash: upgradedHash })
+                .eq("id", room.id)
+                .eq("password_hash", storedHash);
+            }
+            return { playerId: Number(result.playerId), roomCode: result.roomCode, teamId: result.teamId };
+          }
+          throw new TRPCError({ code: "CONFLICT", message: "Room credentials changed; please retry joining" });
         } catch (error) {
           return fail(error);
         }

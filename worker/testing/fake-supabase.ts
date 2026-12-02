@@ -30,6 +30,7 @@ class Builder {
   private orderBy: { column: string; ascending: boolean } | null = null;
   private rowLimit: number | null = null;
   private deleteMode = false;
+  private updatePatch: Row | null = null;
 
   constructor(
     private readonly table: string,
@@ -71,8 +72,8 @@ class Builder {
   }
 
   update(patch: Row) {
-    const updated = this.matching().map(row => Object.assign(row, patch));
-    return new Resolved(updated);
+    this.updatePatch = patch;
+    return this;
   }
 
   delete() {
@@ -124,6 +125,8 @@ class Builder {
     this.inFilters = [...other.inFilters];
     this.orderBy = other.orderBy;
     this.rowLimit = other.rowLimit;
+    this.deleteMode = other.deleteMode;
+    this.updatePatch = other.updatePatch;
     return this;
   }
 
@@ -141,6 +144,9 @@ class Builder {
   }
 
   private resolve(): Row[] {
+    if (this.updatePatch) {
+      return this.matching().map(row => Object.assign(row, this.updatePatch));
+    }
     if (this.deleteMode) {
       const doomed = new Set(this.matching());
       this.tables[this.table] = this.rows.filter(row => !doomed.has(row));
@@ -172,22 +178,6 @@ class Builder {
       }
     }
     return copy;
-  }
-}
-
-class Resolved {
-  constructor(private readonly data: Row[]) {}
-  eq() {
-    return this;
-  }
-  select() {
-    return this;
-  }
-  then<TResult1 = unknown, TResult2 = never>(
-    onfulfilled?: ((value: { data: Row[]; error: null }) => TResult1 | PromiseLike<TResult1>) | null,
-    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
-  ): Promise<TResult1 | TResult2> {
-    return Promise.resolve({ data: this.data, error: null as null }).then(onfulfilled, onrejected);
   }
 }
 

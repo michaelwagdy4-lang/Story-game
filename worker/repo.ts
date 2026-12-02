@@ -17,7 +17,8 @@ import {
   type StageRow,
   type StoryRow,
 } from "./dto";
-import { unwrap } from "./supabase";
+import { DbError, unwrap } from "./supabase";
+import { RoomCodeCollisionError } from "./roomSecurity";
 
 export type Db = SupabaseClient;
 
@@ -532,28 +533,34 @@ export async function createRoom(
   input: RoomCreateInput,
   teams: { name: string; color: string; maxPlayers: number }[]
 ) {
-  const room = await unwrap<{ id: number }>(
-    db
-      .from("game_rooms")
-      .insert({
-        code: input.code,
-        name: input.name,
-        description: input.description,
-        story_id: input.storyId,
-        host_id: input.hostId,
-        password_hash: input.passwordHash,
-        status: "open",
-        max_players: input.teamCount * input.playersPerTeam,
-        team_count: input.teamCount,
-        players_per_team: input.playersPerTeam,
-        countdown_seconds: input.countdownSeconds,
-        correct_points: input.correctPoints,
-        wrong_penalty: input.wrongPenalty,
-        completion_bonus: input.completionBonus,
-      })
-      .select("id")
-      .single()
-  );
+  let room: { id: number };
+  try {
+    room = await unwrap<{ id: number }>(
+      db
+        .from("game_rooms")
+        .insert({
+          code: input.code,
+          name: input.name,
+          description: input.description,
+          story_id: input.storyId,
+          host_id: input.hostId,
+          password_hash: input.passwordHash,
+          status: "open",
+          max_players: input.teamCount * input.playersPerTeam,
+          team_count: input.teamCount,
+          players_per_team: input.playersPerTeam,
+          countdown_seconds: input.countdownSeconds,
+          correct_points: input.correctPoints,
+          wrong_penalty: input.wrongPenalty,
+          completion_bonus: input.completionBonus,
+        })
+        .select("id")
+        .single()
+    );
+  } catch (error) {
+    if (error instanceof DbError && error.code === "23505") throw new RoomCodeCollisionError();
+    throw error;
+  }
 
   const { error } = await db.from("room_teams").insert(
     teams.map(team => ({
