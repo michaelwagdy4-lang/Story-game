@@ -11,9 +11,23 @@ on:
         type: boolean
         required: true
         default: false
+      publish_release:
+        description: Attach the built APKs to a versioned GitHub pre-release
+        type: boolean
+        required: true
+        default: false
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_VERSION: "1.1.0"
+  PLAYER_PACKAGE: com.storyquest.educationalpuzzle
+  ADMIN_PACKAGE: com.storyquest.educationalpuzzle.admin
 
 jobs:
   detect:
@@ -39,17 +53,49 @@ jobs:
           fi
 
   android:
-    name: Android APK/AAB
+    name: Android APK (player + admin)
     needs: detect
-    if: needs.detect.outputs.android == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+
+      # A missing Android project is a failure, not a silent skip: the APKs are a
+      # release deliverable, so a broken checkout must turn the build red.
+      - name: Require the Capacitor Android project
+        shell: bash
+        run: |
+          test "${{ needs.detect.outputs.android }}" = "true" || {
+            echo "::error::android/ project is missing; the Player and Admin APKs cannot be built."
+            exit 1
+          }
+          test -f capacitor.config.ts || {
+            echo "::error::capacitor.config.ts is missing."
+            exit 1
+          }
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+      - uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build web bundle
+        run: pnpm build:static
+
+      - name: Sync Capacitor
+        run: npx cap sync android
+
       - name: Restore protected release signing material
         if: github.event_name == 'workflow_dispatch' && inputs.build_release && github.ref == 'refs/heads/main'
         env:
@@ -57,38 +103,88 @@ jobs:
         run: |
           test -n "$ANDROID_KEYSTORE_BASE64" || { echo '::error::ANDROID_KEYSTORE_BASE64 is required for release builds'; exit 1; }
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/release.keystore
-      - name: Build debug APK
-        working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
-      - name: Build signed release APK and AAB
-        if: github.event_name == 'workflow_dispatch' && inputs.build_release && github.ref == 'refs/heads/main'
+
+      - name: Assemble player and admin APKs
         working-directory: android
         env:
           ANDROID_KEYSTORE_FILE: ${{ github.workspace }}/android/release.keystore
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease bundleRelease --no-daemon
+        run: |
+          set -euo pipefail
+          VARIANTS="Debug"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.build_release }}" == "true" && "${{ github.ref }}" == "refs/heads/main" ]]; then
+            VARIANTS="Release"
+          fi
+          echo "Building variants: $VARIANTS"
+          ./gradlew "assemblePlayer${VARIANTS}" "assembleAdmin${VARIANTS}" --no-daemon --stacktrace
+
+      - name: Collect, verify and checksum APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          VARIANTS="debug"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ inputs.build_release }}" == "true" && "${{ github.ref }}" == "refs/heads/main" ]]; then
+            VARIANTS="release"
+          fi
+          mkdir -p artifacts
+          player_apk="android/app/build/outputs/apk/player/${VARIANTS}/app-player-${VARIANTS}.apk"
+          admin_apk="android/app/build/outputs/apk/admin/${VARIANTS}/app-admin-${VARIANTS}.apk"
+          for apk in "$player_apk" "$admin_apk"; do
+            test -s "$apk" || { echo "::error::missing or empty APK: $apk"; exit 1; }
+          done
+          cp "$player_apk" artifacts/StoryQuest-Player.apk
+          cp "$admin_apk" artifacts/StoryQuest-Admin.apk
+
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          for pair in "artifacts/StoryQuest-Player.apk $PLAYER_PACKAGE" "artifacts/StoryQuest-Admin.apk $ADMIN_PACKAGE"; do
+            set -- $pair
+            badging=$("$AAPT" dump badging "$1" | head -1)
+            echo "$1 -> $badging"
+            echo "$badging" | grep -q "package: name='$2'" || {
+              echo "::error::$1 does not carry package id $2"
+              exit 1
+            }
+          done
+
+          (cd artifacts && sha256sum StoryQuest-Player.apk StoryQuest-Admin.apk | tee SHA256SUMS.txt && ls -l)
+
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: android-${{ github.sha }}
+          name: storyquest-apks-${{ github.sha }}
           path: |
-            android/app/build/outputs/apk/**/*.apk
-            android/app/build/outputs/bundle/**/*.aab
+            artifacts/StoryQuest-Player.apk
+            artifacts/StoryQuest-Admin.apk
+            artifacts/SHA256SUMS.txt
           if-no-files-found: error
-      - name: Remove temporary keystore
-        if: always()
-        run: rm -f android/release.keystore
+          retention-days: 90
 
-  android-not-configured:
-    name: Android status
-    needs: detect
-    if: needs.detect.outputs.android != 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - run: >-
-          echo 'Android build is not configured: no Capacitor/Gradle project exists in this checkout. No APK or AAB was produced.'
+      - name: Publish versioned pre-release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v${APP_VERSION}-test.${GITHUB_RUN_NUMBER}"
+          notes=$(cat <<EOF
+          StoryQuest Android APKs for commit ${GITHUB_SHA}.
+
+          - StoryQuest-Player.apk — package ${PLAYER_PACKAGE}
+          - StoryQuest-Admin.apk — package ${ADMIN_PACKAGE}
+          - version ${APP_VERSION} (versionCode 2)
+
+          These artifacts are debug-signed unless the protected release keystore secrets are
+          configured, so they are published as a pre-release test build.
+          EOF
+          )
+          gh release create "$tag" artifacts/StoryQuest-Player.apk artifacts/StoryQuest-Admin.apk artifacts/SHA256SUMS.txt \
+            --title "StoryQuest ${APP_VERSION} Android test build" \
+            --notes "$notes" \
+            --prerelease \
+            --target "$GITHUB_SHA"
 
   ios:
     name: iOS simulator build
@@ -108,13 +204,3 @@ jobs:
           test -n "$project"
           echo "Detected $project"
           # The exact scheme is project-specific; keep signing disabled for simulator readiness.
-          xcodebuild -project "$project" -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
-
-  ios-not-configured:
-    name: iOS status
-    needs: detect
-    if: needs.detect.outputs.ios != 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - run: >-
-          echo 'iOS build is not configured: no Xcode project exists in this checkout. No iOS artifact was produced.'

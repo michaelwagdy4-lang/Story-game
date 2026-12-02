@@ -14,6 +14,8 @@ export default tseslint.config(
       "archive/**",
       "client/public/**",
       "coverage/**",
+      // Generated Capacitor shell: Gradle/Java plus the copied web bundle.
+      "android/**",
     ],
   },
   js.configs.recommended,

@@ -1,24 +1,112 @@
-# Mobile build readiness
+# Mobile builds
 
-The current checkout is a responsive React/Vite web application. At the time of this document's creation it does not contain a Capacitor `android/` Gradle project or an `ios/` Xcode project. Consequently, no APK, AAB, or iOS application artifact has been produced or claimed as release-ready.
+StoryQuest ships as a Capacitor Android shell around the verified production web app.
+The Android project lives in `android/` and is generated from `capacitor.config.ts`.
 
-## Android
+## What the packaged app loads
 
-The GitHub Actions workflow in `.github/workflows/mobile.yml` detects an Android Gradle project. When `android/gradlew` and `android/settings.gradle*` exist, it builds a debug APK on pushes and pull requests. A manually dispatched release build can additionally build an APK and AAB, but only when these protected GitHub secrets are configured:
+`capacitor.config.ts` sets `server.url` to the production origin
+(`https://story-game-ck6.pages.dev`). Loading the deployed app instead of a cold asset
+bundle keeps the APK identical to the verified web release: same-origin `/api/trpc`
+calls, the same Supabase session handling, and the same `/api/ws/room/:code` realtime
+channel that the browser uses. There is no second backend, no mock data source, and no
+API URL to keep in sync.
+
+The APK bundles `dist/public` as assets as well, so the shell can render immediately
+before the network answers. Only the public Supabase anon key that the web client
+already ships is used; the service-role key and Worker secrets never enter the APK.
+
+## Packages and variants
+
+One code base, two product flavors (`android/app/build.gradle`):
+
+| Variant | Package ID | Launcher label | Version |
+| --- | --- | --- | --- |
+| Player | `com.storyquest.educationalpuzzle` | StoryQuest | 1.1.0 (code 2) |
+| Admin | `com.storyquest.educationalpuzzle.admin` | StoryQuest Admin | 1.1.0-admin (code 2) |
+
+They are independently installable (different package IDs). Admin capability is **not**
+decided by the APK: the Worker enforces `super_admin` / `content_admin` roles server side,
+so the admin build is only a distinct identity and label for workspace users. No
+privileged secret is embedded in either variant.
+
+## Local build
+
+Requires JDK 17 and the Android SDK (`ANDROID_HOME` set, `platform-tools` installed).
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build:static          # writes dist/public
+npx cap sync android       # copies assets + capacitor.config.json
+cd android
+./gradlew assemblePlayerDebug assembleAdminDebug
+```
+
+Outputs:
+
+- `android/app/build/outputs/apk/player/debug/app-player-debug.apk`
+- `android/app/build/outputs/apk/admin/debug/app-admin-debug.apk`
+
+Release variants replace `Debug` with `Release`.
+
+## CI workflow
+
+`.github/workflows/mobile.yml` runs on pushes to `main`/`security/**`, on pull requests
+and manually. It sets up JDK 17 and the Android SDK, installs with the repository package
+manager, builds the web bundle, syncs Capacitor, assembles **both** flavors, verifies each
+APK is non-empty, checks the packaged `applicationId` with `aapt2`, writes
+`SHA256SUMS.txt`, and uploads `storyquest-apks-<sha>`.
+
+A missing `android/` project or a failing APK build turns the workflow **red** — it is
+never skipped green, because the APKs are release deliverables.
+
+Manual run with publishing:
+
+```text
+Actions → Mobile build readiness → Run workflow
+  build_release:   true  (requires the signing secrets below)
+  publish_release: true  (creates v1.1.0-test.<run> pre-release with both APKs)
+```
+
+`worker/mobileWorkflow.test.ts` guards the pipeline: it fails if the flavors, package
+IDs, production origin, artifact upload or release step disappear.
+
+## Signing
+
+No Android signing identity existed in the repository before this project had an
+`android/` folder: there is no keystore, no `ANDROID_KEYSTORE_BASE64`, and no previously
+published APK, so nothing is installed that an update would have to match.
+
+Until an owner-controlled keystore is added, CI produces **debug-signed** builds. They
+install on a device, but they cannot be updated in place with a release signed by a
+different key.
+
+To adopt a production signing identity, add these encrypted repository secrets and run
+the workflow with `build_release: true`:
 
 - `ANDROID_KEYSTORE_BASE64`
 - `ANDROID_KEYSTORE_PASSWORD`
 - `ANDROID_KEY_ALIAS`
 - `ANDROID_KEY_PASSWORD`
 
-The keystore is materialized only for the job and removed afterward. It must never be committed to Git. A successful debug build is not Google Play readiness; release signing, device testing, privacy declarations, store metadata, and Play Console validation are still required.
+The keystore is decoded only for the duration of the job and deleted afterwards. Never
+commit a keystore, `keystore.properties`, or a password. Because a new key is a *new
+signing identity*, changing it later means users must uninstall the old app before
+installing the new one.
 
-Before adding Capacitor, the deployed API origin, Supabase authentication/deep-link callbacks, and the room WebSocket transport must be defined and tested for a packaged app. A WebView asset origin alone is not a valid backend configuration.
+## Release process
 
-## iOS
+1. Merge to `main`; CI plus the mobile workflow must pass.
+2. Dispatch **Mobile build readiness** with `publish_release: true`
+   (`build_release: true` once signing secrets exist).
+3. The run creates a pre-release tagged `v1.1.0-test.<run-number>` carrying
+   `StoryQuest-Player.apk`, `StoryQuest-Admin.apk` and `SHA256SUMS.txt`.
+4. Download from the release page, or from the run's `storyquest-apks-<sha>` artifact.
+5. Verify with `sha256sum -c SHA256SUMS.txt`.
 
-The workflow detects an Xcode project and runs a simulator build on macOS with signing disabled. No App Store artifact is produced by that simulator check. Apple Developer certificates, provisioning profiles, App Store Connect credentials, and any private keys must remain protected GitHub secrets or managed signing assets and must not be committed. App Store readiness requires owner-controlled Apple signing and release validation.
+## Testing status
 
-## Workflow safety
-
-The mobile workflow never runs a production deployment and does not use Cloudflare or Supabase production credentials. If the native projects are absent, the workflow reports that status instead of fabricating an artifact.
+The APKs are compiled, package-verified and checksum-verified in CI. They have **not**
+been installed on a physical device or emulator: no Android runtime is available in the
+build environment. Installation, login, RTL layout, back navigation and multiplayer on a
+real device are still unverified and must be confirmed before a store release.

@@ -1,0 +1,63 @@
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const MOBILE_WORKFLOW = resolve(ROOT, ".github/workflows/mobile.yml");
+const WORKER_WORKFLOW = resolve(ROOT, ".github/workflows/deploy-worker.yml");
+const APP_GRADLE = resolve(ROOT, "android/app/build.gradle");
+const CAP_CONFIG = resolve(ROOT, "capacitor.config.ts");
+
+const PLAYER_PACKAGE = "com.storyquest.educationalpuzzle";
+const ADMIN_PACKAGE = "com.storyquest.educationalpuzzle.admin";
+const PRODUCTION_URL = "https://story-game-ck6.pages.dev";
+
+describe("StoryQuest Android release pipeline", () => {
+  it("builds both flavored APKs and treats a missing Android project as a failure", async () => {
+    const workflow = await readFile(MOBILE_WORKFLOW, "utf8");
+
+    expect(workflow).toContain("assemblePlayer${VARIANTS}");
+    expect(workflow).toContain("assembleAdmin${VARIANTS}");
+    expect(workflow).toContain("storyquest-apks-${{ github.sha }}");
+    expect(workflow).toContain("if-no-files-found: error");
+    // A missing project must not produce a green run.
+    expect(workflow).toContain("android/ project is missing");
+    expect(workflow).toMatch(/exit 1/);
+    expect(workflow).not.toContain("Android build is not configured");
+    // Manual publishing of a versioned pre-release.
+    expect(workflow).toContain("gh release create");
+    expect(workflow).toContain("workflow_dispatch");
+    expect(workflow).toContain("branches: [main, \"security/**\"]");
+  });
+
+  it("declares two independently installable flavors with distinct package ids", async () => {
+    const gradle = await readFile(APP_GRADLE, "utf8");
+
+    expect(gradle).toContain(`applicationId "${PLAYER_PACKAGE}"`);
+    expect(gradle).toContain(`applicationId "${ADMIN_PACKAGE}"`);
+    expect(gradle).toContain('productFlavors {');
+    expect(gradle).toContain('flavorDimensions "variant"');
+    expect(gradle).toContain('resValue "string", "app_name", "StoryQuest"');
+    expect(gradle).toContain('resValue "string", "app_name", "StoryQuest Admin"');
+  });
+
+  it("keeps the packaged app pointed at the verified production origin", async () => {
+    const config = await readFile(CAP_CONFIG, "utf8");
+
+    expect(config).toContain(PRODUCTION_URL);
+    expect(config).toContain("webDir: \"dist/public\"");
+    // No privileged credentials may be embedded in the shell.
+    expect(config).not.toMatch(/service_role/i);
+    expect(config).not.toMatch(/SUPABASE_SERVICE_ROLE_KEY/);
+  });
+
+  it("deploys the Worker with Wrangler from the verified configuration", async () => {
+    const workflow = await readFile(WORKER_WORKFLOW, "utf8");
+
+    expect(workflow).toContain("pnpm worker:deploy");
+    expect(workflow).toContain("CLOUDFLARE_API_TOKEN");
+    expect(workflow).toContain("supabase-connected");
+    expect(workflow).toContain("workflow_dispatch");
+  });
+});
