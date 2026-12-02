@@ -2,15 +2,30 @@
 //
 // The SPA always calls /api/trpc and /api/health on its own origin, so the
 // Express/tRPC API can live on any Node host while cookies stay first-party.
-// Requires API_ORIGIN (Pages project variable), e.g. https://api.example.com.
-//
-// Configured but not executed in this environment: verify it on a preview
-// deployment before publishing (see DEPLOYMENT_PLAN.md).
+// Prefers API_ORIGIN (Pages project variable), e.g. https://api.example.com.
+// The public Worker fallback keeps the connected production Pages project
+// usable when a Pages deployment was created before its environment variable
+// was propagated. Replace the fallback if the Worker or Pages project is
+// renamed; API_ORIGIN still wins whenever it is available.
 
 type PagesContext = {
   request: Request;
   env: { API_ORIGIN?: string };
 };
+
+const DEFAULT_API_ORIGIN = "https://storyquest.michaelwagdy4.workers.dev";
+const PAGES_HOST_SUFFIX = "story-game-ck6.pages.dev";
+
+function resolveApiOrigin(context: PagesContext): string {
+  const configured = context.env.API_ORIGIN?.trim();
+  if (configured) return configured;
+
+  const hostname = new URL(context.request.url).hostname;
+  if (hostname === PAGES_HOST_SUFFIX || hostname.endsWith(`.${PAGES_HOST_SUFFIX}`)) {
+    return DEFAULT_API_ORIGIN;
+  }
+  return "";
+}
 
 const SECURITY_HEADERS: Record<string, string> = {
   "x-content-type-options": "nosniff",
@@ -19,7 +34,7 @@ const SECURITY_HEADERS: Record<string, string> = {
 };
 
 export const onRequest = async (context: PagesContext): Promise<Response> => {
-  const origin = context.env.API_ORIGIN?.trim();
+  const origin = resolveApiOrigin(context);
   if (!origin) {
     return new Response(
       JSON.stringify({ error: "API_ORIGIN is not configured for this Pages project" }),
