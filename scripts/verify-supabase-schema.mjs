@@ -168,12 +168,30 @@ try {
     "truncate table public.cards",
     "permission denied"
   );
+  await db.exec("reset role");
+
+  // Live Supabase defaults leave service_role with TRUNCATE/REFERENCES/TRIGGER
+  // and no data privilege at all. Re-apply the grant migration over that shape
+  // and prove it converges on data privileges only.
+  await db.exec("grant all privileges on all tables in schema public to service_role");
+  await db.exec(
+    await readFile(path.join(migrationsDir, "20261130150000_storyquest_service_role_grants.sql"), "utf8")
+  );
+  await db.exec("set role service_role");
+  await expectRejected(
+    db,
+    "re-applying the grant migration revokes a blanket TRUNCATE privilege",
+    "truncate table public.cards",
+    "permission denied"
+  );
   await expectRejected(
     db,
     "service_role does not own the tables",
     "drop table public.cards",
     "must be owner"
   );
+  await db.query("select * from public.cards limit 1");
+  passes.push("service_role still reads the tables after the revoke");
   await db.exec("reset role");
 
   // --- fixtures -----------------------------------------------------------
