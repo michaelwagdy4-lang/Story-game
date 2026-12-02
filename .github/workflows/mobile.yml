@@ -105,8 +105,26 @@ jobs:
             exit 1
           fi
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
-          ls "$sdk/build-tools" | sort -V | tail -1
-          ls "$sdk/platforms" | sort -V | tail -1
+          echo "installed platforms:"; ls "$sdk/platforms" || true
+          echo "installed build-tools:"; ls "$sdk/build-tools" || true
+
+      # The image may not ship the exact compileSdk the project pins, and Gradle's
+      # auto-download needs accepted licenses, so install the toolchain explicitly.
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager=""
+          for candidate in "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_HOME/cmdline-tools/bin/sdkmanager" "$ANDROID_HOME/tools/bin/sdkmanager"; do
+            if [ -x "$candidate" ]; then sdkmanager="$candidate"; break; fi
+          done
+          if [ -z "$sdkmanager" ]; then
+            echo "::error::sdkmanager not found in the Android SDK"
+            exit 1
+          fi
+          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$sdkmanager" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          ls "$ANDROID_HOME/platforms"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -139,7 +157,13 @@ jobs:
             VARIANTS="Release"
           fi
           echo "Building variants: $VARIANTS"
-          ./gradlew "assemblePlayer${VARIANTS}" "assembleAdmin${VARIANTS}" --no-daemon --stacktrace
+          set -o pipefail
+          if ! ./gradlew "assemblePlayer${VARIANTS}" "assembleAdmin${VARIANTS}" --no-daemon --stacktrace 2>&1 | tee gradle-build.log; then
+            echo "::group::Gradle error summary"
+            grep -nE "FAILURE|What went wrong|> Task .* FAILED|error:|Caused by" gradle-build.log | head -80 || true
+            echo "::endgroup::"
+            exit 1
+          fi
 
       - name: Collect, verify and checksum APKs
         shell: bash
