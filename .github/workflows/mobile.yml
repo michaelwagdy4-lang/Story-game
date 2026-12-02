@@ -2,7 +2,7 @@ name: Mobile build readiness
 
 on:
   push:
-    branches: [main, 'security/**']
+    branches: [main, "security/**"]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -32,7 +32,7 @@ jobs:
           else
             echo "android=false" >> "$GITHUB_OUTPUT"
           fi
-          if [[ -d ios && -n "$(find ios -maxdepth 2 -name '*.xcodeproj' -o -name '*.xcworkspace' -print -quit)" ]]; then
+          if [[ -d ios && -n "$(find ios -maxdepth 2 \( -name '*.xcodeproj' -o -name '*.xcworkspace' \) -print -quit)" ]]; then
             echo "ios=true" >> "$GITHUB_OUTPUT"
           else
             echo "ios=false" >> "$GITHUB_OUTPUT"
@@ -49,7 +49,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
       - name: Restore protected release signing material
         if: github.event_name == 'workflow_dispatch' && inputs.build_release
         env:
@@ -87,7 +87,8 @@ jobs:
     if: needs.detect.outputs.android != 'true'
     runs-on: ubuntu-latest
     steps:
-      - run: echo 'Android build is not configured: no Capacitor/Gradle project exists in this checkout. No APK or AAB was produced.'
+      - run: >-
+          echo 'Android build is not configured: no Capacitor/Gradle project exists in this checkout. No APK or AAB was produced.'
 
   ios:
     name: iOS simulator build
@@ -115,4 +116,5 @@ jobs:
     if: needs.detect.outputs.ios != 'true'
     runs-on: ubuntu-latest
     steps:
-      - run: echo 'iOS build is not configured: no Xcode project exists in this checkout. No iOS artifact was produced.'
+      - run: >-
+          echo 'iOS build is not configured: no Xcode project exists in this checkout. No iOS artifact was produced.'
