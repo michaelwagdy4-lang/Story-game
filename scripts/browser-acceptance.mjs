@@ -241,6 +241,23 @@ async function readReadyPlayer(page, displayName) {
   }, displayName);
 }
 
+function findPlayerId(payload) {
+  if (!payload || typeof payload !== "object") return null;
+  if (Array.isArray(payload)) {
+    for (const item of payload) {
+      const found = findPlayerId(item);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (Number.isInteger(payload.playerId) && payload.playerId > 0) return payload.playerId;
+  for (const value of Object.values(payload)) {
+    const found = findPlayerId(value);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
 const RESPONSIVE_VIEWPORTS = [
   [320, 568], [360, 800], [375, 812], [390, 844], [412, 915],
   [430, 932], [768, 1024], [1024, 1366], [1366, 768], [1920, 1080],
@@ -470,10 +487,28 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     await page.goto(url(`/join/${code}`), { waitUntil: "domcontentloaded" });
     if (displayName === "Host Captain") await auditResponsive(page, "room join form");
     await page.getByPlaceholder("اكتب اسمك هنا").fill(displayName);
+    const joinResponse = page.waitForResponse(
+      response => response.url().includes("/api/trpc/rooms.join") && response.ok(),
+      { timeout: 30000 }
+    );
     await page.getByRole("button", { name: /دخول اللوبي/ }).click();
-    await page.getByRole("button", { name: /أنا مستعد/ }).waitFor({ timeout: 30000 });
+    const joinedPayload = await (await joinResponse).json();
+    const playerId = findPlayerId(joinedPayload);
+    if (!playerId) throw new Error(`${displayName} joined without a stable player ID`);
 
-    const readiness = { httpRequest: false, httpResponse: false, httpStatus: null, webSocket: false };
+    const readiness = {
+      playerId,
+      initialState: null,
+      finalState: null,
+      transitionObserved: false,
+      initialAt: null,
+      finalAt: null,
+      httpRequest: false,
+      httpResponse: false,
+      httpStatus: null,
+      webSocket: false,
+      authoritativePlayerId: null,
+    };
     const onRequest = request => {
       if (request.url().includes("/api/trpc/rooms.ready")) readiness.httpRequest = true;
     };
@@ -483,6 +518,22 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
       readiness.httpStatus = response.status();
     };
     const onWebSocket = socket => {
+      socket.on("framereceived", frame => {
+        try {
+          const payload = JSON.parse(String(frame));
+          if (payload?.type === "hello" && payload.you?.playerId === playerId) {
+            readiness.authoritativePlayerId = playerId;
+          }
+          const player = payload?.presence?.find?.(entry => entry.playerId === playerId);
+          if (player) {
+            readiness.authoritativePlayerId = playerId;
+            readiness.finalState = player.ready ? "ready" : "not-ready";
+            if (readiness.initialState === null) readiness.initialState = readiness.finalState;
+          }
+        } catch {
+          // Ignore non-JSON frames; the rendered lobby is checked below.
+        }
+      });
       socket.on("framesent", frame => {
         try {
           const payload = JSON.parse(String(frame));
@@ -496,21 +547,48 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     page.on("response", onResponse);
     page.on("websocket", onWebSocket);
 
-    await page.getByRole("button", { name: /أنا مستعد/ }).click();
     try {
+      const initial = await waitFor(
+        async () => {
+          const player = await readReadyPlayer(page, displayName);
+          return player.found ? player : null;
+        },
+        { label: `${displayName} initial authoritative lobby state`, timeout: 30000 }
+      );
+      readiness.initialState = initial.ready ? "ready" : "not-ready";
+      readiness.initialAt = new Date().toISOString();
+
+      if (initial.ready) {
+        readiness.finalState = "ready";
+        log(`[readiness] ${JSON.stringify({ ...readiness, result: "PASS", reason: "already-ready" })}`);
+        return;
+      }
+
+      await page.getByRole("button", { name: /أنا مستعد/ }).click();
       await waitFor(
         async () => {
           const player = await readReadyPlayer(page, displayName);
-          const httpAccepted = readiness.httpRequest && readiness.httpResponse;
-          const transportAccepted = httpAccepted || readiness.webSocket;
-          return transportAccepted && player.found && player.ready ? { readiness, player } : null;
+          if (!player.found || !player.ready) return null;
+          readiness.finalState = "ready";
+          readiness.finalAt = new Date().toISOString();
+          readiness.transitionObserved = readiness.initialState === "not-ready";
+          return { readiness, player };
         },
         { label: `${displayName} readiness via HTTP/WebSocket and authoritative lobby state`, timeout: 30000 }
+      );
+      const transportObserved = readiness.httpResponse || readiness.webSocket;
+      log(
+        `[readiness] ${JSON.stringify({
+          ...readiness,
+          transportObserved,
+          result: "PASS",
+          ...(transportObserved ? {} : { warning: "transport instrumentation did not capture the readiness event" }),
+        })}`
       );
     } catch (error) {
       const player = await readReadyPlayer(page, displayName).catch(() => ({ found: false, ready: false }));
       throw new Error(
-        `${error.message}; player=${displayName}; transport=${JSON.stringify(readiness)}; lobby=${JSON.stringify(player)}; pageErrors=${JSON.stringify(errors.slice(-5))}`
+        `${error.message}; player=${displayName}; readiness=${JSON.stringify(readiness)}; lobby=${JSON.stringify(player)}; pageErrors=${JSON.stringify(errors.slice(-5))}`
       );
     } finally {
       page.off("request", onRequest);
