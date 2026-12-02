@@ -26,6 +26,7 @@
     "browser:accept": "node scripts/browser-acceptance.mjs",
     "content:import": "node scripts/import-story-cards.mjs",
     "cf:preflight": "node scripts/cloudflare-preflight.mjs",
+    "backend:verify": "node scripts/verify-backend-connections.mjs",
     "dev:static": "vite --host 0.0.0.0 --port ${PORT:-3000} --strictPort",
     "build:static": "vite build"
   },

@@ -88,10 +88,17 @@ export async function signIn(email: string, password: string) {
 export async function signUp(email: string, password: string, displayName?: string) {
   const client = await getSupabase();
   if (!client) throw new Error("لم يتم إعداد المصادقة على هذا النشر.");
+  // Without an explicit redirect the confirmation link uses the project's
+  // Site URL, which is unset on a fresh project, so the user lands on
+  // localhost and the account is never confirmed.
+  const emailRedirectTo = `${window.location.origin}/login`;
   const { error, data } = await client.auth.signUp({
     email,
     password,
-    options: { data: { full_name: displayName ?? email.split("@")[0] } },
+    options: {
+      data: { full_name: displayName ?? email.split("@")[0] },
+      emailRedirectTo,
+    },
   });
   if (error) throw error;
   // A project with e-mail confirmation enabled returns a user but no session.

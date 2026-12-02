@@ -142,6 +142,19 @@ try {
   const withoutRls = tables.rows.filter((row) => !row.rls).map((row) => row.name);
   check("RLS enabled on every public table", withoutRls.length === 0, withoutRls.join(", "));
 
+  // The trusted Worker path uses service_role with PostgREST. Without explicit
+  // grants it gets "permission denied for table" even though the key is valid.
+  await db.exec("set role service_role");
+  for (const table of ["profiles", "stories", "story_stages", "cards", "card_categories", "game_rooms"]) {
+    try {
+      await db.query(`select * from public.${table} limit 1`);
+      passes.push(`service_role can read ${table}`);
+    } catch (error) {
+      failures.push(`service_role can read ${table} — ${error?.message ?? error}`);
+    }
+  }
+  await db.exec("reset role");
+
   // --- fixtures -----------------------------------------------------------
   const users = await db.query(`
     insert into auth.users (email, raw_user_meta_data) values
