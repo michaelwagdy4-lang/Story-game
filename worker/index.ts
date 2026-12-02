@@ -19,6 +19,13 @@ import { assertConfigured, publicConfig, type Env } from "./env";
 import { appRouter } from "./router";
 import { RoomCoordinator } from "./room";
 import { JoinRateLimiter } from "./joinRateLimit";
+import {
+  healthFailure,
+  isHealthFailure,
+  logHealthFailure,
+  runHealthProbe,
+  type HealthProbe,
+} from "./healthDiagnostics";
 
 export { RoomCoordinator };
 
@@ -71,11 +78,14 @@ function clientKey(request: Request): string {
 
 // ---------------------------------------------------------------------------
 
-async function health(env: Env): Promise<Response> {
+export async function health(
+  env: Env,
+  probe: HealthProbe = () => adminClient(env).from("stories").select("*", { count: "exact", head: true })
+): Promise<Response> {
+  const startedAt = performance.now();
   try {
     assertConfigured(env);
-    const { error } = await adminClient(env).from("stories").select("*", { count: "exact", head: true });
-    if (error) throw error;
+    await runHealthProbe(probe);
     return json({
       status: "ok",
       service: "storyquest-worker",
@@ -85,12 +95,20 @@ async function health(env: Env): Promise<Response> {
       time: new Date().toISOString(),
     });
   } catch (error) {
+    const failure = isHealthFailure(error)
+      ? error
+      : healthFailure(error, "unexpected-application/configuration");
+    try {
+      logHealthFailure(failure, performance.now() - startedAt);
+    } catch {
+      // Diagnostics must never replace or hide the original health failure.
+    }
     return json(
       {
         status: "degraded",
         service: "storyquest-worker",
         database: "unavailable",
-        error: (error as Error)?.message ?? "unknown error",
+        error: "Database health check failed",
       },
       503
     );

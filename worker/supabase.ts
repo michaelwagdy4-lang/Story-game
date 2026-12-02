@@ -6,6 +6,7 @@
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Env } from "./env";
+import { fetchWithFailureTag } from "./healthDiagnostics";
 
 let cached: { url: string; client: SupabaseClient } | null = null;
 
@@ -18,6 +19,7 @@ export function adminClient(env: Env): SupabaseClient {
       detectSessionInUrl: false,
     },
     global: {
+      fetch: fetchWithFailureTag,
       headers: { "x-application-name": "storyquest-worker" },
     },
   });
