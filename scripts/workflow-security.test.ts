@@ -5,10 +5,14 @@ const root = new URL("../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), "utf8");
 
 describe("CI/CD secret boundary", () => {
-  it("keeps Pages preview behind the trusted deployment guard", () => {
+  it("keeps Pages deployment in Actions preview-only", () => {
     const workflow = read(".github/workflows/deploy-cloudflare-pages.yml");
-    expect(workflow).toContain("node scripts/deployment-target-guard.mjs");
-    expect(read("scripts/deployment-target-guard.mjs")).toContain("sourceRef.startsWith(\"refs/heads/security/\")");
+    expect(workflow).toContain("workflow_dispatch:");
+    expect(workflow).toContain("options: [preview]");
+    expect(workflow).toContain("--branch=preview");
+    expect(workflow).not.toContain("push:");
+    expect(workflow).not.toContain("--branch=main");
+    expect(workflow).not.toContain("production:");
   });
 
   it("allows signed mobile artifacts only from main", () => {

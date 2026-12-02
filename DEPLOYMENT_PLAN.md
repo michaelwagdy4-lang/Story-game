@@ -59,7 +59,8 @@ Configuration in the repository:
 - `client/public/_redirects` — SPA fallback `/* /index.html 200`.
 - `client/public/_headers` — security headers and immutable caching for
   `/assets/*`.
-- `.github/workflows/deploy-cloudflare-pages.yml` — manual build and publish.
+- `.github/workflows/deploy-cloudflare-pages.yml` — manual Preview build and
+  publish only; Cloudflare Pages Git integration publishes Production from `main`.
 - `scripts/verify-pages-functions.mjs` — credential-free test of the Pages layer.
 - `scripts/cloudflare-preflight.mjs` — read-only token/account/project/permission
   check.
@@ -97,18 +98,17 @@ TLS and DNS. Those need the account and a deployment.
    or `wrangler pages project create <name>`). CI cannot create it: `wrangler
    pages deploy` needs the project to exist already.
 3. Set the project variable `API_ORIGIN` (Pages → Settings → Environment
-   variables) for **both** Preview and Production. Without it `/api/*` returns
-   503.
-4. Run the deploy workflow with `environment: preview`. It publishes to a branch
-   named `preview`, so a dispatch from `main` cannot write a production
-   deployment.
+   variables) for **both** Preview and Production, unless the separately reviewed
+   API fallback in PR #7 is merged. Without either, `/api/*` returns 503.
+4. Run the GitHub Actions workflow with `environment: preview`. It publishes to
+   a branch named `preview`; this workflow has no Production target.
 5. Open the preview and check: landing page renders, `/api/health` returns
    `{"status":"ok"}`, sign-in round-trips, and the board loads.
 6. Add the custom domain in Pages, then a proxied `CNAME` in Cloudflare DNS.
    SSL/TLS mode must be **Full (strict)**; leave "Always Use HTTPS" on. DNS
    changes need explicit approval.
-7. Only after the preview is verified, run the workflow with
-   `environment: production`.
+7. Production is published by the Cloudflare Pages Git integration when approved
+   changes reach `main`. Do not dispatch GitHub Actions to publish Production.
 
 ### 4.3 Required token permissions
 
@@ -185,9 +185,10 @@ Prepared and verified in SQL, **not yet used by the runtime**:
 `.github/workflows/ci.yml` (on push and pull request): install → lint →
 typecheck → migration check → Supabase schema verification → tests → build.
 
-`.github/workflows/deploy-cloudflare-pages.yml` (manual only): builds and
-publishes to Cloudflare Pages. It never runs automatically, so a production
-deploy always needs a human triggering it. Required repository configuration:
+`.github/workflows/deploy-cloudflare-pages.yml` (manual Preview only): builds and
+publishes to the Preview branch. It cannot target Production. The Cloudflare
+Pages Git integration is the sole configured Production path from `main`.
+Required configuration for this manual Preview workflow:
 
 | Kind | Name | Purpose |
 | --- | --- | --- |
