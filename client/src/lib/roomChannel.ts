@@ -26,6 +26,23 @@ import {
   type ServerEvent,
 } from "@shared/realtime";
 
+// The Pages Function proxy only speaks HTTP, so a WebSocket upgrade to the
+// same origin on *.pages.dev never reaches the Worker and every player stays
+// "offline" (which blocks rooms.start). Talk to the Worker origin directly
+// unless an API origin is configured; same-origin deployments keep working.
+const DEFAULT_REALTIME_ORIGIN = "https://storyquest.michaelwagdy4.workers.dev";
+
+function realtimeOrigin(origin: string) {
+  const configured = (import.meta.env.VITE_API_ORIGIN as string | undefined)?.trim();
+  if (configured) return configured.replace(/\/+$/, "");
+  try {
+    if (/\.pages\.dev$/i.test(new URL(origin).hostname)) return DEFAULT_REALTIME_ORIGIN;
+  } catch {
+    return origin;
+  }
+  return origin;
+}
+
 export type ConnectionStatus = "idle" | "connecting" | "connected" | "reconnecting" | "disconnected" | "replaced";
 
 export type RoomChannel = {
@@ -92,7 +109,12 @@ export function useRoomChannel(options: {
     manualCloseRef.current = false;
     setStatus(current => (current === "connected" ? current : "connecting"));
 
-    const url = roomSocketUrl(window.location.origin, code, playerId, guestSession);
+    const url = roomSocketUrl(
+      realtimeOrigin(window.location.origin),
+      code,
+      playerId,
+      guestSession
+    );
     const socket = new WebSocket(url);
     socketRef.current = socket;
 

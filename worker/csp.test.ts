@@ -7,6 +7,10 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SUPABASE_ORIGIN = "https://zlcshyehpcybkwtxnacm.supabase.co";
+// The Pages proxy cannot carry a WebSocket upgrade, so room presence connects
+// straight to the Worker. Keep those two exact origins allowlisted.
+const REALTIME_ORIGIN = "https://storyquest.michaelwagdy4.workers.dev";
+const REALTIME_WSS_ORIGIN = "wss://storyquest.michaelwagdy4.workers.dev";
 const HEADER_SOURCE = resolve(ROOT, "client/public/_headers");
 const WORKER_CONFIG = resolve(ROOT, "wrangler.worker.jsonc");
 const WORKER_DEPLOY_SCRIPT = resolve(ROOT, "package.json");
@@ -42,19 +46,20 @@ const expectedDirectives: Record<string, string[]> = {
   "style-src": ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
   "font-src": ["'self'", "https://fonts.gstatic.com"],
   "img-src": ["'self'", "data:", "blob:", "https:"],
-  "connect-src": ["'self'", SUPABASE_ORIGIN],
+  "connect-src": ["'self'", SUPABASE_ORIGIN, REALTIME_ORIGIN, REALTIME_WSS_ORIGIN],
   "frame-ancestors": ["'self'"],
   "base-uri": ["'self'"],
   "form-action": ["'self'"],
 };
 
 describe("StoryQuest CSP regression", () => {
-  it("keeps the complete policy and permits only self plus the exact configured Supabase origin for connections", async () => {
+  it("keeps the complete policy and permits only self, Supabase data and the realtime Worker origin for connections", async () => {
     const { directives } = await readPolicy();
 
     expect(Object.fromEntries(directives)).toEqual(expectedDirectives);
     expect(directives.get("connect-src")).toContain("'self'");
     expect(directives.get("connect-src")).toContain(SUPABASE_ORIGIN);
+    expect(directives.get("connect-src")).toContain(REALTIME_WSS_ORIGIN);
     expect(directives.get("connect-src")).not.toContain("https://attacker.example");
     expect(directives.get("connect-src")).not.toContain("*");
     expect(directives.get("connect-src")).not.toContain("https:");
