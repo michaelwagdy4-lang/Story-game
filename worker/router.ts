@@ -66,12 +66,15 @@ import {
   RoomCodeCollisionError,
   verifyRoomPassword,
 } from "./roomSecurity";
+import type { JoinRateLimiter } from "./joinRateLimit";
 
 export type Context = {
   db: Db;
   user: AuthUser | null;
   /** Present on the Worker; omitted by unit tests that build a caller directly. */
   env?: Env;
+  clientIp?: string;
+  joinRateLimiter?: JoinRateLimiter;
 };
 
 /** Room code for a player, used to address the realtime channel. */
@@ -1036,14 +1039,27 @@ export const appRouter = router({
       )
       .mutation(async ({ ctx, input }) => {
         try {
+          const joinKey = `${ctx.clientIp ?? "unknown"}:${input.code.trim().toUpperCase()}`;
+          const limiter = ctx.joinRateLimiter;
+          const admission = limiter?.recordAttempt(joinKey);
+          if (admission && !admission.allowed) {
+            throw new TRPCError({
+              code: "TOO_MANY_REQUESTS",
+              message: `Too many join attempts; retry in ${admission.retryAfterSeconds}s`,
+            });
+          }
           for (let attempt = 0; attempt < 2; attempt += 1) {
             const room = await getRoomByCode(ctx.db, input.code);
-            if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+            if (!room) {
+              limiter?.recordFailure(joinKey);
+              throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+            }
             const storedHash = room.password_hash;
             const verification = storedHash
               ? await verifyRoomPassword(input.password ?? "", storedHash)
               : { valid: true, needsUpgrade: false };
             if (!verification.valid) {
+              limiter?.recordFailure(joinKey);
               throw new TRPCError({ code: "FORBIDDEN", message: "Incorrect room password" });
             }
 
@@ -1086,6 +1102,7 @@ export const appRouter = router({
                 .eq("id", room.id)
                 .eq("password_hash", storedHash);
             }
+            limiter?.reset(joinKey);
             return { playerId: Number(result.playerId), roomCode: result.roomCode, teamId: result.teamId };
           }
           throw new TRPCError({ code: "CONFLICT", message: "Room credentials changed; please retry joining" });

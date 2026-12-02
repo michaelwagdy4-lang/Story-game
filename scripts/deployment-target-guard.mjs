@@ -2,7 +2,9 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export function isAllowedPagesDeployment(environment, sourceRef) {
-  if (environment === "preview") return true;
+  if (environment === "preview") {
+    return sourceRef === "refs/heads/main" || sourceRef.startsWith("refs/heads/security/");
+  }
   return environment === "production" && sourceRef === "refs/heads/main";
 }
 

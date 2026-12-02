@@ -18,6 +18,7 @@ import { adminClient } from "./supabase";
 import { assertConfigured, publicConfig, type Env } from "./env";
 import { appRouter } from "./router";
 import { RoomCoordinator } from "./room";
+import { JoinRateLimiter } from "./joinRateLimit";
 
 export { RoomCoordinator };
 
@@ -44,6 +45,7 @@ function json(body: unknown, status = 200, extra: Record<string, string> = {}): 
 
 type Bucket = { count: number; resetAt: number };
 const buckets = new Map<string, Bucket>();
+const joinRateLimiter = new JoinRateLimiter();
 
 function rateLimit(key: string, limit: number, windowMs: number): { allowed: boolean; retryAfter: number } {
   const now = Date.now();
@@ -161,12 +163,16 @@ export default {
             db: ReturnType<typeof adminClient>;
             user: Awaited<ReturnType<typeof resolveUser>>;
             env: Env;
+            clientIp: string;
+            joinRateLimiter: JoinRateLimiter;
           }> => {
             assertConfigured(env);
             return {
               db: adminClient(env),
               user: await resolveUser(request, env),
               env,
+              clientIp: clientKey(request),
+              joinRateLimiter,
             };
           },
           onError({ error, path }) {

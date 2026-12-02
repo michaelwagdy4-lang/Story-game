@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import { isAllowedPagesDeployment } from "./deployment-target-guard.mjs";
 
 describe("Cloudflare Pages deployment target guard", () => {
-  it("allows preview from feature and security branches", () => {
+  it("allows preview only from trusted main/security branches", () => {
     expect(isAllowedPagesDeployment("preview", "refs/heads/security/room-password-hardening")).toBe(true);
-    expect(isAllowedPagesDeployment("preview", "refs/heads/feature/ui-fix")).toBe(true);
+    expect(isAllowedPagesDeployment("preview", "refs/heads/main")).toBe(true);
+    expect(isAllowedPagesDeployment("preview", "refs/heads/feature/ui-fix")).toBe(false);
+    expect(isAllowedPagesDeployment("preview", "refs/pull/1/merge")).toBe(false);
   });
 
   it("allows production only from main", () => {
