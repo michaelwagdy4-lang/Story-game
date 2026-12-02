@@ -1,43 +1,24 @@
-name: Deploy client to Cloudflare Pages
+name: Deploy client preview to Cloudflare Pages
 
-# Production deploys automatically from main; preview and production can also be dispatched manually.
+# Production is deployed by the Cloudflare Pages Git integration from main.
+# This workflow is intentionally preview-only to avoid duplicate production deploys.
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       environment:
-        description: Pages environment to publish to
+        description: Preview environment only
         type: choice
         required: true
         default: preview
-        options: [preview, production]
-
-concurrency:
-  group: pages-${{ github.event_name == 'push' && 'production' || github.event.inputs.environment }}
-  cancel-in-progress: false
+        options: [preview]
 
 permissions:
   contents: read
   deployments: write
 
 jobs:
-  validate-target:
-    name: Validate deployment target before accessing secrets
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - name: Reject feature-branch Production requests
-        env:
-          DEPLOYMENT_ENVIRONMENT: ${{ github.event_name == 'push' && 'production' || github.event.inputs.environment }}
-          SOURCE_REF: ${{ github.ref }}
-        run: node scripts/deployment-target-guard.mjs
-
   preview:
     name: Build and publish Preview
-    needs: validate-target
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'preview'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -86,64 +67,3 @@ jobs:
             --branch=preview
             --commit-hash=${{ github.sha }}
             --commit-message="preview ${{ github.sha }}"
-
-  production:
-    name: Build and publish Production (main only)
-    needs: validate-target
-    # Defense in depth: both the requested environment AND source ref must match.
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' ||
-      (github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'production'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    environment: MicEnv
-    steps:
-      - uses: actions/checkout@v4
-      - name: Recheck Production guard immediately before build/deploy
-        env:
-          DEPLOYMENT_ENVIRONMENT: production
-          SOURCE_REF: ${{ github.ref }}
-        run: node scripts/deployment-target-guard.mjs
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.18.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Check Production Cloudflare configuration
-        env:
-          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          CF_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
-        run: |
-          missing=""
-          [ -n "$CF_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN(environment secret)"
-          [ -n "$CF_ACCOUNT" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID(environment secret)"
-          [ -n "$CF_PROJECT" ] || missing="$missing CLOUDFLARE_PAGES_PROJECT(environment variable)"
-          if [ -n "$missing" ]; then
-            echo "::error::Missing Production Cloudflare configuration:$missing"
-            exit 1
-          fi
-      - name: Build Production client
-        run: pnpm build
-        env:
-          NODE_ENV: production
-          MANUS_PROJECT_ID: ${{ secrets.MANUS_PROJECT_ID }}
-          MANUS_OAUTH_PORTAL_URL: ${{ secrets.MANUS_OAUTH_PORTAL_URL }}
-          MANUS_API_URL: ${{ secrets.MANUS_API_URL }}
-          MANUS_API_BROWSER_KEY: ${{ secrets.MANUS_API_BROWSER_KEY }}
-      - name: Publish to Production
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: >-
-            pages deploy dist/public
-            --project-name=${{ vars.CLOUDFLARE_PAGES_PROJECT }}
-            --branch=main
-            --commit-hash=${{ github.sha }}
-            --commit-message="production ${{ github.sha }}"

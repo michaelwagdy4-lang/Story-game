@@ -564,6 +564,27 @@ try {
       categories.rows.every(row => row.name_ar && row.name_en)
   );
 
+  await db.exec(`
+    insert into public.card_categories (id, code, name_ar, name_en, color, icon, description, display_order)
+    values
+      (1, 'PRAYER', 'صلاة', 'Prayer', '#8B5CF6', 'hands-praying', 'كروت الصلاة والتواصل مع الله.', 1),
+      (2, 'SITUATION', 'موقف', 'Situation', '#3B82F6', 'compass', 'كروت المواقف والأحداث التي نتأملها.', 2),
+      (3, 'RESPONSE', 'استجابة', 'Response', '#10B981', 'message-circle', 'كروت الاستجابة والقرارات العملية.', 3),
+      (4, 'PRESENT', 'حاضرا', 'Present', '#F59E0B', 'calendar-clock', 'كروت الحاضر والتطبيق اليومي.', 4)
+    on conflict (code) do nothing;
+    select setval(
+      pg_get_serial_sequence('public.card_categories', 'id'),
+      greatest(coalesce((select max(id) from public.card_categories), 1), 1),
+      exists (select 1 from public.card_categories)
+    );
+  `);
+  check(
+    "category seeding is repeatable without overwriting or duplicating rows",
+    (await count(db, "select count(*) from public.card_categories")) === 4
+  );
+  const nextCategoryId = await db.query("select nextval(pg_get_serial_sequence('public.card_categories', 'id')) as id");
+  check("category identity sequence advances beyond seeded ids", Number(nextCategoryId.rows[0].id) > 4);
+
   await expectRejected(
     db,
     "a card without a category is rejected",
