@@ -434,6 +434,12 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     if (!screenshots) return;
     mkdirSync(screenshots, { recursive: true });
     await page.screenshot({ path: path.join(screenshots, name), fullPage: true });
+    // A phone-sized capture of the same state, for design review.
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.screenshot({ path: path.join(screenshots, name.replace(/\.png$/, "-phone.png")) });
+    if (viewport) await page.setViewportSize(viewport);
   };
 
   const categories = await sql("select id, code, name_ar from public.card_categories order by id");
@@ -443,6 +449,9 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   // ---- Host: sign in and create the room from the studio -------------------
   log("host: signing in");
   const host = await openPage(browser, "host", errors);
+  await host.goto(url("/"), { waitUntil: "domcontentloaded" });
+  await host.locator("form").first().waitFor({ timeout: 30000 });
+  await shot(host, "00-landing.png");
   await host.goto(url("/login"), { waitUntil: "domcontentloaded" });
   await auditResponsive(host, "login");
   await host.getByLabel(/البريد الإلكتروني/).fill(HOST_EMAIL);
@@ -487,7 +496,10 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   // ---- Players: host joins the lobby, two guests join and ready up ---------
   const joinRoom = async (page, displayName) => {
     await page.goto(url(`/join/${code}`), { waitUntil: "domcontentloaded" });
-    if (displayName === "Host Captain") await auditResponsive(page, "room join form");
+    if (displayName === "Host Captain") {
+      await auditResponsive(page, "room join form");
+      await shot(page, "19-join-form.png");
+    }
     await page.getByPlaceholder("اكتب اسمك هنا").fill(displayName);
     const joinResponse = page.waitForResponse(
       response => response.url().includes("/api/trpc/rooms.join") && response.ok(),
@@ -609,6 +621,7 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   log("players: guest one joins");
   const guestOne = await openPage(browser, "guest-one", errors);
   await joinRoom(guestOne, "Teal Player");
+  await shot(guestOne, "22-guest-lobby.png");
 
   log("players: guest two joins");
   const guestTwo = await openPage(browser, "guest-two", errors);
@@ -632,10 +645,12 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     await page.locator(".game-main-card").waitFor({ timeout: 30000 });
   }
   log(`all three players are on the board (room ${code})`);
+  await shot(guestOne, "23-guest-board.png");
   await auditResponsive(hostLobby, "game board");
 
   await drawCard(hostLobby);
   await auditResponsive(hostLobby, "question/answer card and puzzle image");
+  await shot(hostLobby, "23-drawn-card.png");
   await returnCard(hostLobby);
 
   const hostTeam = (await readBoard(hostLobby)).team;

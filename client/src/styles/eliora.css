@@ -436,3 +436,100 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
   .studio-topbar .studio-user { display: none; }
 }
 #roles { scroll-margin-top: 24px; }
+
+/* ==========================================================================
+   Game UI kit — avatars, player HUD, star meter, podium, tab bar
+   ========================================================================== */
+.player-avatar { position: relative; display: inline-grid; flex: none; border-radius: 50%; background: var(--eliora-night-2); box-shadow: 0 0 0 2.5px var(--avatar-ring), 0 6px 16px rgba(0, 0, 0, 0.35); }
+.player-avatar svg { display: block; border-radius: 50%; }
+
+/* Player HUD (top bar of the board) */
+.game-hud { gap: 12px; }
+.game-hud__player { display: flex; align-items: center; gap: 10px; min-width: 0; margin-inline-end: auto; }
+.game-hud__player > div { display: grid; min-width: 0; line-height: 1.25; }
+.game-hud__player b { overflow: hidden; font: 800 1rem/1.25 var(--eliora-display); text-overflow: ellipsis; white-space: nowrap; }
+.game-hud__player small { overflow: hidden; font-size: 0.76rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.game-hud__chips { display: flex; gap: 8px; }
+.hud-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border-radius: 999px; font: 800 0.95rem/1 "DM Sans", sans-serif; white-space: nowrap; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 6px 16px rgba(0, 0, 0, 0.25); }
+.hud-chip--gold { color: #2a1600; background: linear-gradient(180deg, #ffe08a, var(--eliora-light) 50%, #f59e2b); }
+.hud-chip--violet { color: #fff; background: linear-gradient(180deg, #9c82ff, var(--eliora-violet) 55%, #5a3ee0); }
+.hud-room { padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; font: 700 0.75rem/1.4 "DM Sans", sans-serif; }
+@media (max-width: 850px) {
+  .game-hud { flex-wrap: wrap; height: auto !important; padding-block: 10px; row-gap: 8px; }
+  .game-hud__brand .eliora-logo__text { display: none; }
+  .game-hud .game-topbar__meta { flex-basis: 100%; justify-content: space-between; }
+}
+
+/* Stage star meter */
+.stage-meter { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 8px 12px; margin: -6px 0 18px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 16px; background: linear-gradient(160deg, rgba(41, 31, 98, 0.65), rgba(20, 15, 52, 0.65)); }
+.stage-meter__stars { display: flex; gap: 4px; }
+.stage-meter__stars svg { color: rgba(178, 172, 216, 0.35); fill: rgba(178, 172, 216, 0.15); transition: color 0.3s ease, fill 0.3s ease, transform 0.3s ease; }
+.stage-meter__stars svg.is-lit { color: #ffb52e; fill: var(--eliora-light); filter: drop-shadow(0 0 6px rgba(255, 201, 77, 0.6)); }
+.stage-meter__count { justify-self: end; color: var(--muted-foreground); font-size: 0.82rem; font-weight: 700; }
+.stage-meter__bar { grid-column: 1 / -1; height: 8px; overflow: hidden; border-radius: 999px; background: rgba(255, 255, 255, 0.08); }
+.stage-meter__bar span { display: block; height: 100%; border-radius: inherit; background: repeating-linear-gradient(115deg, #4fd8ff 0 10px, #6ee6ff 10px 20px); box-shadow: 0 0 12px rgba(79, 216, 255, 0.6); transition: width 0.5s ease; }
+
+/* Podium */
+.podium { display: flex; justify-content: center; align-items: flex-end; gap: clamp(8px, 3vw, 22px); margin: 4px 0 24px; padding: 0; list-style: none; }
+.podium__place { display: grid; justify-items: center; gap: 6px; flex: 0 1 150px; min-width: 0; text-align: center; }
+.podium__avatars { position: relative; display: flex; justify-content: center; }
+.podium__avatars .player-avatar + .player-avatar { margin-inline-start: -14px; }
+.podium__crown { position: absolute; top: -20px; inset-inline-start: 50%; translate: 50% 0; color: var(--eliora-light); fill: var(--eliora-light); filter: drop-shadow(0 0 8px rgba(255, 201, 77, 0.7)); }
+[dir="ltr"] .podium__crown { translate: -50% 0; }
+.podium__place strong { max-width: 100%; overflow: hidden; font: 800 0.92rem/1.3 var(--eliora-display); text-overflow: ellipsis; white-space: nowrap; }
+.podium__place em { color: var(--eliora-light); font: 800 0.8rem/1 "DM Sans", sans-serif; font-style: normal; }
+.podium__block { display: grid; place-items: center; width: 100%; border-radius: 18px 18px 8px 8px; background: linear-gradient(180deg, var(--team), color-mix(in srgb, var(--team) 35%, var(--eliora-night-1))); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 12px 26px rgba(0, 0, 0, 0.3); }
+.podium__block span { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; color: #fff; background: rgba(13, 10, 38, 0.45); font: 800 1.3rem/1 "DM Sans", sans-serif; }
+.podium__place--1 .podium__block { height: 112px; }
+.podium__place--2 .podium__block { height: 82px; }
+.podium__place--3 .podium__block { height: 64px; }
+.leaderboard-row--me { border-color: rgba(255, 201, 77, 0.6) !important; background: rgba(255, 201, 77, 0.1) !important; }
+.leaderboard-row .player-avatar { box-shadow: 0 0 0 2px var(--avatar-ring); }
+
+/* Results hero */
+.results-hero-avatar { position: relative; display: inline-grid; margin-bottom: 6px; }
+.results-hero-avatar .player-avatar { box-shadow: 0 0 0 4px var(--avatar-ring), 0 0 40px rgba(255, 201, 77, 0.45); }
+.results-hero-avatar__badge { position: absolute; bottom: -4px; inset-inline-end: -6px; display: grid; place-items: center; width: 42px; height: 42px; border: 3px solid var(--eliora-night-1); border-radius: 50%; color: #2a1600; background: linear-gradient(180deg, #ffe08a, var(--eliora-light) 50%, #f59e2b); }
+.results-hero-avatar__spark { position: absolute; color: var(--eliora-light); }
+.results-hero-avatar__spark--a { top: -8px; inset-inline-start: -22px; }
+.results-hero-avatar__spark--b { top: 18px; inset-inline-end: -26px; color: var(--eliora-cyan); }
+
+/* Bottom tab bar (phones and tablets) */
+.game-tabbar { display: none; }
+@media (max-width: 850px) {
+  .game-shell:has(.game-tabbar) { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+  .game-tabbar { position: fixed; inset-inline: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 40; display: grid; grid-template-columns: repeat(3, 1fr); align-items: end; height: 66px; padding: 0 8px; border: 1px solid var(--border); border-radius: 22px; background: rgba(22, 17, 55, 0.92); box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45); backdrop-filter: blur(14px); }
+  .game-tabbar a { display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 58px; color: var(--muted-foreground); font-size: 0.72rem; font-weight: 700; text-decoration: none; }
+  .game-tabbar a:focus-visible { outline: 2px solid var(--eliora-light); outline-offset: -4px; border-radius: 14px; }
+  .game-tabbar a:hover { color: #fff; }
+  .game-tabbar__primary { color: #fff !important; }
+  .game-tabbar__fab { display: grid; place-items: center; width: 54px; height: 54px; margin-top: -30px; border: 4px solid var(--eliora-night-1); border-radius: 50%; color: #2a1600; background: linear-gradient(180deg, #ffe08a, var(--eliora-light) 50%, #f59e2b); box-shadow: 0 10px 24px rgba(255, 170, 40, 0.45); }
+  #board, #deck, #ranking { scroll-margin-top: 12px; }
+}
+
+/* Lobby */
+.join-lobby__avatar { position: relative; flex: none; }
+.join-lobby__avatar .player-avatar { box-shadow: 0 0 0 4px var(--avatar-ring), 0 0 34px rgba(124, 92, 255, 0.5); }
+.join-lobby__crown { position: absolute; top: -18px; inset-inline-start: 50%; translate: 50% 0; color: var(--eliora-light); fill: var(--eliora-light); }
+[dir="ltr"] .join-lobby__crown { translate: -50% 0; }
+.join-lobby__welcome { flex: 1; min-width: 0; }
+.room-team__players span:has(> .player-avatar) { display: inline-flex; align-items: center; gap: 6px; padding-inline-start: 4px !important; }
+@media (max-width: 760px) {
+  .join-lobby__avatar { align-self: center; margin-top: 10px; }
+  .join-lobby__welcome { text-align: center; }
+  .join-lobby__welcome .join-room-summary { justify-content: center; flex-wrap: wrap; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stage-meter__stars svg.is-lit { animation: eliora-star-pop 0.5s ease both; }
+  .results-hero-avatar .player-avatar { animation: eliora-float 4s ease-in-out infinite; }
+  .podium__crown { animation: eliora-pulse 2.4s ease-in-out infinite; }
+}
+@keyframes eliora-star-pop { 0% { transform: scale(0.4); } 70% { transform: scale(1.25); } 100% { transform: scale(1); } }
+@keyframes eliora-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -6px; } }
+/* The avatar is itself a span; keep the player-chip styling off it. */
+.room-team__players span.player-avatar { padding: 0 !important; border-radius: 50% !important; background: var(--eliora-night-2) !important; }
+/* Keep toasts above the game tab bar on phones. */
+@media (max-width: 850px) {
+  body:has(.game-tabbar) [data-sonner-toaster][data-y-position="bottom"] { bottom: calc(92px + env(safe-area-inset-bottom)) !important; }
+}
