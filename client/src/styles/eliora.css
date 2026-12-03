@@ -864,3 +864,18 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 @keyframes team-activity-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .game-leaderboard-wrap > .team-activity { margin-bottom: 18px; }
 @media (min-width: 1280px) { .game-leaderboard-wrap .team-activity__list { max-height: 210px; } }
+
+/* Achievements */
+.achievement-gallery { width: min(100%, 760px); margin: 0 auto 24px; padding: 20px; border-radius: 18px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.04); }
+.achievement-gallery header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.achievement-gallery ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.achievement-gallery li { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border-radius: 14px; border: 1px solid rgba(255, 255, 255, 0.08); background: rgba(255, 255, 255, 0.03); }
+.achievement-gallery li.is-earned { border-color: rgba(255, 201, 77, 0.45); background: linear-gradient(160deg, rgba(255, 201, 77, 0.14), rgba(124, 92, 255, 0.1)); }
+.achievement-gallery li.is-locked { opacity: 0.62; }
+.achievement-gallery__badge { flex-shrink: 0; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 50%; color: var(--muted-foreground); background: rgba(255, 255, 255, 0.07); }
+.is-earned .achievement-gallery__badge { color: #2a1600; background: linear-gradient(160deg, #ffe08a, #f59e2b); box-shadow: 0 0 18px rgba(255, 201, 77, 0.45); }
+.achievement-gallery__text { display: grid; gap: 2px; min-width: 0; }
+.achievement-gallery__text small { color: var(--muted-foreground); line-height: 1.5; }
+.achievement-gallery__text em { font-style: normal; font-size: 0.72rem; color: var(--eliora-light, #ffc94d); }
+.achievement-toast [data-icon] { color: #f59e2b; }
+@media (prefers-reduced-motion: no-preference) { .is-earned .achievement-gallery__badge { animation: eliora-pop 0.6s ease both; } }
