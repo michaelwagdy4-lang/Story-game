@@ -6,6 +6,34 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — one shared deck for the whole story
+
+- **Changed — the deck holds every card of the story, from every stage**, in
+  random order. A drawn card may belong to another chapter: the team judges it
+  and returns it for free, or places it and loses the wrong-card penalty.
+- **Changed — the deck is shared by the room.** A card held by one team cannot
+  be drawn by anyone else until it is returned. A team never draws again a card
+  it already placed; other teams still can, since each team builds its own
+  picture. The database refuses two holders of one card (session-scoped key),
+  and draws are serialised per room.
+- **Changed — one picture piece per correct card.** A stage's picture is cut
+  into as many pieces as it has correct cards (the sum of its category targets
+  when it has category limits), so the picture is complete with the last
+  correct card. Seven pieces are laid out as 4 + 3; the jigsaw keeps the seam
+  above a shorter row straight. The cut happens when a room starts, or from the
+  studio ("قسّم الصورة الآن"), which replaces the manual rows × columns form.
+  A running game's picture never changes, and no piece is deleted: surplus
+  pieces are retired so finished games keep their discoveries.
+- **Security:** the card a player receives no longer carries its stage or the
+  decoy flag, which would give the answer away in a mixed deck.
+- **Migration:** `20261208120000_shared_story_deck.sql` (additive: one nullable
+  column, a relaxed grid check, new functions and new function versions).
+- **Tests:** database checks for the shared deck (mixing, holding, returning,
+  wrong stage, the duplicate-holder refusal), the piece cut (target, 4 + 3
+  layout, retiring, running games untouched); API tests for the shared deck
+  count, the hidden stage and the studio's cut; a jigsaw test for a shorter
+  row; the browser scenario now plays a mixed deck.
+
 ### ELIORA — achievements
 
 - **Added — seven achievements.**

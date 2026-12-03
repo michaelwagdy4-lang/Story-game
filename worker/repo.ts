@@ -621,7 +621,7 @@ export async function getPuzzleConfig(db: Db, stageId: number) {
 
 export async function listPuzzlePieces(db: Db, stageId: number) {
   const rows = await unwrap<PuzzlePieceRow[]>(
-    db.from("puzzle_pieces").select("*").eq("stage_id", stageId).order("piece_index")
+    db.from("puzzle_pieces").select("*").eq("stage_id", stageId).is("retired_at", null).order("piece_index")
   );
   return rows.map(puzzlePiece);
 }

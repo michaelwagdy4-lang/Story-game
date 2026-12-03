@@ -694,6 +694,20 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   const storyValue = await storySelect.locator("option").nth(1).getAttribute("value");
   if (!storyValue) throw new Error("no published story is available to the room studio");
   await storySelect.selectOption(storyValue);
+  // A second chapter, so the shared deck really mixes stages: two cards of a
+  // later chapter, without category limits (its picture is cut into two).
+  const laterStage = await sql(
+    `insert into public.story_stages (story_id, stage_number, title, image_path)
+     select $1, 2, 'البوابات', image_path from public.story_stages where story_id = $1 and stage_number = 1
+     returning id`,
+    [Number(storyValue)]
+  );
+  await sql(
+    `insert into public.cards (story_id, stage_id, title, body, category_id)
+     values ($1, $2, 'باب السمك', 'رُمّم باب السمك.', 2), ($1, $2, 'باب الوادي', 'أُقيم باب الوادي.', 2)`,
+    [Number(storyValue), laterStage[0].id]
+  );
+  const LATER_CARDS = ["باب السمك", "باب الوادي"];
   // Story missions: give the played story a briefing, chapter objectives,
   // discoveries and an ending, exactly as an admin would in the studio.
   await sql(
@@ -718,6 +732,29 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   );
   log(`room ${code}`);
   await shot(host, "20-room-form.png");
+
+  // The deck mixes every stage and the player is not told a card's stage, so
+  // the scenario looks it up (test-only SQL) to play like a player who knows
+  // the story: place a card of the team's current stage, return any other.
+  const fitsStage = async claim => {
+    const rows = await sql(
+      `select c.stage_id = p.stage_id and not c.is_distractor as fits
+         from public.card_claims cc
+         join public.cards c on c.id = cc.card_id
+         join public.team_stage_progress p
+           on p.session_id = cc.session_id and p.team_id = cc.team_id and p.status = 'playing'
+         join public.game_sessions s on s.id = cc.session_id
+         join public.game_rooms r on r.id = s.room_id
+        where r.code = $1 and cc.status = 'claimed' and c.title = $2
+        limit 1`,
+      [code, claim.title]
+    );
+    return rows[0]?.fits === true;
+  };
+  const shouldPlace = async board => {
+    const counter = board.counters.find(item => item.name === board.claim.category);
+    return !(counter && counter.accepted >= counter.required) && (await fitsStage(board.claim));
+  };
 
   // ---- Players: host joins the lobby, two guests join and ready up ---------
   const joinRoom = async (page, displayName, beforeJoin) => {
@@ -1092,6 +1129,66 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   const hostTeam = (await readBoard(hostLobby)).team;
   check(Boolean(hostTeam), "the board shows the host's team", String(hostTeam));
 
+  // ---- One shared deck for the story; one piece per correct card ----------
+  log("shared deck: the first chapter's picture and a card from a later chapter");
+  const guides = await hostLobby.locator(".puzzle-board__guide").count();
+  check(guides === 3, "the chapter picture is cut into one piece per correct card (3 category targets)", String(guides));
+  const livePieces = await sql(
+    `select s.stage_number, count(p.id)::int as pieces
+       from public.story_stages s
+       left join public.puzzle_pieces p on p.stage_id = s.id and p.retired_at is null
+      where s.story_id = $1
+      group by s.stage_number
+      order by s.stage_number`,
+    [Number(storyValue)]
+  );
+  check(
+    livePieces.map(row => row.pieces).join(",") === "3,2",
+    "every chapter's picture has as many pieces as correct cards",
+    JSON.stringify(livePieces)
+  );
+  // Set the first chapter's cards aside: what is left in the deck is the later chapter.
+  const setAside = await sql(
+    `update public.cards set active = false
+      where story_id = $1 and active
+        and stage_id = (select id from public.story_stages where story_id = $1 and stage_number = 1)
+      returning id`,
+    [Number(storyValue)]
+  );
+  const laterCard = await drawCard(hostLobby);
+  check(
+    LATER_CARDS.includes(laterCard.claim.title) && !(await fitsStage(laterCard.claim)),
+    "the shared deck deals a card from a later chapter while the team plays the first",
+    laterCard.claim.title
+  );
+  const otherTeamCard = await drawCard(guestOne);
+  check(
+    LATER_CARDS.includes(otherTeamCard.claim.title) && otherTeamCard.claim.title !== laterCard.claim.title,
+    "a card one team holds is never dealt to another team",
+    `${laterCard.claim.title} / ${otherTeamCard.claim.title}`
+  );
+  await shot(hostLobby, "23-later-chapter-card.png");
+  // Teal puts its card back and it is set aside too; the host returns its own,
+  // which is then the only card Teal can be dealt.
+  await returnCard(guestOne);
+  await sql(`update public.cards set active = false where story_id = $1 and title = $2`, [
+    Number(storyValue),
+    otherTeamCard.claim.title,
+  ]);
+  await returnCard(hostLobby);
+  const returnedLater = await drawCard(guestOne);
+  check(
+    returnedLater.claim.title === laterCard.claim.title,
+    "a card returned by one team can then be drawn by another",
+    returnedLater.claim.title
+  );
+  await returnCard(guestOne);
+  await sql(`update public.cards set active = true where id in (${setAside.map(row => Number(row.id)).join(",")})`);
+  await sql(`update public.cards set active = true where story_id = $1 and title = $2`, [
+    Number(storyValue),
+    otherTeamCard.claim.title,
+  ]);
+
   // ---- Phase 1: fill the maximum-mode category to its ceiling -------------
   log(`phase 1: filling ${prayer.name_ar} to its maximum on the host team`);
   let fillAttempts = 0;
@@ -1104,9 +1201,9 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   );
 
   while (prayerCounter.accepted < prayerCounter.max) {
-    if (++fillAttempts > 30) throw new Error("could not fill the PRAYER capacity in 30 draws");
+    if (++fillAttempts > 80) throw new Error("could not fill the PRAYER capacity in 80 draws");
     const drawn = await drawCard(hostLobby);
-    if (drawn.claim.category === prayer.name_ar) await placeCard(hostLobby);
+    if (drawn.claim.category === prayer.name_ar && (await fitsStage(drawn.claim))) await placeCard(hostLobby);
     else await returnCard(hostLobby);
     prayerCounter = (await readBoard(hostLobby)).counters.find(counter => counter.name === prayer.name_ar);
   }
@@ -1246,9 +1343,9 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   // ---- Phase 2: a further PRAYER card must be rejected --------------------
   log("phase 2: drawing one more PRAYER card and placing it");
   let rejectionToast = null;
-  for (let attempt = 0; attempt < 30 && !rejectionToast; attempt += 1) {
+  for (let attempt = 0; attempt < 80 && !rejectionToast; attempt += 1) {
     const drawn = await drawCard(hostLobby);
-    if (drawn.claim.category !== prayer.name_ar) {
+    if (drawn.claim.category !== prayer.name_ar || !(await fitsStage(drawn.claim))) {
       await returnCard(hostLobby);
       continue;
     }
@@ -1295,30 +1392,27 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   log("phase 3: playing both teams to completion");
   let rounds = 0;
   let completed = false;
-  while (rounds < 40 && !completed) {
+  while (rounds < 120 && !completed) {
     rounds += 1;
     for (const [label, page] of players) {
       const board = await readBoard(page);
       if (board.results || teamFinished(board)) continue;
       if (board.claim) {
-        const counter = board.counters.find(item => item.name === board.claim.category);
-        if (counter && counter.accepted >= counter.required) await returnCard(page);
-        else await placeCard(page);
+        if (await shouldPlace(board)) await placeCard(page);
+        else await returnCard(page);
         continue;
       }
       if (teamWaiting(board) || board.deckCount <= 0) continue;
       const drawn = await drawCard(page);
-      const counter = drawn.counters.find(item => item.name === drawn.claim.category);
-      if (counter && counter.accepted >= counter.required) await returnCard(page);
-      else await placeCard(page);
+      if (await shouldPlace(drawn)) await placeCard(page);
+      else await returnCard(page);
       if (label === "guest-one") {
         // The two-player team acts twice per round so both teams progress.
         const next = await readBoard(page);
         if (!next.results && !teamFinished(next) && !teamWaiting(next) && !next.claim && next.deckCount > 0) {
           const second = await drawCard(page);
-          const secondCounter = second.counters.find(item => item.name === second.claim.category);
-          if (secondCounter && secondCounter.accepted >= secondCounter.required) await returnCard(page);
-          else await placeCard(page);
+          if (await shouldPlace(second)) await placeCard(page);
+          else await returnCard(page);
         }
       }
     }
