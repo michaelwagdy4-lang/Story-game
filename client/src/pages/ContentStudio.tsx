@@ -33,6 +33,7 @@ import { toast } from "sonner";
 import { tr, uiLanguage } from "@/lib/uiText";
 import { ElioraMark } from "@/components/brand/ElioraLogo";
 import { bytesToBase64, ImageReadError, readImageFile, type ReadImage } from "@/lib/imageFile";
+import { isNonJsonServerError, prepareImageForUpload } from "@/lib/imagePrepare";
 
 const statusLabels: Record<string, string> = {
   draft: "مسودة",
@@ -574,7 +575,7 @@ function StageForm({
       <section className="category-limit-editor" aria-label="Category Card Limits">
         <div className="studio-panel-heading">
           <div>
-            <span className="studio-kicker">{tr("حدود كروت الفئات")}</span>
+            <span className="studio-kicker">{tr("قواعد المرحلة")}</span>
             <h4>{tr("حدود كروت الفئات")}</h4>
             <p className="category-limit-editor__hint">
               {tr("كل مرحلة لها حدودها المستقلة. «المطلوب» هو عدد الكروت لإكمال الفئة، و«الأقصى» هو سقف القبول.")}</p>
@@ -1071,13 +1072,21 @@ export default function ContentStudio() {
     onError: error => toast.error(error.message),
   });
   const uploadImageMutation = trpc.content.uploadImage.useMutation();
-  const uploadImage = async (image: ReadImage) => {
-    const result = await uploadImageMutation.mutateAsync({
-      fileName: image.fileName,
-      contentType: image.contentType,
-      dataBase64: bytesToBase64(image.bytes),
-    });
-    return result.url;
+  const uploadImage = async (picked: ReadImage) => {
+    // Large phone photos are scaled (never cropped) before upload; see imagePrepare.ts.
+    const image = await prepareImageForUpload(picked);
+    try {
+      const result = await uploadImageMutation.mutateAsync({
+        fileName: image.fileName,
+        contentType: image.contentType,
+        dataBase64: bytesToBase64(image.bytes),
+      });
+      return result.url;
+    } catch (error) {
+      if (isNonJsonServerError(error))
+        throw new Error(tr("لم يتمكن الخادم من معالجة الصورة (قد تكون كبيرة جدًا). جرّب صورة أصغر أو أعد المحاولة."));
+      throw error;
+    }
   };
   const updateStageMutation = trpc.content.updateStage.useMutation({
     onSuccess: async () => {
@@ -1603,14 +1612,16 @@ export default function ContentStudio() {
                   {tab === "overview" && (
                     <div className="studio-overview">
                       <div className="studio-story-hero">
-                        <div className="studio-story-hero__visual">
-                          <BookOpenCheck size={36} />
-                          <span>
-                            {story.coverImageUrl
-                              ? tr("صورة الغلاف مضافة")
-                              : tr("صورة الغلاف لم تُضف بعد")}
-                          </span>
-                        </div>
+                        {story.coverImageUrl ? (
+                          <div className="studio-story-hero__visual studio-story-hero__visual--cover">
+                            <img src={story.coverImageUrl} alt={tr("صورة غلاف القصة")} />
+                          </div>
+                        ) : (
+                          <div className="studio-story-hero__visual">
+                            <BookOpenCheck size={36} />
+                            <span>{tr("صورة الغلاف لم تُضف بعد")}</span>
+                          </div>
+                        )}
                         <div>
                           <span className="studio-kicker">
                             ABOUT THIS JOURNEY

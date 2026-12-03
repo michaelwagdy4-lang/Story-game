@@ -647,9 +647,9 @@ export async function getRoomById(db: Db, roomId: number) {
 }
 
 export async function getLobby(db: Db, roomId: number) {
-  const room = await unwrap<(RoomRow & { stories: { title: string } | null }) | null>(
-    db.from("game_rooms").select("*, stories(title)").eq("id", roomId).maybeSingle()
-  );
+  const room = await unwrap<
+    (RoomRow & { stories: { title: string; cover_image_path: string | null } | null }) | null
+  >(db.from("game_rooms").select("*, stories(title, cover_image_path)").eq("id", roomId).maybeSingle());
   if (!room) return null;
 
   const [teams, players] = await Promise.all([
@@ -662,6 +662,7 @@ export async function getLobby(db: Db, roomId: number) {
   return {
     room: roomDto(room, room.stories?.title ?? null),
     storyTitle: room.stories?.title ?? null,
+    storyCoverUrl: room.stories?.cover_image_path ?? null,
     teams: teams.map(teamDto),
     // isHost lets the host console hide "remove" on its own entry without
     // exposing profile ids in this public payload.

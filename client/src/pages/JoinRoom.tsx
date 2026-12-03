@@ -242,6 +242,9 @@ export default function JoinRoom() {
           <Link href="/" className="join-brand" aria-label={tr("الصفحة الرئيسية")}>
             <ElioraLogo size={34} showArabic={false} />
           </Link>
+          {lobby.data.storyCoverUrl && (
+            <img className="join-cover" src={lobby.data.storyCoverUrl} alt={tr("غلاف القصة: {title}", { title: lobby.data.storyTitle ?? "" })} />
+          )}
           <span className="studio-kicker">{tr("الدخول إلى الغرفة")} · <span dir="ltr">{room.code}</span></span>
           <h1>{room.name}</h1>
           <p className="join-story">{lobby.data.storyTitle}</p>

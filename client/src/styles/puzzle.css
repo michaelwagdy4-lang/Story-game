@@ -1,0 +1,36 @@
+/* Stage jigsaw board (PuzzleBoard.tsx).
+   The board follows the image's aspect ratio and is limited by both the
+   column width and the viewport height, so the whole picture is visible. */
+.stage-art.puzzle-board {
+  --board-max-height: min(68vh, 640px);
+  height: auto !important;
+  aspect-ratio: var(--board-ratio, 4 / 3);
+  width: min(100%, calc(var(--board-max-height) * var(--board-ratio, 1.333)));
+  margin-inline: auto;
+}
+.puzzle-board__svg { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.puzzle-board__blur { opacity: 0.9; }
+.puzzle-board__veil { fill: rgba(13, 10, 38, 0.55); }
+.puzzle-board__guide { fill: none; stroke: rgba(255, 255, 255, 0.14); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.puzzle-board__edge { fill: none; stroke: rgba(255, 236, 179, 0.75); stroke-width: 1.5; vector-effect: non-scaling-stroke; filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.6)); }
+.puzzle-board__piece { transform-box: fill-box; transform-origin: center; }
+.puzzle-board__piece.is-new { animation: puzzle-piece-arrive 0.9s cubic-bezier(0.2, 0.9, 0.25, 1.15) both; }
+.puzzle-board__piece.is-new .puzzle-board__edge { animation: puzzle-edge-glow 1.4s ease-out both; }
+.puzzle-board__badge {
+  position: absolute; inset-block-start: 10px; inset-inline-start: 10px; z-index: 3;
+  padding: 5px 10px; border-radius: 999px; color: #fff; background: rgba(13, 10, 38, 0.7);
+  font-size: 0.78rem; font-weight: 700; backdrop-filter: blur(6px);
+}
+.puzzle-board .stage-art__progress { z-index: 3; }
+@keyframes puzzle-piece-arrive {
+  0% { opacity: 0; transform: translateY(-14%) scale(1.12) rotate(-4deg); }
+  70% { opacity: 1; }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes puzzle-edge-glow {
+  0% { stroke: #ffd36b; stroke-width: 4; }
+  100% { stroke: rgba(255, 236, 179, 0.75); stroke-width: 1.5; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .puzzle-board__piece.is-new, .puzzle-board__piece.is-new .puzzle-board__edge { animation: none; }
+}

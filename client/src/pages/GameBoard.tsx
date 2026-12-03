@@ -29,6 +29,7 @@ import { teamSwatch } from "@/lib/teamColors";
 import { ElioraLogo } from "@/components/brand/ElioraLogo";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { PlayerAvatar } from "@/components/game/PlayerAvatar";
+import { PuzzleBoard } from "@/components/game/PuzzleBoard";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => window.localStorage.getItem(guestKey) ?? "";
@@ -155,13 +156,18 @@ export default function GameBoard() {
     );
   if (state.isLoading)
     return <div className="loading-screen eliora-night"><Loader2 className="animate-spin" /><span>{tr("نجهّز لوحة الرحلة…")}</span></div>;
-  if (state.error || !state.data)
+  // Keep the board on screen through a failed refresh (a dropped connection,
+  // a brief server error): the last good state stays visible and the query
+  // keeps retrying. Only a definitive refusal, or no state at all, ends the
+  // session view — previously any failed refresh replaced the whole game with
+  // the "could not open" screen and players appeared to be thrown out.
+  const definitiveError = ["FORBIDDEN", "NOT_FOUND", "UNAUTHORIZED"].includes(state.error?.data?.code ?? "");
+  if (!state.data || (state.error && definitiveError))
     return <div className="join-shell eliora-night"><div className="join-card join-card--center"><LockKeyhole size={38} /><h1>{tr("تعذّر فتح الرحلة")}</h1><p>{state.error?.message ?? tr("تحقق من رابط اللاعب.")}</p><Link href={`/join/${code}`} className="join-back"><ArrowRight size={15} /> {tr("العودة إلى الغرفة")}</Link></div></div>;
 
   const data = state.data;
+  const connectionTrouble = Boolean(state.error) && !definitiveError;
   const puzzlePieces = data.puzzle.pieces ?? [];
-  const puzzleRows = Math.max(1, ...puzzlePieces.map(piece => piece.rowIndex + 1));
-  const puzzleColumns = Math.max(1, ...puzzlePieces.map(piece => piece.columnIndex + 1));
   const discoveredPieceIds = new Set(data.puzzle.discoveredPieceIds ?? []);
   const paused = data.room.status === "paused";
   if (data.room.status === "completed")
@@ -229,6 +235,14 @@ export default function GameBoard() {
           )}
         </div>
       )}
+      {connectionTrouble && (
+        <div className="game-paused-banner game-connection-banner" role="status" aria-live="polite">
+          <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+          <span>
+            <strong>{tr("الاتصال غير مستقر")}</strong> {tr("نحاول تحديث اللعبة… ستبقى في مكانك.")}
+          </span>
+        </div>
+      )}
       {paused && (
         <div className="game-paused-banner" role="status" aria-live="polite">
           <Pause size={18} aria-hidden="true" />
@@ -253,31 +267,14 @@ export default function GameBoard() {
               <div className="stage-meter__bar" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
             </div>
           )}
-          <div className="stage-art" style={{ "--stage-image": `url(${stage?.imageUrl || stage?.blurredImageUrl || ""})`, "--progress": `${progressPercent}%` } as React.CSSProperties}>
-            <div className="stage-art__image" />
-            <div className="stage-art__veil"><ImageIcon size={30} /><span>{progressPercent}{tr("% من الصورة مكتشف")}</span></div>
-            <div aria-label={tr("قطع الصورة المكتشفة")} style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none" }}>
-              {puzzlePieces.filter(piece => discoveredPieceIds.has(piece.id)).map(piece => (
-                <div
-                  key={piece.id}
-                  title={tr("قطعة {index}", { index: piece.pieceIndex + 1 })}
-                  style={{
-                    position: "absolute",
-                    left: `${piece.xPercent}%`,
-                    top: `${piece.yPercent}%`,
-                    width: `${piece.widthPercent}%`,
-                    height: `${piece.heightPercent}%`,
-                    backgroundImage: `url(${stage?.imageUrl || stage?.blurredImageUrl || ""})`,
-                    backgroundSize: `${puzzleColumns * 100}% ${puzzleRows * 100}%`,
-                    backgroundPosition: `${(piece.columnIndex * 100) / Math.max(1, puzzleColumns - 1)}% ${(piece.rowIndex * 100) / Math.max(1, puzzleRows - 1)}%`,
-                    backgroundRepeat: "no-repeat",
-                    boxShadow: "inset 0 0 0 1px rgba(255,255,255,.22)",
-                  }}
-                />
-              ))}
-            </div>
-            <div className="stage-art__progress"><span style={{ width: `${progressPercent}%` }} /></div>
-          </div>
+          <PuzzleBoard
+            imageUrl={stage?.imageUrl}
+            blurredImageUrl={stage?.blurredImageUrl}
+            pieces={puzzlePieces}
+            discoveredIds={discoveredPieceIds}
+            progressPercent={progressPercent}
+            seed={stage?.id ?? 1}
+          />
           <div className={`game-feedback ${feedback ? `game-feedback--${feedback}` : ""}`}>
             {feedback === "correct" ? <><Check size={19} /> {tr("صحيح! ظهرت قطعة جديدة من الصورة.")}</> : feedback === "wrong" ? <><X size={19} /> {wrongAnswerFeedback(data.room.wrongPenalty)}</> : <><CircleHelp size={18} /> {tr("اسحب كارتًا ثم قرر: هل يشرح هذه المرحلة؟")}</>}
           </div>
