@@ -11,6 +11,8 @@ import {
   publicStage,
   publicStory,
   puzzlePiece,
+  stageDiscovery,
+  toNumber,
   type CardRow,
   type ClaimRow,
   type PuzzlePieceRow,
@@ -497,7 +499,32 @@ export async function getPlayableStory(db: Db, storyId: number) {
     story: publicStory(story),
     stages: stages.map(publicStage),
     cards: cards.map(publicCard),
+    // Earned content: the caller decides what a team may see.
+    // Only chapters an author gave a discovery to celebrate one.
+    discoveries: new Map(
+      stages
+        .filter(stage => stage.discovery_title || stage.discovery_text)
+        .map(stage => [toNumber(stage.id), stageDiscovery(stage)])
+    ),
+    ending: {
+      conclusion: story.conclusion_text ?? null,
+      learningSummary: story.learning_summary ?? null,
+    },
   };
+}
+
+/** Stage ids the team has completed in this session, in story order. */
+export async function listCompletedStageIds(db: Db, sessionId: number, teamId: number) {
+  const rows = await unwrap<{ stage_id: number | string }[]>(
+    db
+      .from("team_stage_progress")
+      .select("stage_id")
+      .eq("session_id", sessionId)
+      .eq("team_id", teamId)
+      .eq("status", "completed")
+      .order("stage_id")
+  );
+  return rows.map(row => toNumber(row.stage_id));
 }
 
 export type StoryInsert = {

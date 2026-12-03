@@ -73,7 +73,7 @@ export type PublicCard = {
   active: boolean;
 };
 
-const toNumber = (value: number | string | null | undefined): number =>
+export const toNumber = (value: number | string | null | undefined): number =>
   value === null || value === undefined ? 0 : Number(value);
 const toNullableNumber = (value: number | string | null | undefined): number | null =>
   value === null || value === undefined ? null : Number(value);
@@ -127,6 +127,10 @@ export type StageRow = {
   hint: string | null;
   educational_explanation?: string | null;
   learning_objective?: string | null;
+  chapter_intro?: string | null;
+  objective?: string | null;
+  discovery_title?: string | null;
+  discovery_text?: string | null;
   image_path?: string | null;
   blurred_image_path?: string | null;
 };
@@ -145,6 +149,11 @@ export function publicStage(row: StageRow) {
     subtitle: row.subtitle ?? null,
     description: row.description ?? null,
     hint: row.hint ?? null,
+    chapterIntro: row.chapter_intro ?? null,
+    objective: row.objective ?? null,
+    // Whether completing the chapter uncovers something. The discovery itself
+    // stays server-side until the team earns it (see stageDiscovery).
+    hasDiscovery: Boolean(row.discovery_title || row.discovery_text),
     imageUrl: row.image_path ?? null,
     blurredImageUrl: row.blurred_image_path ?? null,
   };
@@ -155,6 +164,19 @@ export function adminStage(row: StageRow) {
     ...publicStage(row),
     completionMode: row.completion_mode === "maximum" ? "maximum" : "exact",
     educationalExplanation: row.educational_explanation ?? null,
+    learningObjective: row.learning_objective ?? null,
+    discoveryTitle: row.discovery_title ?? null,
+    discoveryText: row.discovery_text ?? null,
+  };
+}
+
+/** What a chapter reveals, sent only to a team that completed it. */
+export function stageDiscovery(row: StageRow) {
+  return {
+    stageId: toNumber(row.id),
+    stageNumber: row.stage_number,
+    title: row.discovery_title || row.title,
+    text: row.discovery_text ?? null,
     learningObjective: row.learning_objective ?? null,
   };
 }
@@ -167,6 +189,10 @@ export type StoryRow = {
   description: string | null;
   category: string | null;
   educational_objective?: string | null;
+  mission_brief?: string | null;
+  final_objective?: string | null;
+  conclusion_text?: string | null;
+  learning_summary?: string | null;
   story_language: string;
   cover_image_path: string | null;
   status: string;
@@ -184,6 +210,8 @@ export function publicStory(row: StoryRow) {
     subtitle: row.subtitle ?? null,
     description: row.description ?? null,
     category: row.category ?? null,
+    missionBrief: row.mission_brief ?? null,
+    finalObjective: row.final_objective ?? null,
     storyLanguage: row.story_language,
     coverImageUrl: row.cover_image_path ?? null,
     status: row.status,
@@ -195,6 +223,8 @@ export function adminStory(row: StoryRow) {
   return {
     ...publicStory(row),
     educationalObjective: row.educational_objective ?? null,
+    conclusionText: row.conclusion_text ?? null,
+    learningSummary: row.learning_summary ?? null,
     createdBy: row.created_by,
     createdAt: row.created_at ?? new Date(0).toISOString(),
     updatedAt: row.updated_at ?? new Date(0).toISOString(),

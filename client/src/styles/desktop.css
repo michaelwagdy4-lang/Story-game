@@ -33,6 +33,18 @@
     width: min(100%, calc(min(100vh - 330px, 760px) * var(--board-ratio, 1.333)));
   }
 
+  /* A chapter objective under the heading takes one compact line; the picture
+     gives up that height so it still fits on the first screen. */
+  .game-desktop .stage-objective {
+    margin-top: 8px !important;
+    padding: 6px 10px;
+    font-size: 0.9rem;
+    line-height: 1.5;
+  }
+  .game-desktop .game-main-card:has(.stage-objective) .stage-art.puzzle-board {
+    width: min(100%, calc(min(100vh - 380px, 760px) * var(--board-ratio, 1.333)));
+  }
+
   /* A scrolling column must not squash its cards (the deck and draw button). */
   .game-desktop .game-side-card > * {
     flex-shrink: 0;

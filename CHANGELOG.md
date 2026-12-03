@@ -6,6 +6,29 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — story missions, chapters and discoveries
+
+- **Added — a mission for every story.** The admin can write a mission
+  briefing, a final objective, an ending and a learning summary in the content
+  studio. Players see the briefing when the game starts.
+- **Added — chapters.** Each stage can have a chapter introduction and an
+  objective. The introduction opens when the team reaches the chapter, and the
+  objective stays visible on the board.
+- **Added — discoveries.** Each stage can have a discovery title and text. The
+  server sends a discovery only after that team has completed the stage, so it
+  cannot be read early. The team sees it with a reveal sound.
+- **Added — the story's ending** on the results screen: the conclusion, what
+  the team discovered, and the learning summary. The ending is sent only when
+  the team has completed every stage.
+- Each story moment opens once per player and room, and does not reopen after
+  a reload.
+- **Migration:** `20261207120000_story_missions.sql` (additive: eight nullable
+  text columns; stories without them play exactly as before).
+- **Tests:** API tests that unearned discoveries and the ending are withheld,
+  revealed on completion, and that new columns are written only when used;
+  database column checks; browser checks for the mission, the chapter and its
+  objective, no reopening after reload, and the ending on the results screen.
+
 ### ELIORA — a deck per team, closing a team, starting early
 
 - **Fixed — every team now draws from its own deck.** Before, a card one team

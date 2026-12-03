@@ -32,6 +32,7 @@ import {
   setTeamLocked,
   TEAM_ASSIGNMENT_MODES,
   getPlayableStory,
+  listCompletedStageIds,
   getPlayer,
   listAcceptedCards,
   listCategories,
@@ -225,6 +226,10 @@ const storyInput = z.object({
   description: z.string().trim().max(10000).nullable().optional(),
   category: z.string().trim().max(80).nullable().optional(),
   educationalObjective: z.string().trim().max(10000).nullable().optional(),
+  missionBrief: z.string().trim().max(10000).nullable().optional(),
+  finalObjective: z.string().trim().max(2000).nullable().optional(),
+  conclusionText: z.string().trim().max(10000).nullable().optional(),
+  learningSummary: z.string().trim().max(10000).nullable().optional(),
   storyLanguage: z.string().trim().min(2).max(12).default("ar"),
   coverImageUrl: z.string().trim().max(1024).nullable().optional(),
 });
@@ -238,6 +243,10 @@ const stageInput = z.object({
   hint: z.string().trim().max(5000).nullable().optional(),
   educationalExplanation: z.string().trim().max(10000).nullable().optional(),
   learningObjective: z.string().trim().max(10000).nullable().optional(),
+  chapterIntro: z.string().trim().max(10000).nullable().optional(),
+  objective: z.string().trim().max(2000).nullable().optional(),
+  discoveryTitle: z.string().trim().max(220).nullable().optional(),
+  discoveryText: z.string().trim().max(10000).nullable().optional(),
   imageUrl: z.string().trim().max(1024).nullable().optional(),
   blurredImageUrl: z.string().trim().max(1024).nullable().optional(),
 });
@@ -304,6 +313,31 @@ const TEAM_NAMES = [
   "الفريق السماوي",
   "الفريق الوردي الداكن",
 ];
+
+/**
+ * Story-mission columns (migration 20261207120000) are written only when they
+ * carry text or clear text that is already stored, so a Worker deployed ahead
+ * of the migration keeps saving stories that do not use them.
+ */
+function narrativeColumns(fields: Record<string, string | null | undefined>) {
+  const columns: Record<string, string> = {};
+  for (const [column, value] of Object.entries(fields)) {
+    const text = nullableText(value);
+    if (text !== null) columns[column] = text;
+  }
+  return columns;
+}
+
+function addNarrative(
+  patch: Record<string, unknown>,
+  fields: Record<string, [string | null | undefined, string | null | undefined]>
+) {
+  for (const [column, [next, current]] of Object.entries(fields)) {
+    if (next === undefined) continue;
+    const value = nullableText(next);
+    if (value !== null || (current ?? null) !== null) patch[column] = value;
+  }
+}
 
 async function assertStoryExists(db: Db, storyId: number) {
   const workspace = await getStoryWorkspace(db, storyId);
@@ -731,6 +765,12 @@ export const appRouter = router({
           status: "draft",
           version: 1,
           created_by: ctx.user.id,
+          ...narrativeColumns({
+            mission_brief: input.missionBrief,
+            final_objective: input.finalObjective,
+            conclusion_text: input.conclusionText,
+            learning_summary: input.learningSummary,
+          }),
         });
         await recordAuditEvent(ctx.db, {
           actorId: ctx.user.id,
@@ -807,6 +847,12 @@ export const appRouter = router({
           }
           if (values.storyLanguage !== undefined) patch.story_language = values.storyLanguage;
           if (values.coverImageUrl !== undefined) patch.cover_image_path = nullableText(values.coverImageUrl);
+          addNarrative(patch, {
+            mission_brief: [values.missionBrief, current.story.missionBrief],
+            final_objective: [values.finalObjective, current.story.finalObjective],
+            conclusion_text: [values.conclusionText, current.story.conclusionText],
+            learning_summary: [values.learningSummary, current.story.learningSummary],
+          });
           if (status !== undefined) patch.status = status;
 
           if (Object.keys(patch).length) await updateStoryRow(ctx.db, id, patch);
@@ -858,6 +904,12 @@ export const appRouter = router({
           learning_objective: nullableText(input.learningObjective),
           image_path: nullableText(input.imageUrl),
           blurred_image_path: nullableText(input.blurredImageUrl),
+          ...narrativeColumns({
+            chapter_intro: input.chapterIntro,
+            objective: input.objective,
+            discovery_title: input.discoveryTitle,
+            discovery_text: input.discoveryText,
+          }),
         });
         await recordAuditEvent(ctx.db, {
           actorId: ctx.user.id,
@@ -898,6 +950,13 @@ export const appRouter = router({
           if (input.learningObjective !== undefined) patch.learning_objective = nullableText(input.learningObjective);
           if (input.imageUrl !== undefined) patch.image_path = nullableText(input.imageUrl);
           if (input.blurredImageUrl !== undefined) patch.blurred_image_path = nullableText(input.blurredImageUrl);
+          const stored = current.stages.find(stage => stage.id === input.id)!;
+          addNarrative(patch, {
+            chapter_intro: [input.chapterIntro, stored.chapterIntro],
+            objective: [input.objective, stored.objective],
+            discovery_title: [input.discoveryTitle, stored.discoveryTitle],
+            discovery_text: [input.discoveryText, stored.discoveryText],
+          });
           if (Object.keys(patch).length) await updateStageRow(ctx.db, input.id, patch);
           await recordAuditEvent(ctx.db, {
             actorId: ctx.user.id,
@@ -1650,8 +1709,17 @@ export const appRouter = router({
         const story = await getPlayableStory(ctx.db, room.story_id);
         if (!story) throw new TRPCError({ code: "NOT_FOUND", message: "Story not found" });
 
-        const progress = player.team_id ? await getTeamProgress(ctx.db, session.id, player.team_id) : null;
+        const [progress, completedStageIds] = player.team_id
+          ? await Promise.all([
+              getTeamProgress(ctx.db, session.id, player.team_id),
+              listCompletedStageIds(ctx.db, session.id, player.team_id),
+            ])
+          : [null, [] as number[]];
         const stageIds = story.stages.map(stage => stage.id);
+        // Discoveries and the ending are earned: only chapters this team
+        // completed, and the ending once it completed every chapter.
+        const finishedStory =
+          story.stages.length > 0 && story.stages.every(stage => completedStageIds.includes(stage.id));
         const [claims, pieces, discoveries, leaderboard, lobby, categories, categoryLimits, categoryProgress, acceptedCards] =
           await Promise.all([
             listSessionClaims(ctx.db, session.id),
@@ -1741,6 +1809,13 @@ export const appRouter = router({
           allCategoryLimits: categoryLimits,
           categoryProgress,
           acceptedCards,
+          narrative: {
+            completedStageIds,
+            discoveries: completedStageIds
+              .map(stageId => story.discoveries.get(stageId))
+              .filter(discovery => discovery !== undefined),
+            ending: finishedStory ? story.ending : null,
+          },
         };
       } catch (error) {
         return fail(error);
