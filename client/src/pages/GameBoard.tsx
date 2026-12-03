@@ -34,10 +34,11 @@ import { ElioraLogo } from "@/components/brand/ElioraLogo";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { PlayerAvatar } from "@/components/game/PlayerAvatar";
 import { PuzzleBoard } from "@/components/game/PuzzleBoard";
-import { DeckStack, HeldCard, PlacedPile, SoundControl } from "@/components/game/CardDeck";
+import { DeckStack, HeldCard, PlacedPile, PlayerCardFace, SoundControl } from "@/components/game/CardDeck";
 import { sound } from "@/lib/sound";
 import { StoryEnding, StoryMoments } from "@/components/game/StoryMoments";
 import { TeamActivityFeed } from "@/components/game/TeamActivityFeed";
+import { freshTeammateEvents } from "@/lib/teamCues";
 import { AchievementGallery, AchievementToasts } from "@/components/game/Achievements";
 import { StageGallery, StageWinners } from "@/components/game/StageResults";
 
@@ -63,6 +64,11 @@ export default function GameBoard() {
   const [faceUpClaimId, setFaceUpClaimId] = useState<number | null>(null);
   // A second tap before React re-renders must not send a second draw.
   const drawLock = useRef(false);
+  // Teammates' moves seen so far (null until the first snapshot), and when
+  // this player's own placement last completed a stage.
+  const knownActivity = useRef<Set<string> | null>(null);
+  const ownCompletionAt = useRef(0);
+  const [teammateCue, setTeammateCue] = useState<{ id: string; text: string } | null>(null);
 
   // Live channel to the room's Durable Object. It only signals *that* something
   // changed; every number below still comes from the authoritative API.
@@ -133,7 +139,10 @@ export default function GameBoard() {
       } else {
         sound.play("wrong");
       }
-      if (result.completed) window.setTimeout(() => sound.play("reveal"), 450);
+      if (result.completed) {
+        ownCompletionAt.current = Date.now();
+        window.setTimeout(() => sound.play("reveal"), 450);
+      }
       void utils.game.state.invalidate();
       if (result.completed) toast.success(tr("اكتملت المرحلة! ننتقل إلى المرحلة التالية."));
     },
@@ -153,6 +162,33 @@ export default function GameBoard() {
     const names = new Map((state.data?.leaderboard.players ?? []).map(item => [item.id, item.displayName]));
     return (state.data?.teammateClaims ?? []).map(claim => names.get(claim.playerId ?? -1) ?? tr("زميل"));
   }, [state.data?.leaderboard.players, state.data?.teammateClaims]);
+  // A teammate placed a card or finished the stage: a soft tone and a moment
+  // on the picture, so the team feels each other's progress as it happens.
+  const teamActivity = state.data?.teamActivity;
+  useEffect(() => {
+    if (!teamActivity) return;
+    const fresh = freshTeammateEvents(knownActivity.current, teamActivity, playerId);
+    knownActivity.current = new Set(teamActivity.map(item => item.id));
+    const placed = fresh.find(item => item.kind === "correct");
+    const finished = fresh.find(item => item.kind === "stage");
+    const ownFinish = Date.now() - ownCompletionAt.current < 5000;
+    if (placed) {
+      sound.play("teammate");
+      setTeammateCue({
+        id: placed.id,
+        text: tr("{who} وضع «{card}» في مكانه", { who: placed.playerName ?? tr("زميل"), card: placed.cardTitle ?? "" }),
+      });
+    }
+    if (finished && !ownFinish) {
+      window.setTimeout(() => sound.play("reveal"), placed ? 450 : 0);
+      setTeammateCue({ id: finished.id, text: tr("أكمل فريقكم الفصل {n}!", { n: finished.stageNumber ?? "" }) });
+    }
+  }, [teamActivity, playerId]);
+  useEffect(() => {
+    if (!teammateCue) return;
+    const timer = window.setTimeout(() => setTeammateCue(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [teammateCue]);
   const progress = state.data?.progress;
   const stage = progress?.stage;
   const categories = useMemo(() => state.data?.categories ?? [], [state.data?.categories]);
@@ -371,6 +407,7 @@ export default function GameBoard() {
             discoveredIds={discoveredPieceIds}
             progressPercent={progressPercent}
             seed={stage?.id ?? 1}
+            cue={teammateCue}
           />
           {stageRoom && stage?.description && (
             <p className="stage-description" data-testid="stage-description">{stage.description}</p>
@@ -390,7 +427,7 @@ export default function GameBoard() {
             drawing={draw.isPending}
             onDraw={startDraw}
           />
-          {activeClaim ? <HeldCard cardKey={activeClaim.id} teamColor={teamColor} teamName={myTeam?.name ?? "ELIORA"} style={categoryStyle(activeCategory?.color)} dealing={activeClaim.id === dealtClaimId} onFaceUp={() => sound.play("flip")} onReady={() => setFaceUpClaimId(activeClaim.id)}><span className="studio-kicker">{tr("كارتك")}</span>{activeCategory && (<span className="card-category-badge">{(() => { const Icon = categoryIcon(activeCategory); return <Icon size={13} aria-hidden="true" />; })()}{activeCategory ? categoryLabel(activeCategory) : null}</span>)}<h2>{activeClaim.card.title}</h2>{activeClaim.card.body !== activeClaim.card.title && <p>{activeClaim.card.body}</p>}{activeClaim.card.biblicalReference && <small>{activeClaim.card.biblicalReference}</small>}<div className="claimed-card__actions"><Button className="button-gold" onClick={() => { sound.play("place"); place.mutate({ claimId: activeClaim.id, playerId, guestSession }); }} disabled={paused || place.isPending || returnCard.isPending || !cardFaceUp}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} {tr("وضع على الصورة")}</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || returnCard.isPending || place.isPending || !cardFaceUp}><Undo2 size={16} /> {tr("إرجاع إلى المجموعة")}</Button></div></HeldCard> : <div className="empty-claim"><RotateCcw size={23} /><strong>{tr("لا يوجد كارت محجوز")}</strong><span>{tr("اسحب كارتًا ليظهر لك وحدك.")}</span></div>}
+          {activeClaim ? <HeldCard cardKey={activeClaim.id} teamColor={teamColor} teamName={myTeam?.name ?? "ELIORA"} style={categoryStyle(activeCategory?.color)} dealing={activeClaim.id === dealtClaimId} onFaceUp={() => sound.play("flip")} onReady={() => setFaceUpClaimId(activeClaim.id)}><PlayerCardFace title={activeClaim.card.title} body={activeClaim.card.body} reference={activeClaim.card.biblicalReference} category={activeCategory}><div className="claimed-card__actions"><Button className="button-gold" onClick={() => { sound.play("place"); place.mutate({ claimId: activeClaim.id, playerId, guestSession }); }} disabled={paused || place.isPending || returnCard.isPending || !cardFaceUp}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} {tr("وضع على الصورة")}</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || returnCard.isPending || place.isPending || !cardFaceUp}><Undo2 size={16} /> {tr("إرجاع إلى المجموعة")}</Button></div></PlayerCardFace></HeldCard> : <div className="empty-claim"><RotateCcw size={23} /><strong>{tr("لا يوجد كارت محجوز")}</strong><span>{tr("اسحب كارتًا ليظهر لك وحدك.")}</span></div>}
           {teammatesHolding.length > 0 && (<p className="teammates-holding" data-testid="teammates-holding"><Hand size={15} aria-hidden="true" />{teammatesHolding.length === 1 ? tr("{name} يحمل كارتًا الآن", { name: teammatesHolding[0] }) : tr("{count} من زملائك يحملون كروتًا الآن: {names}", { count: teammatesHolding.length, names: teammatesHolding.join("، ") })}</p>)}
           {categoryLimits.length > 0 && (
             <div className="category-panel" aria-label={tr("تقدم الفئات")}>

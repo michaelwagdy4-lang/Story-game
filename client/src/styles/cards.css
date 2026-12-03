@@ -152,3 +152,9 @@
 @media (max-width: 850px) {
   .game-team-head__stage { display: block; margin-top: 2px; color: var(--eliora-light, #ffc94d) !important; font-size: 0.78rem; font-weight: 700; }
 }
+
+/* Admin Studio: the card as a player will hold it (ContentStudio CardForm). */
+.card-player-preview { grid-column: 1 / -1; display: grid; gap: 10px; justify-items: center; padding: 14px; border: 1px dashed rgba(255, 201, 77, 0.35); border-radius: 18px; }
+.card-player-preview__head { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; font-weight: 700; }
+.card-player-preview .held-card { width: min(100%, 380px); }
+.card-player-preview__note { display: block; margin-top: 8px; opacity: 0.7; }

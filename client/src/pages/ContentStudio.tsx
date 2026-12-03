@@ -18,6 +18,7 @@ import {
   LogOut,
   Moon,
   Pencil,
+  Play,
   Plus,
   Save,
   Sparkles,
@@ -35,6 +36,8 @@ import { ElioraMark } from "@/components/brand/ElioraLogo";
 import { bytesToBase64, ImageReadError, readImageFile, type ReadImage } from "@/lib/imageFile";
 import { isNonJsonServerError, prepareImageForUpload } from "@/lib/imagePrepare";
 import { playerErrorMessage } from "@/lib/playerErrors";
+import { HeldCard, PlayerCardFace } from "@/components/game/CardDeck";
+import { sound } from "@/lib/sound";
 
 const statusLabels: Record<string, string> = {
   draft: "مسودة",
@@ -794,6 +797,69 @@ function PuzzleForm({
   );
 }
 
+/**
+ * The card exactly as a player will hold it: the same component, the same
+ * deal (face down, then turned over) and the same sounds as the game board.
+ */
+function CardPlayerPreview({
+  title,
+  body,
+  reference,
+  category,
+}: {
+  title: string;
+  body: string;
+  reference: string;
+  category: CardCategory | undefined;
+}) {
+  const [deal, setDeal] = useState(0);
+  return (
+    <div className="card-player-preview" data-testid="card-player-preview">
+      <div className="card-player-preview__head">
+        <span>{tr("كما يراه اللاعب")}</span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            sound.preload();
+            sound.play("draw");
+            setDeal(value => value + 1);
+          }}
+          data-testid="card-preview-deal"
+        >
+          <Play size={14} aria-hidden="true" /> {tr("شاهد السحب")}
+        </Button>
+      </div>
+      <HeldCard
+        cardKey={deal}
+        teamColor="var(--eliora-violet, #7c5cff)"
+        teamName="ELIORA"
+        style={categoryStyle(category?.color)}
+        dealing={deal > 0}
+        onFaceUp={() => sound.play("flip")}
+      >
+        <PlayerCardFace
+          title={title || tr("عنوان الكارت")}
+          body={body || tr("محتوى الكارت سيظهر هنا.")}
+          reference={reference || null}
+          category={category ?? null}
+        >
+          <div className="claimed-card__actions">
+            <Button type="button" className="button-gold" disabled>
+              <Check size={16} /> {tr("وضع على الصورة")}
+            </Button>
+            <Button type="button" variant="outline" disabled>
+              {tr("إرجاع إلى المجموعة")}
+            </Button>
+          </div>
+          <small className="card-player-preview__note">{tr("الأزرار تعمل داخل اللعبة فقط.")}</small>
+        </PlayerCardFace>
+      </HeldCard>
+    </div>
+  );
+}
+
 function CardForm({
   initial,
   stages,
@@ -811,9 +877,10 @@ function CardForm({
   onCancel: () => void;
   isNew: boolean;
 }) {
-  const selectedCategory = categories.find(category => String(category.id) === initial.categoryId);
-  const PreviewIcon = categoryIcon(selectedCategory);
   const [draft, setDraft] = useState(initial);
+  // The preview follows the category being chosen, not the one the card was
+  // opened with.
+  const selectedCategory = categories.find(category => String(category.id) === draft.categoryId);
   useEffect(() => setDraft(initial), [initial]);
   const update = (key: keyof CardDraft, value: string | boolean) =>
     setDraft(current => ({ ...current, [key]: value }));
@@ -907,16 +974,12 @@ function CardForm({
             placeholder={tr("رقم القطعة")}
           />
         </Field>
-        {selectedCategory && (
-          <div className="card-preview" style={categoryStyle(selectedCategory.color)}>
-            <span className="card-category-badge">
-              <PreviewIcon size={14} aria-hidden="true" />
-              {categoryLabel(selectedCategory)}
-            </span>
-            <strong>{draft.title || tr("عنوان الكارت")}</strong>
-            <p>{draft.body || tr("محتوى الكارت سيظهر هنا.")}</p>
-          </div>
-        )}
+        <CardPlayerPreview
+          title={draft.title}
+          body={draft.body}
+          reference={draft.biblicalReference}
+          category={selectedCategory}
+        />
         <Field label={tr("محتوى الكارت *")} wide>
           <TextArea
             required

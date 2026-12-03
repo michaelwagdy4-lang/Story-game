@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { categoryIcon, categoryLabel, type CardCategory } from "@/lib/categories";
 import { sound, type SoundSettings } from "@/lib/sound";
 import { tr } from "@/lib/uiText";
 import { Layers3, Loader2, Volume2, VolumeX } from "lucide-react";
@@ -190,6 +191,41 @@ function HeldCardBody({
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * The face of a card as the player reads it, shared by the game and the Admin
+ * Studio preview so the editor sees exactly what a player will.
+ */
+export function PlayerCardFace({
+  title,
+  body,
+  reference,
+  category,
+  children,
+}: {
+  title: string;
+  body: string;
+  reference?: string | null;
+  category?: CardCategory | null;
+  children?: ReactNode;
+}) {
+  const Icon = category ? categoryIcon(category) : null;
+  return (
+    <>
+      <span className="studio-kicker">{tr("كارتك")}</span>
+      {category && Icon && (
+        <span className="card-category-badge">
+          <Icon size={13} aria-hidden="true" />
+          {categoryLabel(category)}
+        </span>
+      )}
+      <h2>{title}</h2>
+      {body && body !== title && <p>{body}</p>}
+      {reference && <small>{reference}</small>}
+      {children}
+    </>
   );
 }
 
