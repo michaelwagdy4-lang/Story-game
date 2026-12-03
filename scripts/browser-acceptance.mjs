@@ -402,17 +402,26 @@ async function drawCard(page) {
   );
 }
 
-const placeCard = async page => {
-  await dismissStoryMoments(page);
-  await page.locator('.claimed-card button:has-text("وضع على الصورة")').tap();
-  await waitFor(async () => !(await readBoard(page)).claim, { label: "the placement to resolve" });
-};
+// A tap that lands while the freshly drawn card is still flipping in can be
+// swallowed; tap again (the server side is idempotent) before giving up.
+async function resolveHeldCard(page, buttonText, label) {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    await dismissStoryMoments(page);
+    await page.locator(`.claimed-card button:has-text("${buttonText}")`).tap();
+    const resolved = await waitFor(async () => !(await readBoard(page)).claim, { label, timeout: attempt < 3 ? 6000 : 20000 })
+      .then(() => true)
+      .catch(error => {
+        if (attempt === 3) throw error;
+        return false;
+      });
+    if (resolved) return;
+    log(`  note  ${label}: tap #${attempt} did not register, tapping again`);
+  }
+}
 
-const returnCard = async page => {
-  await dismissStoryMoments(page);
-  await page.locator('.claimed-card button:has-text("إرجاع")').tap();
-  await waitFor(async () => !(await readBoard(page)).claim, { label: "the card to return to the deck" });
-};
+const placeCard = page => resolveHeldCard(page, "وضع على الصورة", "the placement to resolve");
+
+const returnCard = page => resolveHeldCard(page, "إرجاع", "the card to return to the deck");
 
 const teamFinished = board =>
   board.counters.length > 0 && board.counters.every(counter => counter.accepted >= counter.required);
