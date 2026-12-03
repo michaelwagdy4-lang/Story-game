@@ -26,6 +26,7 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { teamSwatch } from "@/lib/teamColors";
 import { ElioraLogo } from "@/components/brand/ElioraLogo";
 import { JoinCodeForm } from "@/components/JoinCodeForm";
+import { PlayerAvatar } from "@/components/game/PlayerAvatar";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => {
@@ -281,7 +282,13 @@ export default function JoinRoom() {
 
       <main className="join-lobby">
         <section className="join-lobby__hero">
-          <div>
+          {me && (
+            <div className="join-lobby__avatar">
+              <PlayerAvatar seed={me.id} size={92} ring={teamSwatch(team?.color)} />
+              {me.isHost && <Crown className="join-lobby__crown" size={22} aria-hidden="true" />}
+            </div>
+          )}
+          <div className="join-lobby__welcome">
             <span className="studio-kicker">{tr("غرفة الانتظار")} · <span dir="ltr">{room.code}</span></span>
             <h1>
               {tr("أهلًا")} {me?.displayName}
@@ -367,6 +374,7 @@ export default function JoinRoom() {
                         }
                         style={{ opacity: playerItem.connected ? 1 : 0.55 }}
                       >
+                        <PlayerAvatar seed={playerItem.id} size={30} ring={teamSwatch(item.color)} />
                         {playerItem.connected ? <Wifi size={12} /> : <WifiOff size={12} />}
                         {playerItem.displayName}
                         {playerItem.isHost ? <Crown size={12} /> : null}

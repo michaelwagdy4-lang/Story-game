@@ -560,4 +560,11 @@ export const UI_TEXT_EN: Record<string, string> = {
   "حجم الصورة أكبر من 10 ميجابايت. اختر صورة أصغر.": "The image is larger than 10 MB. Choose a smaller image.",
   "تعذر قراءة الصورة من الجهاز. إذا كانت محفوظة في السحابة (مثل صور Google)، نزّلها إلى الجهاز أولًا أو اختر صورة أخرى ثم حاول مرة أخرى.":
     "The image could not be read from the device. If it is stored in the cloud (such as Google Photos), download it to the device first or choose another image, then try again.",
+  "{n} من 5 نجوم": "{n} of 5 stars",
+  "{done} من {total} قطع": "{done} of {total} pieces",
+  "التنقل في اللعبة": "Game navigation",
+  "الصورة": "Picture",
+  "الترتيب": "Ranking",
+  "منصة التتويج": "Winners' podium",
+  "{points} نقطة": "{points} points",
 };

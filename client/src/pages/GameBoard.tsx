@@ -1,4 +1,3 @@
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { categoryIcon, categoryLabel, categoryStyle, type CardCategory } from "@/lib/categories";
 import { wrongAnswerFeedback } from "@/lib/gameFeedback";
@@ -15,6 +14,8 @@ import {
   LockKeyhole,
   Medal,
   RotateCcw,
+  Sparkles,
+  Star,
   Trophy,
   Undo2,
   X,
@@ -26,6 +27,7 @@ import { tr } from "@/lib/uiText";
 import { teamSwatch } from "@/lib/teamColors";
 import { ElioraLogo } from "@/components/brand/ElioraLogo";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { PlayerAvatar } from "@/components/game/PlayerAvatar";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => window.localStorage.getItem(guestKey) ?? "";
@@ -145,34 +147,49 @@ export default function GameBoard() {
       <div className="game-shell eliora-night">
         <main className="results-shell">
           <div className="game-complete">
-            <Trophy size={48} />
+            <div className="results-hero-avatar">
+              <Sparkles className="results-hero-avatar__spark results-hero-avatar__spark--a" size={22} aria-hidden="true" />
+              <Sparkles className="results-hero-avatar__spark results-hero-avatar__spark--b" size={16} aria-hidden="true" />
+              <PlayerAvatar seed={playerId} size={112} ring={teamColor} />
+              <span className="results-hero-avatar__badge"><Trophy size={20} aria-hidden="true" /></span>
+            </div>
             <span className="studio-kicker">{tr("اكتملت الرحلة · الغرفة {code}", { code: data.room.code })}</span>
             <h1>{tr("أحسنتم يا {name}!", { name: data.player.displayName })}</h1>
             <p>{tr("اكتملت القصة. نتيجتك الفردية")} <strong>{data.player.individualScore}</strong> {tr("نقطة.")}</p>
             <Button className="button-gold" onClick={() => navigate(`/join/${code}`)}>{tr("العودة إلى اللوبي")}</Button>
           </div>
+          <Leaderboard data={data.leaderboard} teamNames={teamNames} playerId={playerId} final />
           <CategoryResults
             categories={data.categories ?? []}
             limits={data.allCategoryLimits ?? []}
             accepted={data.acceptedCards ?? []}
             stages={data.stages}
           />
-          <Leaderboard data={data.leaderboard} teamNames={teamNames} final />
         </main>
       </div>
     );
 
   return (
     <div className="game-shell eliora-night">
-      <header className="game-topbar">
-        <Link href={`/join/${code}`} className="join-brand" aria-label={tr("العودة إلى الغرفة")}><ElioraLogo size={30} showArabic={false} /></Link>
+      <header className="game-topbar game-hud">
+        <Link href={`/join/${code}`} className="join-brand game-hud__brand" aria-label={tr("العودة إلى الغرفة")}><ElioraLogo size={30} showArabic={false} /></Link>
+        <div className="game-hud__player">
+          <PlayerAvatar seed={playerId} size={46} ring={teamColor} />
+          <div>
+            <b>{data.player.displayName}</b>
+            <small style={{ color: teamColor }}>{myTeam?.name ?? tr("جارٍ التوزيع")}</small>
+          </div>
+        </div>
+        <div className="game-hud__chips">
+          <span className="hud-chip hud-chip--gold" title={tr("نقاطي")}><Star size={15} aria-hidden="true" /> {data.player.individualScore}<span className="sr-only"> {tr("نقاطي")}</span></span>
+          <span className="hud-chip hud-chip--violet" title={tr("نقاط الفريق")}><Trophy size={15} aria-hidden="true" /> {data.teamScore}<span className="sr-only"> {tr("نقاط الفريق")}</span></span>
+        </div>
         <div className="game-topbar__meta">
           <span className={`status-dot status-dot--${live ? "teal" : "coral"}`} title={tr("{count} متصل", { count: channel.presence.filter(p => p.connected).length })}>
             <span className="status-dot__circle" />
             {live ? tr("مباشر") : channel.status === "reconnecting" ? tr("جارٍ إعادة الاتصال") : tr("غير متصل")}
           </span>
-          <Badge>{tr("جاري اللعب")}</Badge>
-          <span>{tr("الغرفة {code}", { code: data.room.code })}</span>
+          <span className="hud-room">{tr("الغرفة {code}", { code: data.room.code })}</span>
         </div>
       </header>
       {!live && channel.status !== "idle" && (
@@ -191,11 +208,21 @@ export default function GameBoard() {
         </div>
       )}
       <main className="game-layout">
-        <section className="game-main-card">
+        <section className="game-main-card" id="board">
           <div className="game-heading">
             <div><span className="studio-kicker">{tr("المرحلة {n}", { n: stage?.stageNumber ?? "—" })}</span><h1>{stage?.title ?? tr("في انتظار المرحلة التالية")}</h1><p>{stage?.hint || stage?.subtitle || tr("استخدم الكروت لاكتشاف الصورة خطوة بخطوة.")}</p></div>
-            <div className="game-score-pill"><Trophy size={17} /><strong>{data.teamScore}</strong><small>{tr("نقاط الفريق")}</small></div>
           </div>
+          {progress && (
+            <div className="stage-meter">
+              <div className="stage-meter__stars" role="img" aria-label={tr("{n} من 5 نجوم", { n: Math.floor(progressPercent / 20) })}>
+                {[0, 1, 2, 3, 4].map(index => (
+                  <Star key={index} size={20} className={progressPercent >= (index + 1) * 20 ? "is-lit" : ""} aria-hidden="true" />
+                ))}
+              </div>
+              <span className="stage-meter__count">{tr("{done} من {total} قطع", { done: progress.revealedPieces, total: progress.totalPieces })}</span>
+              <div className="stage-meter__bar" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
+            </div>
+          )}
           <div className="stage-art" style={{ "--stage-image": `url(${stage?.imageUrl || stage?.blurredImageUrl || ""})`, "--progress": `${progressPercent}%` } as React.CSSProperties}>
             <div className="stage-art__image" />
             <div className="stage-art__veil"><ImageIcon size={30} /><span>{progressPercent}{tr("% من الصورة مكتشف")}</span></div>
@@ -225,7 +252,7 @@ export default function GameBoard() {
             {feedback === "correct" ? <><Check size={19} /> {tr("صحيح! ظهرت قطعة جديدة من الصورة.")}</> : feedback === "wrong" ? <><X size={19} /> {wrongAnswerFeedback(data.room.wrongPenalty)}</> : <><CircleHelp size={18} /> {tr("اسحب كارتًا ثم قرر: هل يشرح هذه المرحلة؟")}</>}
           </div>
         </section>
-        <aside className="game-side-card">
+        <aside className="game-side-card" id="deck">
           <div className="game-team-head"><div className="team-dot" style={{ background: teamColor }} /><div><span>{tr("فريقك")}</span><strong>{myTeam?.name ?? tr("جارٍ التوزيع")}</strong></div><div className="game-individual-score"><strong>{data.player.individualScore}</strong><small>{tr("نقاطي")}</small></div></div>
           <div className="deck-card"><div className="deck-card__icon"><Layers3 size={30} /></div><div><strong>{data.deckCount}</strong><span>{tr("كارت متبقٍ في المجموعة")}</span></div><Button className="button-gold" onClick={() => draw.mutate({ code, playerId, guestSession })} disabled={Boolean(activeClaim) || draw.isPending || !progress}>{draw.isPending ? <Loader2 className="animate-spin" size={17} /> : <Layers3 size={17} />} {tr("سحب كارت")}</Button></div>
           {categoryLimits.length > 0 && (
@@ -273,7 +300,12 @@ export default function GameBoard() {
           {progress && <div className="game-stats"><div><span>{tr("الكروت الصحيحة")}</span><strong>{progress.correctCards}</strong></div><div><span>{tr("المحاولات الخاطئة")}</span><strong>{progress.wrongCards}</strong></div><div><span>{tr("تقدم المرحلة")}</span><strong>{progress.revealedPieces}/{progress.totalPieces}</strong></div></div>}
         </aside>
       </main>
-      <section className="game-leaderboard-wrap"><Leaderboard data={data.leaderboard} teamNames={teamNames} /></section>
+      <section className="game-leaderboard-wrap" id="ranking"><Leaderboard data={data.leaderboard} teamNames={teamNames} playerId={playerId} /></section>
+      <nav className="game-tabbar" aria-label={tr("التنقل في اللعبة")}>
+        <a href="#board"><ImageIcon size={20} aria-hidden="true" /><span>{tr("الصورة")}</span></a>
+        <a href="#deck" className="game-tabbar__primary"><span className="game-tabbar__fab"><Layers3 size={22} aria-hidden="true" /></span><span>{tr("الكروت")}</span></a>
+        <a href="#ranking"><Medal size={20} aria-hidden="true" /><span>{tr("الترتيب")}</span></a>
+      </nav>
     </div>
   );
 }
@@ -348,7 +380,37 @@ type LeaderboardData = {
   eventCount?: number;
 };
 
-function Leaderboard({ data, teamNames, final = false }: { data: LeaderboardData; teamNames: Map<number, string>; final?: boolean }) {
+function Podium({ teams, players }: { teams: LeaderboardData["teams"]; players: LeaderboardData["players"] }) {
+  const top = teams.slice(0, 3);
+  if (top.length < 2) return null;
+  // Second, first, third: the winner stands in the middle.
+  const order = [top[1], top[0], top[2]].filter(Boolean);
+  return (
+    <ol className="podium" aria-label={tr("منصة التتويج")}>
+      {order.map(team => {
+        const members = players.filter(player => player.teamId === team.id).slice(0, 3);
+        const color = teamSwatch(team.color);
+        return (
+          <li key={team.id} className={`podium__place podium__place--${team.rank}`} style={{ "--team": color } as React.CSSProperties}>
+            <div className="podium__avatars">
+              {team.rank === 1 && <Crown className="podium__crown" size={22} aria-hidden="true" />}
+              {members.length ? (
+                members.map(member => <PlayerAvatar key={member.id} seed={member.id} size={team.rank === 1 ? 58 : 46} ring={color} />)
+              ) : (
+                <span className="team-dot" style={{ background: color }} />
+              )}
+            </div>
+            <strong>{team.name}</strong>
+            <em>{tr("{points} نقطة", { points: team.score })}</em>
+            <div className="podium__block"><span>{team.rank}</span></div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Leaderboard({ data, teamNames, playerId, final = false }: { data: LeaderboardData; teamNames: Map<number, string>; playerId?: number; final?: boolean }) {
   return (
     <section className={`leaderboard-card ${final ? "leaderboard-card--final" : ""}`}>
       <div className="leaderboard-heading">
@@ -358,6 +420,7 @@ function Leaderboard({ data, teamNames, final = false }: { data: LeaderboardData
         </div>
         <small>{tr("{count} أحداث نقاط موثقة", { count: data.eventCount ?? 0 })}</small>
       </div>
+      <Podium teams={data.teams} players={data.players} />
       <div className="leaderboard-grid">
         <div>
           <h3>{tr("ترتيب الفرق")}</h3>
@@ -383,8 +446,9 @@ function Leaderboard({ data, teamNames, final = false }: { data: LeaderboardData
           <h3>{tr("ترتيب اللاعبين")}</h3>
           <div className="leaderboard-list">
             {data.players.slice(0, 8).map(player => (
-              <div className="leaderboard-row" key={player.id}>
+              <div className={`leaderboard-row ${player.id === playerId ? "leaderboard-row--me" : ""}`} key={player.id}>
                 <b>{player.rank}</b>
+                <PlayerAvatar seed={player.id} size={36} ring={teamSwatch(data.teams.find(team => team.id === player.teamId)?.color)} />
                 <div>
                   <strong>{player.displayName}</strong>
                   <small>{(player.teamId !== null && teamNames.get(player.teamId)) || tr("بدون فريق")}</small>
