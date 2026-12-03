@@ -17,6 +17,7 @@ import {
   RotateCcw,
   Sparkles,
   Star,
+  Target,
   Trophy,
   Undo2,
   X,
@@ -32,6 +33,7 @@ import { PlayerAvatar } from "@/components/game/PlayerAvatar";
 import { PuzzleBoard } from "@/components/game/PuzzleBoard";
 import { DeckStack, HeldCard, PlacedPile, SoundControl } from "@/components/game/CardDeck";
 import { sound } from "@/lib/sound";
+import { StoryEnding, StoryMoments } from "@/components/game/StoryMoments";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => window.localStorage.getItem(guestKey) ?? "";
@@ -196,6 +198,11 @@ export default function GameBoard() {
             <p>{tr("اكتملت القصة. نتيجتك الفردية")} <strong>{data.player.individualScore}</strong> {tr("نقطة.")}</p>
             <Button className="button-gold" onClick={() => navigate(`/join/${code}`)}>{tr("العودة إلى اللوبي")}</Button>
           </div>
+          <StoryEnding
+            ending={data.narrative?.ending ?? null}
+            discoveries={data.narrative?.discoveries ?? []}
+            finalObjective={data.story.finalObjective ?? null}
+          />
           <Leaderboard data={data.leaderboard} teamNames={teamNames} playerId={playerId} final />
           <CategoryResults
             categories={data.categories ?? []}
@@ -262,11 +269,19 @@ export default function GameBoard() {
           </span>
         </div>
       )}
+      {!paused && (
+        <StoryMoments
+          scope={`${code}:${playerId}`}
+          story={data.story}
+          currentStage={stage ?? null}
+          discoveries={data.narrative?.discoveries ?? []}
+        />
+      )}
       <div className="game-desktop">
       <main className="game-layout">
         <section className="game-main-card" id="board">
           <div className="game-heading">
-            <div><span className="studio-kicker">{tr("المرحلة {n}", { n: stage?.stageNumber ?? "—" })}</span><h1>{stage?.title ?? tr("في انتظار المرحلة التالية")}</h1><p>{stage?.hint || stage?.subtitle || tr("استخدم الكروت لاكتشاف الصورة خطوة بخطوة.")}</p></div>
+            <div><span className="studio-kicker">{tr("المرحلة {n}", { n: stage?.stageNumber ?? "—" })}</span><h1>{stage?.title ?? tr("في انتظار المرحلة التالية")}</h1><p>{stage?.hint || stage?.subtitle || tr("استخدم الكروت لاكتشاف الصورة خطوة بخطوة.")}</p>{stage?.objective && <p className="stage-objective" data-testid="stage-objective"><Target size={16} aria-hidden="true" /> <span><strong>{tr("مهمة الفصل:")}</strong> {stage.objective}</span></p>}</div>
           </div>
           {progress && (
             <div className="stage-meter">

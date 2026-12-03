@@ -91,6 +91,10 @@ type StoryDraft = {
   description: string;
   category: string;
   educationalObjective: string;
+  missionBrief: string;
+  finalObjective: string;
+  conclusionText: string;
+  learningSummary: string;
   storyLanguage: string;
   coverImageUrl: string;
 };
@@ -103,6 +107,10 @@ type StageDraft = {
   hint: string;
   educationalExplanation: string;
   learningObjective: string;
+  chapterIntro: string;
+  objective: string;
+  discoveryTitle: string;
+  discoveryText: string;
   imageUrl: string;
   blurredImageUrl: string;
 };
@@ -139,6 +147,10 @@ const emptyStory: StoryDraft = {
   description: "",
   category: "",
   educationalObjective: "",
+  missionBrief: "",
+  finalObjective: "",
+  conclusionText: "",
+  learningSummary: "",
   storyLanguage: "ar",
   coverImageUrl: "",
 };
@@ -150,6 +162,10 @@ const emptyStage: StageDraft = {
   hint: "",
   educationalExplanation: "",
   learningObjective: "",
+  chapterIntro: "",
+  objective: "",
+  discoveryTitle: "",
+  discoveryText: "",
   imageUrl: "",
   blurredImageUrl: "",
 };
@@ -405,6 +421,41 @@ function StoryForm({
             placeholder={tr("بنهاية الرحلة، يتوقع أن يفهم اللاعب…")}
           />
         </Field>
+        <fieldset className="studio-narrative" aria-label={tr("مهمة القصة")}>
+          <legend>{tr("مهمة القصة")}</legend>
+          <p className="studio-narrative__hint">{tr("اختياري. يحوّل القصة إلى مغامرة: يرى اللاعبون المهمة في البداية، والخاتمة فقط بعد أن يُنهي فريقهم كل الفصول.")}</p>
+          <Field label={tr("الافتتاحية والمهمة")} wide>
+            <TextArea
+              rows={4}
+              value={draft.missionBrief}
+              onChange={event => update("missionBrief", event.target.value)}
+              placeholder={tr("مثال: تمزّقت خريطة قديمة وتبعثرت أسرارها في ستة أماكن… مهمتكم أن تجمعوا الأدلة وتعيدوا بناءها.")}
+            />
+          </Field>
+          <Field label={tr("الهدف النهائي")} wide>
+            <TextInput
+              value={draft.finalObjective}
+              onChange={event => update("finalObjective", event.target.value)}
+              placeholder={tr("مثال: كشف السر الأخير للخريطة")}
+            />
+          </Field>
+          <Field label={tr("الخاتمة")} wide hint={tr("تظهر للفريق بعد إكمال كل الفصول.")}>
+            <TextArea
+              rows={3}
+              value={draft.conclusionText}
+              onChange={event => update("conclusionText", event.target.value)}
+              placeholder={tr("ماذا حدث بعد أن أكمل الفريق المهمة؟")}
+            />
+          </Field>
+          <Field label={tr("ملخص التعلّم")} wide>
+            <TextArea
+              rows={3}
+              value={draft.learningSummary}
+              onChange={event => update("learningSummary", event.target.value)}
+              placeholder={tr("الأفكار التي خرج بها اللاعبون من الرحلة")}
+            />
+          </Field>
+        </fieldset>
         <Field label={tr("لغة المحتوى")}>
           <select
             className="studio-input"
@@ -559,6 +610,39 @@ function StageForm({
             placeholder={tr("ما الفكرة التي نريد تثبيتها؟")}
           />
         </Field>
+        <fieldset className="studio-narrative" aria-label={tr("الفصل والاكتشاف")}>
+          <legend>{tr("الفصل والاكتشاف")}</legend>
+          <Field label={tr("مقدمة الفصل")} wide hint={tr("تظهر مرة واحدة عند دخول الفريق هذا الفصل.")}>
+            <TextArea
+              rows={3}
+              value={draft.chapterIntro}
+              onChange={event => update("chapterIntro", event.target.value)}
+              placeholder={tr("أين وصل الفريق الآن؟ وما الذي ينتظره؟")}
+            />
+          </Field>
+          <Field label={tr("مهمة الفصل")} wide hint={tr("تبقى ظاهرة أثناء اللعب.")}>
+            <TextInput
+              value={draft.objective}
+              onChange={event => update("objective", event.target.value)}
+              placeholder={tr("مثال: اكتشفوا المكان المخفي في الصورة")}
+            />
+          </Field>
+          <Field label={tr("عنوان الاكتشاف")} wide hint={tr("يُكشف للفريق فقط عندما تكتمل الصورة.")}>
+            <TextInput
+              value={draft.discoveryTitle}
+              onChange={event => update("discoveryTitle", event.target.value)}
+              placeholder={tr("مثال: الرمز السري على البوابة")}
+            />
+          </Field>
+          <Field label={tr("نص الاكتشاف")} wide>
+            <TextArea
+              rows={3}
+              value={draft.discoveryText}
+              onChange={event => update("discoveryText", event.target.value)}
+              placeholder={tr("ما الذي تكشفه الصورة المكتملة عن القصة؟")}
+            />
+          </Field>
+        </fieldset>
       </div>
 
       <div className="stage-form-columns__media">
@@ -1158,6 +1242,10 @@ export default function ContentStudio() {
             description: story.description || "",
             category: story.category || "",
             educationalObjective: story.educationalObjective || "",
+            missionBrief: story.missionBrief || "",
+            finalObjective: story.finalObjective || "",
+            conclusionText: story.conclusionText || "",
+            learningSummary: story.learningSummary || "",
             storyLanguage: story.storyLanguage,
             coverImageUrl: story.coverImageUrl || "",
           }
@@ -1175,6 +1263,10 @@ export default function ContentStudio() {
             hint: stageForEdit.hint || "",
             educationalExplanation: stageForEdit.educationalExplanation || "",
             learningObjective: stageForEdit.learningObjective || "",
+            chapterIntro: stageForEdit.chapterIntro || "",
+            objective: stageForEdit.objective || "",
+            discoveryTitle: stageForEdit.discoveryTitle || "",
+            discoveryText: stageForEdit.discoveryText || "",
             imageUrl: stageForEdit.imageUrl || "",
             blurredImageUrl: stageForEdit.blurredImageUrl || "",
           }
@@ -1261,6 +1353,10 @@ export default function ContentStudio() {
       description: draft.description || null,
       category: draft.category || null,
       educationalObjective: draft.educationalObjective || null,
+      missionBrief: draft.missionBrief || null,
+      finalObjective: draft.finalObjective || null,
+      conclusionText: draft.conclusionText || null,
+      learningSummary: draft.learningSummary || null,
       coverImageUrl: draft.coverImageUrl || null,
     };
     if (modal === "story" && !story) createStoryMutation.mutate(payload);
@@ -1277,6 +1373,10 @@ export default function ContentStudio() {
       hint: draft.hint || null,
       educationalExplanation: draft.educationalExplanation || null,
       learningObjective: draft.learningObjective || null,
+      chapterIntro: draft.chapterIntro || null,
+      objective: draft.objective || null,
+      discoveryTitle: draft.discoveryTitle || null,
+      discoveryText: draft.discoveryText || null,
       imageUrl: draft.imageUrl || null,
       blurredImageUrl: draft.blurredImageUrl || null,
     };

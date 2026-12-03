@@ -62,6 +62,9 @@ const HOST_EMAIL = "host@storyquest.test";
 const HOST_PASSWORD = "storyquest-host-password";
 const REJECTION_MESSAGE = "هذه المجموعة اكتملت، لا يمكن إضافة كروت أخرى من هذه الفئة.";
 const COMPLETION_TOAST = "اكتملت الرحلة بالكامل!";
+const MISSION_BRIEF = "مهمتكم: اكشفوا صورة النور قطعة بعد قطعة.";
+const CHAPTER_OBJECTIVE = "اجمعوا بطاقات الفصل الصحيحة";
+const STORY_CONCLUSION = "عادت الحكاية كاملة بفضل تعاونكم.";
 
 const argv = process.argv.slice(2);
 const has = name => argv.includes(`--${name}`);
@@ -364,7 +367,18 @@ async function auditResponsive(page, label) {
     if (smallTargets.length) log(`  note  ${label} small touch targets: ${smallTargets.slice(0, 3).join("; ")}`);
 }
 
+/** Closes any story moment (mission, chapter, discovery) covering the board. */
+async function dismissStoryMoments(page) {
+  for (let i = 0; i < 6; i += 1) {
+    const button = page.locator('[data-testid^="story-moment-"] .button-gold');
+    if (!(await button.isVisible().catch(() => false))) return;
+    await button.click();
+    await page.waitForTimeout(250);
+  }
+}
+
 async function drawCard(page) {
+  await dismissStoryMoments(page);
   const button = page.locator(".card-deck__draw");
   // The button is disabled while the team has no active stage (its stage is done
   // and it is waiting for the other team), so make that state explicit instead
@@ -389,11 +403,13 @@ async function drawCard(page) {
 }
 
 const placeCard = async page => {
+  await dismissStoryMoments(page);
   await page.locator('.claimed-card button:has-text("وضع على الصورة")').tap();
   await waitFor(async () => !(await readBoard(page)).claim, { label: "the placement to resolve" });
 };
 
 const returnCard = async page => {
+  await dismissStoryMoments(page);
   await page.locator('.claimed-card button:has-text("إرجاع")').tap();
   await waitFor(async () => !(await readBoard(page)).claim, { label: "the card to return to the deck" });
 };
@@ -678,6 +694,18 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   const storyValue = await storySelect.locator("option").nth(1).getAttribute("value");
   if (!storyValue) throw new Error("no published story is available to the room studio");
   await storySelect.selectOption(storyValue);
+  // Story missions: give the played story a briefing, chapter objectives,
+  // discoveries and an ending, exactly as an admin would in the studio.
+  await sql(
+    `update public.stories set mission_brief = $2, final_objective = $3, conclusion_text = $4, learning_summary = $5 where id = $1`,
+    [Number(storyValue), MISSION_BRIEF, "اجمعوا صورة النور كاملة", STORY_CONCLUSION, "التعاون يكشف الصورة كلها"]
+  );
+  await sql(
+    `update public.story_stages set chapter_intro = 'يبدأ الفصل ' || stage_number, objective = $2,
+            discovery_title = 'اكتشاف الفصل ' || stage_number, discovery_text = $3
+      where story_id = $1`,
+    [Number(storyValue), CHAPTER_OBJECTIVE, "وجدتم قطعة من الحكاية"]
+  );
   await host.getByLabel("عدد الفرق").fill("2");
   await host.getByLabel("لاعبون لكل فريق").fill("4");
   await host.getByRole("button", { name: /إنشاء الغرفة/ }).click();
@@ -931,6 +959,26 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     await page.locator(".game-main-card").waitFor({ timeout: 30000 });
   }
   log(`all three players are on the board (room ${code})`);
+  const mission = hostLobby.getByTestId("story-moment-mission");
+  await mission.waitFor({ timeout: 15000 });
+  check((await mission.textContent())?.includes(MISSION_BRIEF), "the story mission briefing opens when the game starts");
+  await shot(hostLobby, "23-story-mission.png");
+  await mission.locator(".button-gold").click();
+  const chapter = hostLobby.getByTestId("story-moment-chapter");
+  await chapter.waitFor({ timeout: 10000 });
+  check((await chapter.textContent())?.includes(CHAPTER_OBJECTIVE), "the chapter introduction follows with its objective");
+  await chapter.locator(".button-gold").click();
+  check(
+    (await hostLobby.getByTestId("stage-objective").textContent())?.includes(CHAPTER_OBJECTIVE),
+    "the chapter objective stays on the board heading"
+  );
+  await hostLobby.reload({ waitUntil: "domcontentloaded" });
+  await hostLobby.locator(".game-main-card").waitFor({ timeout: 30000 });
+  await hostLobby.waitForTimeout(1000);
+  check(
+    !(await hostLobby.locator('[data-testid^="story-moment-"]').isVisible().catch(() => false)),
+    "a story moment already seen does not reopen after a reload"
+  );
   await shot(guestOne, "23-guest-board.png");
   await auditResponsive(hostLobby, "game board");
 
@@ -1007,6 +1055,9 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await shot(host, "23-host-controls-paused.png");
   await host.getByRole("button", { name: /استئناف/ }).click();
   await guestOne.locator(".game-paused-banner").waitFor({ state: "detached", timeout: 20000 });
+  // This guest has not read the mission yet; it opens again once play resumes.
+  await guestOne.getByTestId("story-moment-mission").waitFor({ timeout: 10000 });
+  await dismissStoryMoments(guestOne);
   check(
     await guestOne.getByRole("button", { name: /سحب كارت/ }).isEnabled(),
     "drawing is available again after the host resumes"
@@ -1161,6 +1212,8 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   }
   await hostLobby.reload({ waitUntil: "domcontentloaded" });
   await verifyBoard(hostLobby, "puzzle after refresh");
+  // That guest has not read the mission yet; its dialog would cover the picture.
+  await dismissStoryMoments(guestTwo);
   await verifyBoard(guestTwo, "puzzle on another device");
   await auditResponsive(hostLobby, "puzzle board");
 
@@ -1262,6 +1315,16 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
       board.toasts.join(" | ")
     );
   }
+
+  const ending = hostLobby.getByTestId("story-ending");
+  await ending.waitFor({ timeout: 10000 });
+  const endingText = (await ending.textContent()) ?? "";
+  check(
+    endingText.includes(STORY_CONCLUSION) && endingText.includes("اكتشاف الفصل") && endingText.includes("التعاون يكشف الصورة كلها"),
+    "the results screen tells the story's ending with the team's discoveries and the learning summary",
+    endingText.slice(0, 200)
+  );
+  await shot(hostLobby, "26-story-ending.png");
 
   const results = await hostLobby.evaluate(() => {
     const text = node => (node?.textContent || "").replace(/\s+/g, " ").trim();

@@ -454,6 +454,24 @@ try {
   const replacement = await db.query("select public.sq_join_room('SEAT01', 'hash-seat-2', 'Second') as result");
   check("removing a player frees their seat", replacement.rows[0].result.rejoined === false);
 
+  // ---- Story missions ------------------------------------------------------
+  check(
+    "stories carry an optional mission, final objective, ending and learning summary",
+    (await count(
+      db,
+      `select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'stories'
+         and column_name in ('mission_brief', 'final_objective', 'conclusion_text', 'learning_summary') and is_nullable = 'YES'`
+    )) === 4
+  );
+  check(
+    "stages carry an optional chapter introduction, objective and discovery",
+    (await count(
+      db,
+      `select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'story_stages'
+         and column_name in ('chapter_intro', 'objective', 'discovery_title', 'discovery_text') and is_nullable = 'YES'`
+    )) === 4
+  );
+
   // ---- Team assignment modes -----------------------------------------------
   check(
     "existing rooms default to automatic team assignment",

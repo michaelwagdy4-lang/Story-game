@@ -1040,3 +1040,85 @@ describe("content.uploadImage", () => {
     expect(uploads).toHaveLength(1);
   });
 });
+
+describe("story missions", () => {
+  const ADMIN = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const session = { code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN };
+
+  function admin(fake: FakeSupabase) {
+    return appRouter.createCaller({
+      db: fake as never,
+      user: { id: ADMIN, name: "Admin", email: "admin@example.test", role: "super_admin", lastSignedIn: null },
+    });
+  }
+
+  function narrativeFixtures(): Tables {
+    const tables = fixtures();
+    Object.assign(tables.stories[0], {
+      mission_brief: "Rebuild the torn map.",
+      final_objective: "Find the last secret",
+      conclusion_text: "The map was whole again.",
+      learning_summary: "Grace comes first.",
+    });
+    Object.assign(tables.story_stages[0], {
+      chapter_intro: "You reach the father's house.",
+      objective: "Find who runs to meet the son",
+      discovery_title: "The open arms",
+      discovery_text: "The father ran first.",
+      learning_objective: "Grace meets repentance.",
+    });
+    return tables;
+  }
+
+  it("sends the mission and the chapter's objective, but not an unearned discovery or ending", async () => {
+    const fake = new FakeSupabase(narrativeFixtures());
+    const state = await callerFor(fake).game.state(session);
+    expect(state.story).toMatchObject({ missionBrief: "Rebuild the torn map.", finalObjective: "Find the last secret" });
+    expect(state.progress?.stage).toMatchObject({
+      chapterIntro: "You reach the father's house.",
+      objective: "Find who runs to meet the son",
+      hasDiscovery: true,
+    });
+    const serialised = JSON.stringify(state);
+    expect(serialised).not.toContain("The father ran first.");
+    expect(serialised).not.toContain("The map was whole again.");
+    expect(serialised).not.toContain("Grace comes first.");
+    expect(state.narrative).toEqual({ completedStageIds: [], discoveries: [], ending: null });
+  });
+
+  it("reveals a chapter's discovery and the ending once the team has completed the story", async () => {
+    const fake = new FakeSupabase(narrativeFixtures());
+    fake.tables.team_stage_progress[0].status = "completed";
+    const state = await callerFor(fake).game.state(session);
+    expect(state.narrative.completedStageIds).toEqual([1]);
+    expect(state.narrative.discoveries).toEqual([
+      { stageId: 1, stageNumber: 1, title: "The open arms", text: "The father ran first.", learningObjective: "Grace meets repentance." },
+    ]);
+    expect(state.narrative.ending).toEqual({ conclusion: "The map was whole again.", learningSummary: "Grace comes first." });
+  });
+
+  it("does not celebrate a chapter that has no discovery", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.tables.team_stage_progress[0].status = "completed";
+    const state = await callerFor(fake).game.state(session);
+    expect(state.narrative.discoveries).toEqual([]);
+  });
+
+  it("saves story and chapter missions, and leaves the new columns alone when unused", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const { id } = await admin(fake).content.createStory({ title: "Plain story", storyLanguage: "ar" });
+    const plain = fake.tables.stories.find(row => row.id === id)!;
+    expect("mission_brief" in plain).toBe(false);
+
+    await admin(fake).content.updateStory({ id: 3, missionBrief: "Rebuild the map.", conclusionText: "" });
+    expect(fake.tables.stories[0]).toMatchObject({ mission_brief: "Rebuild the map." });
+    expect("conclusion_text" in fake.tables.stories[0]).toBe(false);
+    // Clearing text that is stored writes null.
+    await admin(fake).content.updateStory({ id: 3, missionBrief: "" });
+    expect(fake.tables.stories[0].mission_brief).toBeNull();
+
+    await admin(fake).content.updateStage({ id: 1, storyId: 3, discoveryTitle: "The open arms", objective: null });
+    expect(fake.tables.story_stages[0]).toMatchObject({ discovery_title: "The open arms" });
+    expect("objective" in fake.tables.story_stages[0]).toBe(false);
+  });
+});
