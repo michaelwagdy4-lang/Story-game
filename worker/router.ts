@@ -29,6 +29,7 @@ import {
   getLobby,
   autoAssignPlayers,
   setPlayerTeam,
+  setTeamLocked,
   TEAM_ASSIGNMENT_MODES,
   getPlayableStory,
   getPlayer,
@@ -144,6 +145,7 @@ const FORBIDDEN_CODES = new Set([
   "PLAYER_REMOVED",
   "TEAM_CHOICE_DISABLED",
   "TEAM_SWITCH_DISABLED",
+  "TEAM_LOCKED",
 ]);
 const CONFLICT_CODES = new Set([
   "ROOM_FULL",
@@ -1440,6 +1442,39 @@ export const appRouter = router({
         }
       }),
 
+    /** Close a team (nobody joins, leaves or is moved) or reopen it. */
+    setTeamLocked: hostProcedure
+      .input(z.object({
+        roomId: z.number().int().positive(),
+        teamId: z.number().int().positive(),
+        locked: z.boolean(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const room = await getRoomById(ctx.db, input.roomId);
+          if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+          if (!canManageRoom(ctx.user, room.host_id)) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "You do not own this room" });
+          }
+          const lobby = await getLobby(ctx.db, room.id);
+          if (!lobby?.teams.some(team => team.id === input.teamId)) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Team not found in this room" });
+          }
+          const result = await setTeamLocked(ctx.db, input.teamId, input.locked);
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: input.locked ? "room.team_locked" : "room.team_unlocked",
+            entityType: "room",
+            entityId: String(room.id),
+            metadata: { teamId: input.teamId },
+          });
+          await notifyRoom(ctx.env, room.code, { type: "game:update", reason: "player:team" });
+          return result;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
     setAvatar: publicProcedure
       .input(z.object({
         playerId: z.number().int().positive(),
@@ -1485,7 +1520,9 @@ export const appRouter = router({
       }),
 
     start: hostProcedure
-      .input(z.object({ roomId: z.number().int().positive() }))
+      // force: the host saw what is missing (players not ready, empty teams)
+      // and chose to start anyway.
+      .input(z.object({ roomId: z.number().int().positive(), force: z.boolean().default(false) }))
       .mutation(async ({ ctx, input }) => {
         try {
           const room = await getRoomById(ctx.db, input.roomId);
@@ -1498,8 +1535,32 @@ export const appRouter = router({
           if (!["open", "lobby"].includes(room.status)) {
             throw new TRPCError({ code: "BAD_REQUEST", message: "Room cannot be started from its current state" });
           }
-          if (!lobby.players.length || lobby.players.some(player => player.status !== "online")) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: "All players must be ready before starting" });
+          if (!lobby.players.length) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "At least one player must join before starting" });
+          }
+          // What a full start would still be waiting for. The host may start
+          // anyway, but only after confirming it (force).
+          const notReady = lobby.players.filter(player => player.status !== "online").length;
+          const seatedTeams = new Set(
+            lobby.players.map(player => player.teamId).filter((id): id is number => id !== null)
+          );
+          const unseated = lobby.players.filter(player => player.teamId === null).length;
+          const emptyTeams = lobby.teams
+            .filter(team => !seatedTeams.has(team.id))
+            .map(team => ({ id: team.id, name: team.name }));
+          const openSeats = lobby.teams.reduce((sum, team) => sum + Math.max(0, team.maxPlayers - lobby.players.filter(player => player.teamId === team.id).length), 0);
+          // Players without a team will be seated, so a team is only certainly
+          // empty when there are not enough unseated players to fill it.
+          const likelyEmpty = unseated > 0 ? emptyTeams.slice(unseated) : emptyTeams;
+          if (!input.force && (notReady > 0 || likelyEmpty.length > 0)) {
+            return {
+              started: false as const,
+              needsConfirmation: true as const,
+              notReady,
+              players: lobby.players.length,
+              emptyTeams: likelyEmpty,
+              openSeats,
+            };
           }
           // Players who never picked a team (a 'choose' room) are seated now,
           // least-loaded team first, so nobody enters the game without one.
@@ -1509,8 +1570,9 @@ export const appRouter = router({
             const seated = await getLobby(ctx.db, input.roomId);
             if (seated) lobby.players = seated.players;
           }
-          if (lobby.teams.some(team => !lobby.players.some(player => player.teamId === team.id))) {
-            throw new TRPCError({ code: "BAD_REQUEST", message: "Every team needs at least one player" });
+          const emptyAtStart = lobby.teams.filter(team => !lobby.players.some(player => player.teamId === team.id));
+          if (emptyAtStart.length === lobby.teams.length) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "Every team is empty" });
           }
           // The countdown belongs to the Durable Object so every client sees the
           // same deadline. Without the binding (unit tests) fall back to the
@@ -1530,8 +1592,11 @@ export const appRouter = router({
             action: "room.started",
             entityType: "room",
             entityId: String(input.roomId),
+            metadata: input.force ? { forced: true, notReady, emptyTeams: emptyAtStart.map(team => team.id) } : undefined,
           });
           return {
+            started: true as const,
+            needsConfirmation: false as const,
             countdownSeconds:
               startedAt && startedAt.ok ? startedAt.seconds : room.countdown_seconds,
           };
@@ -1604,8 +1669,11 @@ export const appRouter = router({
             player.team_id ? listAcceptedCards(ctx.db, room.id, player.team_id) : Promise.resolve([]),
           ]);
 
-        const placedCardIds = new Set(claims.filter(claim => claim.status === "placed").map(claim => claim.cardId));
-        const claimedCardIds = new Set(claims.filter(claim => claim.status === "claimed").map(claim => claim.cardId));
+        // Every team draws from its own copy of the stage's cards (see
+        // sq_draw_card): only this team's claims take cards out of its deck.
+        const teamClaims = claims.filter(claim => claim.teamId === player.team_id);
+        const placedCardIds = new Set(teamClaims.filter(claim => claim.status === "placed").map(claim => claim.cardId));
+        const claimedCardIds = new Set(teamClaims.filter(claim => claim.status === "claimed").map(claim => claim.cardId));
         const deckCount = story.cards.filter(
           card =>
             card.active &&

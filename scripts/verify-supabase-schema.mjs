@@ -503,6 +503,30 @@ try {
   );
   const hostMove = await db.query("select public.sq_set_player_team($1::bigint, $2::bigint, true) as result", [chooser.playerId, tealTeam]);
   check("the host can move a player even when switching is frozen", hostMove.rows[0].result.changed === true);
+  // A closed team keeps its members and takes nobody: not by choice, not by
+  // the host's move, not by automatic seating.
+  await db.query("select public.sq_set_team_locked($1::bigint, true)", [tealTeam]);
+  await expectRejected(
+    db,
+    "nobody can be moved out of a closed team, not even by the host",
+    `select public.sq_set_player_team(${chooser.playerId}, ${goldTeam}, true)`,
+    "TEAM_LOCKED"
+  );
+  await db.query("select public.sq_set_team_locked($1::bigint, false)", [tealTeam]);
+  await db.query("select public.sq_set_team_locked($1::bigint, true)", [goldTeam]);
+  await expectRejected(
+    db,
+    "a closed team refuses a player even when it has a free seat",
+    `select public.sq_set_player_team(${rival.playerId}, ${goldTeam}, true)`,
+    "TEAM_LOCKED"
+  );
+  await expectRejected(
+    db,
+    "automatic seating skips a closed team",
+    `select public.sq_auto_assign_players(${pickRoomId})`,
+    "NO_SEAT"
+  );
+  await db.query("select public.sq_set_team_locked($1::bigint, false)", [goldTeam]);
   const seatedCount = await db.query("select public.sq_auto_assign_players($1::bigint) as result", [pickRoomId]);
   check(
     "players without a team are seated when the game starts",
@@ -973,7 +997,7 @@ try {
   check("repeated submissions award no extra points", Number(correctRows.rows[0].total) === 4);
   await expectRejected(
     db,
-    "the same card cannot be accepted twice in one room",
+    "the same card cannot be accepted twice by one team",
     `insert into public.accepted_stage_cards
        (game_room_id, team_id, stage_id, card_id, category_id, player_id, idempotency_key)
      values (${catRoomId}, ${catTeam1}, ${catStage1Id}, ${prayerCards.rows[0].id}, ${prayer.id}, ${catPlayerId}, 'duplicate-probe')`,
@@ -985,6 +1009,48 @@ try {
     [catRoomId, catTeam1]
   );
   check("category counters are scoped to the team", Number(otherTeamProgress.rows[0].total) === 0);
+
+  // ---- Independent team decks ---------------------------------------------
+  // A card Gold placed is still in Teal's deck: draw it for Teal and accept it.
+  const catTeam2 = catTeams.rows.find(row => row.name === "Teal").id;
+  const tealPlayer = await db.query(
+    `insert into public.room_players (room_id, team_id, display_name, guest_session_hash)
+     values ($1, $2, 'Teal player', 'hash-teal') returning id`,
+    [catRoomId, catTeam2]
+  );
+  const tealPlayerId = tealPlayer.rows[0].id;
+  const sharedCardId = prayerCards.rows[0].id;
+  const parked = await db.query(
+    `update public.cards set active = false
+     where story_id = $1 and id <> $2 and active returning id`,
+    [catStoryId, sharedCardId]
+  );
+  const tealDraw = (
+    await db.query("select public.sq_draw_card('CAT123', $1::bigint, 'hash-teal') as result", [tealPlayerId])
+  ).rows[0].result;
+  check(
+    "a card one team placed is still in another team's deck",
+    String(tealDraw.card?.id) === String(sharedCardId),
+    JSON.stringify(tealDraw)
+  );
+  const tealPlace = (
+    await db.query("select public.sq_place_card($1::bigint, $2::bigint, 'hash-teal') as result", [
+      tealDraw.claimId,
+      tealPlayerId,
+    ])
+  ).rows[0].result;
+  check("another team can accept the same card", tealPlace.accepted === true, JSON.stringify(tealPlace));
+  await expectRejected(
+    db,
+    "a team's deck no longer holds a card it placed",
+    `select public.sq_draw_card('CAT123', ${tealPlayerId}, 'hash-teal')`,
+    "DECK_EMPTY"
+  );
+  if (parked.rows.length) {
+    await db.query("update public.cards set active = true where id = any($1::bigint[])", [
+      parked.rows.map(row => row.id),
+    ]);
+  }
 
   const cardEntry = await db.query(
     "select public.sq_submit_stage_card($1::bigint, $2::bigint, $3::bigint, $4) as result",

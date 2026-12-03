@@ -6,6 +6,28 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — a deck per team, closing a team, starting early
+
+- **Fixed — every team now draws from its own deck.** Before, a card one team
+  held or had placed disappeared from every other team's deck, so the fastest
+  team could starve the others. Now a card leaves only the deck of the team
+  that drew it. The draw is still random among the current stage's cards (plus
+  the story's general cards that belong to no stage), one draw at a time per
+  team. Each team can accept a card once.
+- **Added — the host can close a team** in the lobby. A closed team keeps its
+  players; nobody can join it, leave it or be moved in or out until the host
+  reopens it. Automatic seating skips closed teams.
+- **Added — starting before the room is complete.** If players are not ready,
+  or a team would have nobody, the host sees exactly what is missing and
+  chooses to wait or start now. A forced start is recorded in the activity log.
+  A room with no players at all still cannot start.
+- **Migration:** `20261206120000_team_decks_and_team_lock.sql` (additive; the
+  one-accepted-copy rule moves from per room to per team).
+- **Tests:** database checks for closed teams (choice, host move, automatic
+  seating) and for two teams drawing and accepting the same card; API tests
+  for the confirmation flow, forced start, closing a team and the per-team deck
+  count; browser checks for closing/reopening a team and the start warning.
+
 ### ELIORA — a physical card deck and game sounds
 
 - **Added — the team's deck is a 3D stack** in the team's colour. Its height

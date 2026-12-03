@@ -1536,6 +1536,47 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await host.locator(".room-player-move").first().waitFor({ timeout: 20000 });
   check((await host.locator(".room-player-move").count()) === 2, "the host can move each player to another team");
   await shot(host, "28-team-host-move.png");
+
+  // The host closes a team: nobody joins, leaves or is moved until it reopens.
+  const firstTeamCard = host.locator(".room-team", { has: host.locator(".room-team-lock") }).first();
+  await firstTeamCard.locator(".room-team-lock").click();
+  await waitFor(async () => ((await host.locator('.room-team[data-locked="true"]').count()) === 1 ? true : null), {
+    label: "the host's lobby shows the closed team",
+  });
+  const lockedRows = await sql(
+    "select t.locked from public.room_teams t join public.game_rooms r on r.id = t.room_id where r.code = $1 order by t.id",
+    [pickCode]
+  );
+  check(
+    lockedRows.map(row => row.locked).join(",") === "true,false",
+    "closing a team is stored on the server",
+    JSON.stringify(lockedRows)
+  );
+  check(
+    (await host.locator(".room-player-move").count()) === 0,
+    "nobody can be moved into or out of a closed team",
+    String(await host.locator(".room-player-move").count())
+  );
+  await shot(host, "28-team-closed.png");
+  await firstTeamCard.locator(".room-team-lock").click();
+  await waitFor(async () => ((await host.locator('.room-team[data-locked="true"]').count()) === 0 ? true : null), {
+    label: "the team reopens",
+  });
+  check(true, "the host can reopen a closed team");
+
+  // Starting before everyone is ready asks the host first; waiting changes nothing.
+  await host.getByRole("button", { name: /بدء الجلسة/ }).click();
+  const warnings = host.getByTestId("start-warnings");
+  await warnings.waitFor({ timeout: 20000 });
+  check(
+    /لم يضغطوا/.test((await warnings.textContent()) ?? ""),
+    "starting with players not ready shows what is missing and asks to confirm",
+    (await warnings.textContent()) ?? ""
+  );
+  await shot(host, "28-start-confirm.png");
+  await host.getByRole("button", { name: "انتظار" }).click();
+  const stillLobby = await sql("select status from public.game_rooms where code = $1", [pickCode]);
+  check(stillLobby[0]?.status === "lobby", "choosing to wait does not start the room", JSON.stringify(stillLobby));
   for (const page of chooserPages) await page.context().close();
 
   if (errors.length) {

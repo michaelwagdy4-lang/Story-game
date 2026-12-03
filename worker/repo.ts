@@ -54,6 +54,8 @@ export type TeamRow = {
   max_players: number;
   assigned_stage_id: number | null;
   status: string;
+  /** Absent until migration 20261206120000 is applied. */
+  locked?: boolean | null;
   created_at: string;
   updated_at: string;
 };
@@ -152,6 +154,7 @@ export function teamDto(row: TeamRow) {
     maxPlayers: row.max_players,
     assignedStageId: row.assigned_stage_id === null ? null : Number(row.assigned_stage_id),
     status: row.status,
+    locked: row.locked === true,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -1292,6 +1295,14 @@ export async function setPlayerTeam(db: Db, playerId: number, teamId: number, by
     previousTeamId: result.previousTeamId == null ? null : Number(result.previousTeamId),
     changed: Boolean(result.changed),
   };
+}
+
+/** Closes or reopens a team (see sq_set_team_locked). */
+export async function setTeamLocked(db: Db, teamId: number, locked: boolean) {
+  const result = await unwrap<{ teamId: number; locked: boolean }>(
+    db.rpc("sq_set_team_locked", { p_team_id: teamId, p_locked: locked })
+  );
+  return { teamId: Number(result.teamId), locked: Boolean(result.locked) };
 }
 
 /** Seats every player still without a team; returns how many were seated. */

@@ -819,6 +819,7 @@ describe("team assignment modes", () => {
     tables.game_rooms[0].status = "lobby";
     tables.game_rooms[0].team_assignment_mode = mode;
     tables.audit_events = [];
+    tables.room_teams.push({ ...tables.room_teams[0], id: 2, name: "Teal", color: "teal" });
     return tables;
   }
 
@@ -886,9 +887,96 @@ describe("team assignment modes", () => {
       for (const row of fake.tables.room_players) if (row.team_id === null) row.team_id = 1;
       return 1;
     };
-    await as(fake, HOST_ID, "game_host").rooms.start({ roomId: 9 });
+    // One player for two teams: the host is asked first, then confirms.
+    await expect(as(fake, HOST_ID, "game_host").rooms.start({ roomId: 9 })).resolves.toMatchObject({
+      started: false,
+      needsConfirmation: true,
+      notReady: 0,
+      emptyTeams: [{ id: 2 }],
+    });
+    expect(fake.rpcCalls.map(call => call.name)).not.toContain("sq_auto_assign_players");
+    await expect(as(fake, HOST_ID, "game_host").rooms.start({ roomId: 9, force: true })).resolves.toMatchObject({
+      started: true,
+    });
     expect(fake.rpcCalls.map(call => call.name)).toContain("sq_auto_assign_players");
     expect(player.team_id).toBe(1);
+    expect(fake.tables.audit_events.at(-1)).toMatchObject({ action: "room.started", metadata: { forced: true } });
+  });
+
+  it("asks before starting while players are not ready, and starts when the host confirms", async () => {
+    const fake = new FakeSupabase(lobbyFixtures("auto"));
+    fake.tables.room_players[0].status = "waiting";
+    fake.tables.room_players.push({
+      ...fake.tables.room_players[0],
+      id: 6,
+      team_id: 2,
+      guest_session_hash: "other-hash",
+      status: "online",
+    });
+    const host = as(fake, HOST_ID, "game_host");
+    await expect(host.rooms.start({ roomId: 9 })).resolves.toMatchObject({
+      started: false,
+      needsConfirmation: true,
+      notReady: 1,
+      players: 2,
+      emptyTeams: [],
+    });
+    expect(fake.tables.game_rooms[0].status).toBe("lobby");
+    await expect(host.rooms.start({ roomId: 9, force: true })).resolves.toMatchObject({ started: true });
+    expect(fake.tables.game_rooms[0].status).toBe("countdown");
+  });
+
+  it("starts without asking when everyone is ready and every team has a player", async () => {
+    const fake = new FakeSupabase(lobbyFixtures("auto"));
+    fake.tables.room_players[0].status = "online";
+    fake.tables.room_players.push({ ...fake.tables.room_players[0], id: 6, team_id: 2, guest_session_hash: "other-hash" });
+    await expect(as(fake, HOST_ID, "game_host").rooms.start({ roomId: 9 })).resolves.toMatchObject({ started: true });
+  });
+
+  it("lets only the room's host close a team, through the locking RPC", async () => {
+    const fake = new FakeSupabase(lobbyFixtures("choose"));
+    fake.rpcHandlers.sq_set_team_locked = args => {
+      expect(args).toEqual({ p_team_id: 2, p_locked: true });
+      return { teamId: 2, locked: true };
+    };
+    await expect(
+      as(fake, OTHER_HOST_ID, "game_host").rooms.setTeamLocked({ roomId: 9, teamId: 2, locked: true })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      as(fake, HOST_ID, "game_host").rooms.setTeamLocked({ roomId: 9, teamId: 999, locked: true })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(fake.rpcCalls.map(call => call.name)).not.toContain("sq_set_team_locked");
+    await expect(
+      as(fake, HOST_ID, "game_host").rooms.setTeamLocked({ roomId: 9, teamId: 2, locked: true })
+    ).resolves.toEqual({ teamId: 2, locked: true });
+    expect(fake.tables.audit_events.at(-1)).toMatchObject({ action: "room.team_locked", metadata: { teamId: 2 } });
+  });
+
+  it("reports a closed team as a refusal the player can understand", async () => {
+    const fake = new FakeSupabase(lobbyFixtures("choose"));
+    fake.rpcHandlers.sq_set_player_team = () => {
+      throw Object.assign(new Error("TEAM_LOCKED: The host closed this team"), { code: "TEAM_LOCKED" });
+    };
+    await expect(callerFor(fake).rooms.chooseTeam({ ...session, teamId: 2 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("counts the deck for the player's own team only", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const before = await callerFor(fake).game.state({ code: "ABC123", ...session });
+    // Another team placing every card must not empty this team's deck.
+    const cardIds = (fake.tables.cards ?? []).map(card => card.id);
+    fake.tables.card_claims.push(...cardIds.map((cardId, index) => ({
+      id: 900 + index,
+      session_id: 2,
+      card_id: cardId,
+      team_id: 2,
+      player_id: 77,
+      status: "placed",
+      claimed_at: "2026-11-30T09:20:00.000Z",
+    })));
+    const after = await callerFor(fake).game.state({ code: "ABC123", ...session });
+    expect(cardIds.length).toBeGreaterThan(0);
+    expect(after.deckCount).toBe(before.deckCount);
   });
 
   it("lets only the room's host move a player, with the host override and an audit entry", async () => {

@@ -126,6 +126,8 @@ export default function JoinRoom() {
           ? tr("امتلأ هذا الفريق للتو، اختر فريقًا آخر.")
           : /SWITCH_DISABLED/i.test(error.message)
             ? tr("لا يمكن تغيير الفريق في هذه الغرفة.")
+          : /TEAM_LOCKED|closed this team/i.test(error.message)
+            ? tr("أغلق قائد اللعبة هذا الفريق.")
             : error.message
       );
     },
@@ -185,7 +187,9 @@ export default function JoinRoom() {
     Boolean(playerId) &&
     lobbyOpen &&
     roomMode !== "auto" &&
-    (myTeamId === null || (lobby.data?.room.allowTeamSwitch ?? true));
+    (myTeamId === null || (lobby.data?.room.allowTeamSwitch ?? true)) &&
+    // The host closed the player's team: nobody leaves it until it reopens.
+    !lobby.data?.teams.find(team => team.id === myTeamId)?.locked;
 
   // The authoritative transition: the Durable Object broadcasts `room:active`
   // after its alarm fires. Navigate exactly once.
@@ -489,19 +493,22 @@ export default function JoinRoom() {
                 {canPickTeam && item.id !== myTeamId && (() => {
                   const taken = presence.filter(playerItem => playerItem.teamId === item.id).length;
                   const full = taken >= item.maxPlayers;
+                  const closed = Boolean(lobby.data?.teams.find(team => team.id === item.id)?.locked);
                   return (
                     <Button
                       type="button"
                       variant="outline"
                       className="join-team__pick"
                       data-testid={`join-team-pick-${item.id}`}
-                      disabled={full || chooseTeam.isPending}
+                      disabled={full || closed || chooseTeam.isPending}
                       onClick={() =>
                         playerId &&
                         chooseTeam.mutate({ playerId, guestSession: getGuestSession(), teamId: item.id })
                       }
                     >
-                      {full
+                      {closed
+                        ? tr("الفريق مغلق")
+                        : full
                         ? tr("الفريق مكتمل")
                         : myTeamId === null
                           ? tr("انضم لهذا الفريق")
