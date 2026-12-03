@@ -173,6 +173,14 @@ const TOAST_RECORDER = () => {
       const text = (node.textContent || "").replace(/\s+/g, " ").trim();
       if (text && !window[key].includes(text)) window[key].push(text);
     });
+    // A picture completed on screen (the seams fade, a light sweeps across).
+    if (document.querySelector('.puzzle-board[data-completing="true"][data-complete="true"]')) window.__puzzleCompleted = true;
+    // Teammate cues on the picture last a moment; keep every one seen.
+    window.__teammateCues = window.__teammateCues ?? [];
+    document.querySelectorAll('[data-testid="teammate-cue"]').forEach(node => {
+      const text = (node.textContent || "").replace(/\s+/g, " ").trim();
+      if (text && !window.__teammateCues.includes(text)) window.__teammateCues.push(text);
+    });
   };
   const observer = new MutationObserver(collect);
   observer.observe(document, { childList: true, subtree: true, characterData: true });
@@ -695,6 +703,44 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     "Storage serves the exact uploaded bytes (no thumbnail or re-encode for a small image)",
     `${storedImage.status} ${storedImage.headers.get("content-type")} ${storedBytes.length}/${stageImage.length}`
   );
+
+  // ---- Admin Studio: a card previewed as a player will hold it -----------
+  log("content: previewing a card as the player sees it");
+  await host.getByRole("button", { name: /^الكروت/ }).click();
+  await host.locator(".studio-row-actions").first().getByRole("button", { name: "تعديل" }).click();
+  const cardPreview = host.locator('[data-testid="card-player-preview"]');
+  await cardPreview.waitFor({ timeout: 20000 });
+  const cardTitleValue = await host.getByPlaceholder("مثال: نحميا يسمع الخبر").inputValue();
+  check(
+    ((await cardPreview.locator(".held-card__front h2").textContent()) ?? "").trim() === cardTitleValue.trim(),
+    "the card editor previews the card with the player's own card component",
+    cardTitleValue
+  );
+  const categorySelect = host.locator("select.studio-input").filter({ has: host.locator("option", { hasText: "اختر الفئة" }) });
+  const categoryOptions = await categorySelect.locator("option").evaluateAll(nodes =>
+    nodes.filter(node => node.value).map(node => ({ value: node.value, label: (node.textContent || "").trim() }))
+  );
+  const currentCategory = await categorySelect.inputValue();
+  const otherCategory = categoryOptions.find(option => option.value !== currentCategory);
+  if (otherCategory) {
+    await categorySelect.selectOption(otherCategory.value);
+    const badge = ((await cardPreview.locator(".card-category-badge").textContent()) ?? "").trim();
+    check(badge === otherCategory.label, "the preview follows the category being chosen", `${badge} / ${otherCategory.label}`);
+  }
+  await host.locator('[data-testid="card-preview-deal"]').click();
+  const previewDeal = await host.evaluate(async () => {
+    const card = () => document.querySelector('[data-testid="card-player-preview"] [data-testid="held-card"]');
+    const dealing = card()?.classList.contains("is-dealing") && card()?.getAttribute("data-ready") === "false";
+    await new Promise(resolve => setTimeout(resolve, 1400));
+    return { dealing, readyAfter: card()?.getAttribute("data-ready") };
+  });
+  check(
+    previewDeal.dealing && previewDeal.readyAfter === "true",
+    "the preview replays the player's deal: face down first, then turned over",
+    JSON.stringify(previewDeal)
+  );
+  await shot(host, "18-card-player-preview.png");
+  await host.getByRole("button", { name: "إلغاء", exact: true }).click();
 
   log("host: creating a two-team room");
   await host.goto(url("/workspace/rooms"), { waitUntil: "domcontentloaded" });
@@ -1367,6 +1413,24 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   );
   await shot(hostLobby, "24-category-progress.png");
 
+  // A teammate's correct card shows on the other players' pictures.
+  const teammateCues = await waitFor(
+    async () => {
+      const cues = await guestTwo.evaluate(() => window.__teammateCues ?? []);
+      return cues.some(cue => cue.includes("Host Captain")) ? cues : null;
+    },
+    { label: "the teammate cue on Gold Mate's picture", timeout: 20000 }
+  );
+  check(
+    teammateCues.some(cue => cue.includes("Host Captain") && cue.includes("في مكانه")),
+    "a teammate's correct card shows by name on the other players' pictures",
+    JSON.stringify(teammateCues)
+  );
+  check(
+    (await hostLobby.evaluate(() => window.__teammateCues ?? [])).every(cue => !cue.includes("Host Captain")),
+    "a player's own placement is not announced to them as a teammate's"
+  );
+
   // ---- The puzzle shows the complete uploaded image, aligned -------------
   log("puzzle: checking the board against the uploaded image");
   const verifyBoard = async (page, label) => {
@@ -1566,6 +1630,13 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     }
     completed = (await Promise.all(players.map(([, page]) => readBoard(page)))).every(board => board.results);
   }
+
+  const sawCompletion = await Promise.all(players.map(([, page]) => page.evaluate(() => Boolean(window.__puzzleCompleted))));
+  check(
+    sawCompletion.some(Boolean),
+    "a completed stage shows its whole picture before the next stage",
+    JSON.stringify(sawCompletion)
+  );
 
   // ---- Results ------------------------------------------------------------
   for (const [label, page] of players) {

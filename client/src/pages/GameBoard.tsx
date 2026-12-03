@@ -39,6 +39,7 @@ import { sound } from "@/lib/sound";
 import { StoryEnding, StoryMoments } from "@/components/game/StoryMoments";
 import { TeamActivityFeed } from "@/components/game/TeamActivityFeed";
 import { freshTeammateEvents } from "@/lib/teamCues";
+import { usePictureFinale, type BoardPicture } from "@/lib/pictureFinale";
 import { AchievementGallery, AchievementToasts } from "@/components/game/Achievements";
 import { StageGallery, StageWinners } from "@/components/game/StageResults";
 
@@ -211,6 +212,21 @@ export default function GameBoard() {
     [state.data?.leaderboard.teams]
   );
   const progressPercent = progress ? Math.round((progress.revealedPieces / Math.max(1, progress.totalPieces)) * 100) : 0;
+  // The finished picture stays on screen for a moment before the next stage.
+  const currentPicture = useMemo<BoardPicture | null>(
+    () =>
+      stage && state.data
+        ? {
+            stageId: stage.id,
+            imageUrl: stage.imageUrl,
+            blurredImageUrl: stage.blurredImageUrl,
+            pieces: state.data.puzzle.pieces ?? [],
+            discoveredIds: state.data.puzzle.discoveredPieceIds ?? [],
+          }
+        : null,
+    [stage, state.data]
+  );
+  const finale = usePictureFinale(currentPicture);
 
   useEffect(() => {
     if (state.data?.room.status === "completed") {
@@ -400,15 +416,27 @@ export default function GameBoard() {
               <div className="stage-meter__bar" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
             </div>
           )}
-          <PuzzleBoard
-            imageUrl={stage?.imageUrl}
-            blurredImageUrl={stage?.blurredImageUrl}
-            pieces={puzzlePieces}
-            discoveredIds={discoveredPieceIds}
-            progressPercent={progressPercent}
-            seed={stage?.id ?? 1}
-            cue={teammateCue}
-          />
+          {finale ? (
+            <PuzzleBoard
+              imageUrl={finale.imageUrl}
+              blurredImageUrl={finale.blurredImageUrl}
+              pieces={finale.pieces}
+              discoveredIds={new Set(finale.discoveredIds)}
+              progressPercent={100}
+              seed={finale.stageId}
+              cue={teammateCue ?? { id: `finale:${finale.stageId}`, text: tr("اكتملت الصورة! أنهى فريقكم هذا الفصل.") }}
+            />
+          ) : (
+            <PuzzleBoard
+              imageUrl={stage?.imageUrl}
+              blurredImageUrl={stage?.blurredImageUrl}
+              pieces={puzzlePieces}
+              discoveredIds={discoveredPieceIds}
+              progressPercent={progressPercent}
+              seed={stage?.id ?? 1}
+              cue={teammateCue}
+            />
+          )}
           {stageRoom && stage?.description && (
             <p className="stage-description" data-testid="stage-description">{stage.description}</p>
           )}
