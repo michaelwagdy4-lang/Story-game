@@ -373,9 +373,9 @@ export class RoomCoordinator {
    * row so a stale or spoofed profile id cannot start someone else's room.
    */
   private async handleInternalStart(request: Request): Promise<Response> {
-    let body: { roomCode?: string; hostProfileId?: string };
+    let body: { roomCode?: string; hostProfileId?: string; allowUnready?: boolean };
     try {
-      body = (await request.json()) as { roomCode?: string; hostProfileId?: string };
+      body = (await request.json()) as { roomCode?: string; hostProfileId?: string; allowUnready?: boolean };
     } catch {
       return json({ error: "Invalid JSON" }, 400);
     }
@@ -386,6 +386,9 @@ export class RoomCoordinator {
       roomCode: body.roomCode.toUpperCase(),
       startedBy: null,
       hostProfileId: body.hostProfileId,
+      // The Worker's own start paths: the host confirmed starting anyway, or
+      // a stage room started by itself once its groups were full.
+      requireReady: body.allowUnready !== true,
       fail: (code, message) => {
         failure = { code, message };
       },
@@ -403,6 +406,8 @@ export class RoomCoordinator {
     roomCode: string;
     startedBy: number | null;
     hostProfileId: string | null;
+    /** Every player must have pressed "ready" (the default). */
+    requireReady?: boolean;
     fail: (code: string, message: string) => void;
   }): Promise<{ ok: true; endsAt: number; seconds: number } | null> {
     const existing = await this.getPendingStart();
@@ -444,7 +449,7 @@ export class RoomCoordinator {
       return null;
     }
     const rows = players.data ?? [];
-    if (!rows.length || rows.some(player => player.status !== "online")) {
+    if (!rows.length || (options.requireReady !== false && rows.some(player => player.status !== "online"))) {
       options.fail("PLAYERS_NOT_READY", "All players must be ready before starting");
       return null;
     }

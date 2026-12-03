@@ -361,6 +361,7 @@ export const scoreLedger = mysqlTable(
       "wrong_card",
       "stage_completion",
       "story_completion",
+      "finish_bonus",
     ]).notNull(),
     pointsDelta: int("pointsDelta").notNull(),
     idempotencyKey: varchar("idempotencyKey", { length: 180 }).notNull(),

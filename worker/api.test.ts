@@ -242,7 +242,7 @@ describe("rooms.join password migration", () => {
 
     const result = await callerFor(fake).rooms.join({ ...joinInput, password: "old-room-password" });
     const upgradedHash = String(fake.tables.game_rooms[0].password_hash);
-    expect(result).toEqual({ playerId: 8, roomCode: "ABC123", teamId: 1, avatarSaved: false });
+    expect(result).toEqual({ playerId: 8, roomCode: "ABC123", teamId: 1, avatarSaved: false, autoStarted: false });
     expect(upgradedHash).toMatch(/^pbkdf2-sha256\$v1\$/);
     expect(await verifyRoomPassword("old-room-password", upgradedHash)).toEqual({ valid: true, needsUpgrade: false });
     expect(JSON.stringify(result)).not.toContain(upgradedHash);
@@ -878,7 +878,7 @@ describe("team assignment modes", () => {
       expect(args).toEqual({ p_player_id: 5, p_team_id: 1, p_by_host: false });
       return { playerId: 5, teamId: 1, previousTeamId: null, changed: true };
     };
-    await expect(callerFor(fake).rooms.chooseTeam({ ...session, teamId: 1 })).resolves.toEqual({ teamId: 1, changed: true });
+    await expect(callerFor(fake).rooms.chooseTeam({ ...session, teamId: 1 })).resolves.toEqual({ teamId: 1, changed: true, autoStarted: false });
   });
 
   it("refuses another player's session before calling the RPC", async () => {
@@ -977,7 +977,7 @@ describe("team assignment modes", () => {
     expect(fake.rpcCalls.map(call => call.name)).not.toContain("sq_set_team_locked");
     await expect(
       as(fake, HOST_ID, "game_host").rooms.setTeamLocked({ roomId: 9, teamId: 2, locked: true })
-    ).resolves.toEqual({ teamId: 2, locked: true });
+    ).resolves.toEqual({ teamId: 2, locked: true, autoStarted: false });
     expect(fake.tables.audit_events.at(-1)).toMatchObject({ action: "room.team_locked", metadata: { teamId: 2 } });
   });
 
@@ -1211,5 +1211,122 @@ describe("team activity feed", () => {
     const earned = state.achievements.filter(item => item.earned).map(item => item.id);
     expect(earned).toEqual(["first-light"]);
     expect(state.achievements).toHaveLength(7);
+  });
+});
+
+describe("stage rooms: one group per stage", () => {
+  const session = { code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN };
+  const host = (fake: FakeSupabase) =>
+    appRouter.createCaller({
+      db: fake as never,
+      user: { id: HOST_ID, name: "Host", email: "host@example.test", role: "game_host", lastSignedIn: null },
+    });
+
+  function stageFixtures(autoStart: boolean): Tables {
+    const tables = fixtures();
+    tables.stories[0].auto_start = autoStart;
+    tables.stories[0].description = "A short story summary.";
+    tables.story_stages.push({ ...tables.story_stages[0], id: 2, stage_number: 2, title: "The Feast" });
+    const room = tables.game_rooms[0];
+    room.status = "lobby";
+    room.play_mode = "stages";
+    room.team_assignment_mode = "choose";
+    tables.room_teams = [
+      { ...tables.room_teams[0], id: 1, name: "1. The Return", assigned_stage_id: 1, max_players: 1, status: "waiting", locked: false },
+      { ...tables.room_teams[0], id: 2, name: "2. The Feast", color: "teal", assigned_stage_id: 2, max_players: 2, status: "waiting", locked: false },
+    ];
+    tables.audit_events = [];
+    tables.room_players[0].status = "online";
+    return tables;
+  }
+
+  it("creates one group per stage, in stage order, and lets players choose", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.tables.story_stages.push({ ...fake.tables.story_stages[0], id: 2, stage_number: 2, title: "The Feast" });
+    const created = await host(fake).rooms.create({
+      name: "Stage room",
+      storyId: 3,
+      teamCount: 2,
+      playersPerTeam: 3,
+      playMode: "stages",
+    });
+    const room = fake.tables.game_rooms.find(row => row.id === created.id)!;
+    expect(room).toMatchObject({ play_mode: "stages", team_assignment_mode: "choose", team_count: 2, max_players: 6 });
+    const teams = fake.tables.room_teams.filter(row => row.room_id === created.id);
+    expect(teams.map(team => [team.name, team.assigned_stage_id, team.max_players])).toEqual([
+      ["1. The Return", 1, 3],
+      ["2. The Feast", 2, 3],
+    ]);
+  });
+
+  it("keeps the classic room unchanged: no play mode is written", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const created = await host(fake).rooms.create({ name: "Classic room", storyId: 3, teamCount: 2, playersPerTeam: 3 });
+    expect(fake.tables.game_rooms.find(row => row.id === created.id)).not.toHaveProperty("play_mode");
+    expect(fake.tables.room_teams.filter(row => row.room_id === created.id).every(team => team.assigned_stage_id == null)).toBe(true);
+  });
+
+  it("shows the lobby the story summary and the stages to choose from", async () => {
+    const fake = new FakeSupabase(stageFixtures(false));
+    const lobby = await callerFor(fake).rooms.getLobby({ code: "ABC123" });
+    expect(lobby.room.playMode).toBe("stages");
+    expect(lobby.storyDescription).toBe("A short story summary.");
+    expect(lobby.stages.map(stage => [stage.id, stage.title])).toEqual([[1, "The Return"], [2, "The Feast"]]);
+    expect(lobby.teams.map(team => team.assignedStageId)).toEqual([1, 2]);
+    expect(JSON.stringify(lobby.stages)).not.toContain("educational");
+  });
+
+  it("starts by itself once every group is full or closed, when the story says so", async () => {
+    const fake = new FakeSupabase(stageFixtures(true));
+    fake.rpcHandlers.sq_set_team_locked = args => {
+      const team = fake.tables.room_teams.find(row => row.id === args.p_team_id)!;
+      team.locked = args.p_locked;
+      return { teamId: team.id, locked: team.locked };
+    };
+    // Group 1 is full (one seat, one player); group 2 is still open.
+    expect(fake.tables.game_rooms[0].status).toBe("lobby");
+    await expect(host(fake).rooms.setTeamLocked({ roomId: 9, teamId: 2, locked: true })).resolves.toMatchObject({
+      autoStarted: true,
+    });
+    expect(fake.tables.game_rooms[0].status).toBe("countdown");
+    expect(fake.tables.audit_events.at(-1)).toMatchObject({ action: "room.auto_started", actor_id: HOST_ID });
+  });
+
+  it("waits for the host when the story starts manually, or while a seat is open", async () => {
+    const manual = new FakeSupabase(stageFixtures(false));
+    manual.rpcHandlers.sq_set_team_locked = () => ({ teamId: 2, locked: true });
+    manual.tables.room_teams[1].locked = true;
+    await expect(host(manual).rooms.setTeamLocked({ roomId: 9, teamId: 2, locked: true })).resolves.toMatchObject({
+      autoStarted: false,
+    });
+    expect(manual.tables.game_rooms[0].status).toBe("lobby");
+
+    const open = new FakeSupabase(stageFixtures(true));
+    open.rpcHandlers.sq_set_player_team = () => ({ playerId: 5, teamId: 2, previousTeamId: 1, changed: true });
+    open.tables.room_players[0].team_id = 2;
+    // Group 2 has one of two seats taken and group 1 is empty: nothing starts.
+    await expect(
+      callerFor(open).rooms.chooseTeam({ playerId: 5, guestSession: GUEST_TOKEN, teamId: 2 })
+    ).resolves.toMatchObject({ autoStarted: false });
+    expect(open.tables.game_rooms[0].status).toBe("lobby");
+  });
+
+  it("counts the library of a stage room: placed by anyone and filled categories are out", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.tables.game_rooms[0].play_mode = "stages";
+    fake.tables.cards.push(
+      { ...fake.tables.cards[0], id: 70, stage_id: 2, title: "Feast", category_id: 1 },
+      { ...fake.tables.cards[0], id: 71, stage_id: 2, title: "Ring", category_id: 2 }
+    );
+    expect((await callerFor(fake).game.state(session)).deckCount).toBe(2);
+    // Another group placed card 70 on its own stage: gone for everyone.
+    fake.tables.card_claims.push({ id: 901, session_id: 2, card_id: 70, team_id: 2, player_id: 77, status: "placed", claimed_at: "2026-11-30T09:21:00.000Z" });
+    const state = await callerFor(fake).game.state(session);
+    expect(state.deckCount).toBe(1);
+    expect(state.room.playMode).toBe("stages");
+    // This group's stage filled category 2: its cards leave this library.
+    fake.tables.stage_category_limits.push({ id: 1, stage_id: 1, category_id: 2, required_count: 1, max_count: 1 });
+    fake.tables.game_stage_category_progress.push({ id: 1, game_room_id: 9, team_id: 1, stage_id: 1, category_id: 2, accepted_count: 1 });
+    expect((await callerFor(fake).game.state(session)).deckCount).toBe(0);
   });
 });
