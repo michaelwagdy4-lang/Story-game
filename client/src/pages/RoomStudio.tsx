@@ -29,6 +29,8 @@ import {
   Users,
   X,
   Shuffle,
+  Lock,
+  LockOpen,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
@@ -137,6 +139,7 @@ export default function RoomStudio() {
   const [confirm, setConfirm] = useState<
     | { kind: "end" }
     | { kind: "remove"; playerId: number; name: string }
+    | { kind: "start"; notReady: number; players: number; emptyTeams: string[] }
     | null
   >(null);
   const [reportOpen, setReportOpen] = useState(false);
@@ -171,7 +174,28 @@ export default function RoomStudio() {
   });
   const startRoom = trpc.rooms.start.useMutation({
     onSuccess: result => {
+      if (result.needsConfirmation) {
+        // Not everyone is ready or a team is still empty: the host decides.
+        setConfirm({
+          kind: "start",
+          notReady: result.notReady,
+          players: result.players,
+          emptyTeams: result.emptyTeams.map(team => team.name),
+        });
+        return;
+      }
+      setConfirm(null);
       setCountdown(result.countdownSeconds);
+    },
+    onError: error => {
+      setConfirm(null);
+      toast.error(error.message);
+    },
+  });
+  const lockTeam = trpc.rooms.setTeamLocked.useMutation({
+    onSuccess: result => {
+      toast.success(result.locked ? tr("أُغلق الفريق: لا دخول ولا خروج") : tr("أُعيد فتح الفريق"));
+      void lobby.refetch();
     },
     onError: error => toast.error(error.message),
   });
@@ -384,7 +408,7 @@ export default function RoomStudio() {
                               <TeamMoveSelect
                                 playerName={player.displayName}
                                 currentTeamId={null}
-                                teams={lobby.data.teams}
+                                teams={lobby.data.teams.filter(team => !team.locked)}
                                 disabled={movePlayer.isPending}
                                 onMove={teamId =>
                                   movePlayer.mutate({ roomId: lobby.data.room.id, playerId: player.id, teamId })
@@ -398,7 +422,7 @@ export default function RoomStudio() {
                 )}
                 <div className="room-teams">
                   {lobby.data.teams.map(team => (
-                    <div className="room-team" key={team.id}>
+                    <div className="room-team" key={team.id} data-locked={team.locked ? "true" : "false"}>
                       <div className="room-team__title">
                         <span
                           style={{
@@ -414,6 +438,21 @@ export default function RoomStudio() {
                           }
                           /{team.maxPlayers}
                         </small>
+                        {teamsEditable && (
+                          <button
+                            type="button"
+                            className="room-team-lock"
+                            aria-pressed={team.locked}
+                            disabled={lockTeam.isPending}
+                            title={team.locked ? tr("فتح الفريق") : tr("إغلاق الفريق: لا دخول ولا خروج")}
+                            onClick={() =>
+                              lockTeam.mutate({ roomId: lobby.data.room.id, teamId: team.id, locked: !team.locked })
+                            }
+                          >
+                            {team.locked ? <Lock size={14} /> : <LockOpen size={14} />}
+                            <span>{team.locked ? tr("مغلق") : tr("إغلاق")}</span>
+                          </button>
+                        )}
                       </div>
                       <div className="room-team__players">
                         {lobby.data.players
@@ -427,11 +466,11 @@ export default function RoomStudio() {
                             >
                               {player.displayName}
                               {player.status === "online" ? " ✓" : ""}
-                              {teamsEditable && lobby.data.teams.length > 1 && (
+                              {teamsEditable && !team.locked && lobby.data.teams.some(other => other.id !== team.id && !other.locked) && (
                                 <TeamMoveSelect
                                   playerName={player.displayName}
                                   currentTeamId={team.id}
-                                  teams={lobby.data.teams}
+                                  teams={lobby.data.teams.filter(other => !other.locked)}
                                   disabled={movePlayer.isPending}
                                   onMove={teamId =>
                                     movePlayer.mutate({ roomId: lobby.data.room.id, playerId: player.id, teamId })
@@ -576,6 +615,7 @@ export default function RoomStudio() {
           !open &&
           !updateStatus.isPending &&
           !removePlayer.isPending &&
+          !startRoom.isPending &&
           setConfirm(null)
         }
       >
@@ -584,37 +624,53 @@ export default function RoomStudio() {
             <AlertDialogTitle>
               {confirm?.kind === "remove"
                 ? tr("إخراج اللاعب")
-                : tr("إنهاء الجلسة")}
+                : confirm?.kind === "start"
+                  ? tr("بدء الجلسة قبل اكتمال الغرفة؟")
+                  : tr("إنهاء الجلسة")}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirm?.kind === "remove"
                 ? tr("سيخرج {name} من الغرفة ولن يستطيع العودة إليها، وتعود أي بطاقة يحملها إلى فريقه. يُسجَّل الإجراء في السجل.", {
                     name: confirm.name,
                   })
-                : tr("ستنتهي الجلسة لجميع اللاعبين وتُثبَّت النتائج الحالية. لا يمكن استئنافها بعد ذلك.")}
+                : confirm?.kind === "start"
+                  ? null
+                  : tr("ستنتهي الجلسة لجميع اللاعبين وتُثبَّت النتائج الحالية. لا يمكن استئنافها بعد ذلك.")}
             </AlertDialogDescription>
+            {confirm?.kind === "start" && (
+              <ul className="start-warnings" data-testid="start-warnings">
+                {confirm.notReady > 0 && (
+                  <li>{tr("{count} من {total} لاعبين لم يضغطوا «جاهز» بعد.", { count: confirm.notReady, total: confirm.players })}</li>
+                )}
+                {confirm.emptyTeams.length > 0 && (
+                  <li>{tr("فرق بلا لاعبين ولن تشارك: {names}", { names: confirm.emptyTeams.join("، ") })}</li>
+                )}
+                <li>{tr("يمكنك الانتظار، أو البدء الآن باللاعبين الموجودين.")}</li>
+              </ul>
+            )}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel
-              disabled={updateStatus.isPending || removePlayer.isPending}
+              disabled={updateStatus.isPending || removePlayer.isPending || startRoom.isPending}
             >
-              {tr("إلغاء")}
+              {confirm?.kind === "start" ? tr("انتظار") : tr("إلغاء")}
             </AlertDialogCancel>
             <AlertDialogAction
-              disabled={updateStatus.isPending || removePlayer.isPending}
+              disabled={updateStatus.isPending || removePlayer.isPending || startRoom.isPending}
               onClick={event => {
                 event.preventDefault();
                 const roomId = lobby.data?.room.id;
                 if (!confirm || !roomId) return;
                 if (confirm.kind === "remove")
                   removePlayer.mutate({ roomId, playerId: confirm.playerId });
+                else if (confirm.kind === "start") startRoom.mutate({ roomId, force: true });
                 else updateStatus.mutate({ roomId, status: "completed" });
               }}
             >
-              {(updateStatus.isPending || removePlayer.isPending) && (
+              {(updateStatus.isPending || removePlayer.isPending || startRoom.isPending) && (
                 <Loader2 className="animate-spin" size={15} />
               )}{" "}
-              {confirm?.kind === "remove" ? tr("إخراج") : tr("إنهاء الجلسة")}
+              {confirm?.kind === "remove" ? tr("إخراج") : confirm?.kind === "start" ? tr("ابدأ الآن") : tr("إنهاء الجلسة")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
