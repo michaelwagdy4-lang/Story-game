@@ -1,6 +1,8 @@
 import { Button } from "@/components/ui/button";
 import { categoryIcon, categoryLabel, categoryStyle, type CardCategory } from "@/lib/categories";
 import { wrongAnswerFeedback } from "@/lib/gameFeedback";
+import { playerErrorMessage } from "@/lib/playerErrors";
+import { LanguageToggle } from "@/components/LanguageToggle";
 import { useRoomChannel } from "@/lib/roomChannel";
 import { trpc } from "@/lib/trpc";
 import {
@@ -43,13 +45,6 @@ const getGuestSession = () => window.localStorage.getItem(guestKey) ?? "";
 
 
 /** Room-state errors from the server, shown in the player's language. */
-function gameErrorMessage(message: string) {
-  if (/GAME_PAUSED|paused/i.test(message)) return tr("الجلسة متوقفة مؤقتًا");
-  if (/GAME_NOT_ACTIVE|not active/i.test(message)) return tr("الجلسة غير نشطة الآن");
-  if (/PLAYER_REMOVED|removed/i.test(message)) return tr("أخرجك قائد اللعبة من هذه الغرفة");
-  return message;
-}
-
 export default function GameBoard() {
   // Re-renders this page (and its helpers) when the interface language changes.
   useLanguage();
@@ -83,6 +78,7 @@ export default function GameBoard() {
     }
   );
   const utils = trpc.useUtils();
+  const isStageRoom = state.data?.room.playMode === "stages";
 
   // Each `game:update` / `room:active` from the room channel refetches the
   // authoritative snapshot. `gameRevision` increments once per event, so a
@@ -100,7 +96,7 @@ export default function GameBoard() {
       void utils.game.state.invalidate();
       toast.success(tr("تم سحب: {title}", { title: result.card.title }));
     },
-    onError: error => toast.error(gameErrorMessage(error.message)),
+    onError: error => toast.error(playerErrorMessage(error, { stageRoom: isStageRoom })),
   });
   const returnCard = trpc.game.returnCard.useMutation({
     onSuccess: () => {
@@ -108,7 +104,7 @@ export default function GameBoard() {
       void utils.game.state.invalidate();
       toast.success(tr("أُعيد الكارت إلى المجموعة"));
     },
-    onError: error => toast.error(gameErrorMessage(error.message)),
+    onError: error => toast.error(playerErrorMessage(error, { stageRoom: isStageRoom })),
   });
   const place = trpc.game.placeCard.useMutation({
     onSuccess: result => {
@@ -119,7 +115,7 @@ export default function GameBoard() {
       if (result.completed) toast.success(tr("اكتملت المرحلة! ننتقل إلى المرحلة التالية."));
     },
     onError: error => {
-      toast.error(gameErrorMessage(error.message));
+      toast.error(playerErrorMessage(error, { stageRoom: isStageRoom }));
       // A rejected placement (a full category, for example) returns the card to
       // the deck server-side, so refresh or the stale claim stays on screen and
       // blocks the next draw.
@@ -178,7 +174,7 @@ export default function GameBoard() {
   // the "could not open" screen and players appeared to be thrown out.
   const definitiveError = ["FORBIDDEN", "NOT_FOUND", "UNAUTHORIZED"].includes(state.error?.data?.code ?? "");
   if (!state.data || (state.error && definitiveError))
-    return <div className="join-shell eliora-night"><div className="join-card join-card--center"><LockKeyhole size={38} /><h1>{tr("تعذّر فتح الرحلة")}</h1><p>{state.error?.message ?? tr("تحقق من رابط اللاعب.")}</p><Link href={`/join/${code}`} className="join-back"><ArrowRight size={15} /> {tr("العودة إلى الغرفة")}</Link></div></div>;
+    return <div className="join-shell eliora-night"><div className="join-card join-card--center"><LockKeyhole size={38} /><h1>{tr("تعذّر فتح الرحلة")}</h1><p>{state.error ? playerErrorMessage(state.error) : tr("تحقق من رابط اللاعب.")}</p><Link href={`/join/${code}`} className="join-back"><ArrowRight size={15} /> {tr("العودة إلى الغرفة")}</Link></div></div>;
 
   const data = state.data;
   const connectionTrouble = Boolean(state.error) && !definitiveError;
@@ -273,6 +269,7 @@ export default function GameBoard() {
           <span className="hud-chip hud-chip--violet" title={tr("نقاط الفريق")}><Trophy size={15} aria-hidden="true" /> {data.teamScore}<span className="sr-only"> {tr("نقاط الفريق")}</span></span>
         </div>
         <div className="game-topbar__meta">
+          <LanguageToggle className="control-button control-button--compact" />
           <span className={`status-dot status-dot--${live ? "teal" : "coral"}`} title={tr("{count} متصل", { count: channel.presence.filter(p => p.connected).length })}>
             <span className="status-dot__circle" />
             {live ? tr("مباشر") : channel.status === "reconnecting" ? tr("جارٍ إعادة الاتصال") : tr("غير متصل")}

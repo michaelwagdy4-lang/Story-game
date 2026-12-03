@@ -1,5 +1,6 @@
 import {
   applyLanguage,
+  LANGUAGE_STORAGE_KEY,
   directionFor,
   readStoredLanguage,
   translate,
@@ -55,6 +56,17 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     applyLanguage(language);
   }, [language]);
+
+  // A language picked in another tab (the host console next to a player
+  // screen, say) applies here too, so no tab keeps showing the other language.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== LANGUAGE_STORAGE_KEY) return;
+      if (event.newValue === "ar" || event.newValue === "en") setLanguageState(event.newValue);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   const value = useMemo<LanguageContextValue>(
     () => ({

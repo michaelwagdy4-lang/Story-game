@@ -145,7 +145,21 @@ async function roomCodeForPlayer(db: Db, playerId: number): Promise<string | nul
   return room?.code ?? null;
 }
 
-const t = initTRPC.context<Context>().create({ transformer: superjson });
+const t = initTRPC.context<Context>().create({
+  transformer: superjson,
+  // Every error carries a stable machine code (`appCode`) so clients can show
+  // a localized message instead of the raw server text.
+  errorFormatter({ shape, error }) {
+    return { ...shape, data: { ...shape.data, appCode: appCodeOf(error) } };
+  },
+});
+
+/** The machine code of an error: the SQL RPC code, or a `CODE:` message prefix. */
+export function appCodeOf(error: TRPCError): string | null {
+  const cause = error.cause;
+  if (cause instanceof DbError && /^[A-Z][A-Z0-9_]{2,40}$/.test(cause.code)) return cause.code;
+  return /^([A-Z][A-Z0-9_]{2,40}):/.exec(error.message)?.[1] ?? null;
+}
 
 export const router = t.router;
 export const publicProcedure = t.procedure;
@@ -211,9 +225,10 @@ function fail(error: unknown): never {
   const code = dbError?.code ?? "INTERNAL_SERVER_ERROR";
   const message = dbError?.message ?? (error as Error)?.message ?? "Unexpected server error";
 
-  if (NOT_FOUND_CODES.has(code)) throw new TRPCError({ code: "NOT_FOUND", message });
-  if (FORBIDDEN_CODES.has(code)) throw new TRPCError({ code: "FORBIDDEN", message });
-  if (CONFLICT_CODES.has(code)) throw new TRPCError({ code: "CONFLICT", message });
+  const cause = dbError ?? undefined;
+  if (NOT_FOUND_CODES.has(code)) throw new TRPCError({ code: "NOT_FOUND", message, cause });
+  if (FORBIDDEN_CODES.has(code)) throw new TRPCError({ code: "FORBIDDEN", message, cause });
+  if (CONFLICT_CODES.has(code)) throw new TRPCError({ code: "CONFLICT", message, cause });
   if (
     code === "GAME_NOT_ACTIVE" ||
     code === "NO_ACTIVE_STAGE" ||
@@ -221,10 +236,10 @@ function fail(error: unknown): never {
     code === "NO_TEAM" ||
     code === "BAD_REQUEST"
   ) {
-    throw new TRPCError({ code: "BAD_REQUEST", message });
+    throw new TRPCError({ code: "BAD_REQUEST", message, cause });
   }
   console.error("[worker] unhandled error", code, message);
-  throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message });
+  throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message, cause });
 }
 
 async function rpc<T>(db: Db, name: string, args: Record<string, unknown>): Promise<T> {

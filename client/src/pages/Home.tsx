@@ -36,6 +36,7 @@ import { Link } from "wouter";
 import { tr } from "@/lib/uiText";
 import { ElioraLogo, ElioraMark } from "@/components/brand/ElioraLogo";
 import { JoinCodeForm } from "@/components/JoinCodeForm";
+import { LanguageToggle } from "@/components/LanguageToggle";
 
 const roleInfo: Record<
   string,
@@ -88,22 +89,11 @@ function StatusDot({
 
 function ThemeDirectionControls() {
   const { theme, toggleTheme } = useTheme();
-  const { language, toggleLanguage, t } = useLanguage();
+  const { t } = useLanguage();
 
   return (
     <div className="header-controls">
-      <button
-        className="control-button"
-        type="button"
-        onClick={toggleLanguage}
-        aria-label={
-          language === "ar" ? "Switch to English layout" : tr("التبديل إلى العربية")
-        }
-        title={language === "ar" ? "English" : tr("العربية")}
-        lang={language === "ar" ? "en" : "ar"}
-      >
-        {language === "ar" ? "EN" : tr("ع")}
-      </button>
+      <LanguageToggle />
       <button
         className="control-button"
         type="button"
@@ -114,22 +104,6 @@ function ThemeDirectionControls() {
         {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
       </button>
     </div>
-  );
-}
-
-function LanguageToggle() {
-  const { language, toggleLanguage } = useLanguage();
-  return (
-    <button
-      className="control-button"
-      type="button"
-      onClick={toggleLanguage}
-      aria-label={language === "ar" ? "Switch to English layout" : tr("التبديل إلى العربية")}
-      title={language === "ar" ? "English" : tr("العربية")}
-      lang={language === "ar" ? "en" : "ar"}
-    >
-      {language === "ar" ? "EN" : tr("ع")}
-    </button>
   );
 }
 

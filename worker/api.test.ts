@@ -5,7 +5,8 @@
 
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { appRouter } from "./router";
+import { TRPCError } from "@trpc/server";
+import { appCodeOf, appRouter } from "./router";
 import { verifyRoomPassword } from "./roomSecurity";
 import { FakeSupabase, type Tables } from "./testing/fake-supabase";
 
@@ -360,6 +361,33 @@ describe("game.placeCard / submitAnswer (H3)", () => {
     await expect(
       callerFor(fake).game.placeCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN })
     ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("sends the database code to the client as data.appCode", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.rpcHandlers.sq_place_card = () => {
+      throw new Error("CLAIM_RESOLVED: This card has already been returned");
+    };
+    const error = await callerFor(fake)
+      .game.placeCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN })
+      .catch((caught: unknown) => caught as TRPCError);
+    expect(appCodeOf(error as TRPCError)).toBe("CLAIM_RESOLVED");
+    const shape = appRouter._def._config.errorFormatter({
+      error: error as TRPCError,
+      type: "mutation",
+      path: "game.placeCard",
+      input: undefined,
+      ctx: undefined,
+      shape: { message: "x", code: -32009, data: { code: "CONFLICT", httpStatus: 409 } },
+    } as never) as { data: { appCode: string | null } };
+    expect(shape.data.appCode).toBe("CLAIM_RESOLVED");
+  });
+
+  it("reads a CODE: prefix from errors the worker throws itself", () => {
+    expect(appCodeOf(new TRPCError({ code: "FORBIDDEN", message: "PLAYER_REMOVED: The host removed you from this room" }))).toBe(
+      "PLAYER_REMOVED"
+    );
+    expect(appCodeOf(new TRPCError({ code: "NOT_FOUND", message: "Room not found" }))).toBeNull();
   });
 
   it("reveals the stored answer only through submitAnswer", async () => {

@@ -36,6 +36,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { toast } from "sonner";
 import { tr } from "@/lib/uiText";
+import { playerErrorMessage } from "@/lib/playerErrors";
 import { useLanguage } from "@/contexts/LanguageContext";
 
 const statusLabels: Record<string, string> = {
@@ -141,7 +142,7 @@ export default function RoomStudio() {
       setSelectedCode(result.code);
       void utils.rooms.list.invalidate();
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const [confirm, setConfirm] = useState<
     | { kind: "end" }
@@ -158,7 +159,7 @@ export default function RoomStudio() {
     },
     onError: error => {
       setConfirm(null);
-      toast.error(error.message);
+      toast.error(playerErrorMessage(error));
     },
   });
   const removePlayer = trpc.rooms.removePlayer.useMutation({
@@ -169,7 +170,7 @@ export default function RoomStudio() {
     },
     onError: error => {
       setConfirm(null);
-      toast.error(error.message);
+      toast.error(playerErrorMessage(error));
     },
   });
   const movePlayer = trpc.rooms.movePlayer.useMutation({
@@ -177,7 +178,7 @@ export default function RoomStudio() {
       if (result.changed) toast.success(tr("تم نقل اللاعب"));
       void lobby.refetch();
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const startRoom = trpc.rooms.start.useMutation({
     onSuccess: result => {
@@ -196,7 +197,7 @@ export default function RoomStudio() {
     },
     onError: error => {
       setConfirm(null);
-      toast.error(error.message);
+      toast.error(playerErrorMessage(error));
     },
   });
   const lockTeam = trpc.rooms.setTeamLocked.useMutation({
@@ -204,12 +205,12 @@ export default function RoomStudio() {
       toast.success(result.locked ? tr("أُغلق الفريق: لا دخول ولا خروج") : tr("أُعيد فتح الفريق"));
       void lobby.refetch();
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const activateRoom = trpc.rooms.activate.useMutation({
     onSuccess: () =>
       void Promise.all([utils.rooms.list.invalidate(), lobby.refetch()]),
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const selectedRoom = rooms.data?.find(room => room.code === selectedCode);
   const teamsEditable = lobby.data ? ["open", "lobby"].includes(lobby.data.room.status) : false;
