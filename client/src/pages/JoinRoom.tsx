@@ -31,6 +31,8 @@ import { PlayerAvatar } from "@/components/game/PlayerAvatar";
 import { AvatarPicker, initialAvatar, rememberAvatar } from "@/components/game/AvatarPicker";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { decodeAvatar, encodeAvatar, type AvatarLook } from "@shared/avatar";
+import { errorCode, playerErrorMessage } from "@/lib/playerErrors";
+import { LanguageToggle } from "@/components/LanguageToggle";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => {
@@ -93,11 +95,11 @@ export default function JoinRoom() {
       toast.success(tr("انضممت إلى اللوبي"));
     },
     onError: error => {
-      if (/removed/i.test(error.message)) {
+      if (errorCode(error) === "PLAYER_REMOVED") {
         setRemovedByHost(true);
         return;
       }
-      toast.error(error.message);
+      toast.error(playerErrorMessage(error, { stageRoom }));
     },
   });
   const saveAvatar = trpc.rooms.setAvatar.useMutation({
@@ -113,7 +115,7 @@ export default function JoinRoom() {
       toast.error(
         error.data?.code === "PRECONDITION_FAILED"
           ? tr("تغيير الشخصية غير متاح حاليًا. حاول لاحقًا.")
-          : error.message
+          : playerErrorMessage(error, { stageRoom })
       ),
   });
   const chooseTeam = trpc.rooms.chooseTeam.useMutation({
@@ -124,24 +126,12 @@ export default function JoinRoom() {
     },
     onError: error => {
       void lobby.refetch();
-      toast.error(
-        /TEAM_FULL|team is full/i.test(error.message)
-          ? stageRoom
-            ? tr("امتلأت هذه المرحلة للتو، اختر مرحلة أخرى.")
-            : tr("امتلأ هذا الفريق للتو، اختر فريقًا آخر.")
-          : /SWITCH_DISABLED/i.test(error.message)
-            ? tr("لا يمكن تغيير الفريق في هذه الغرفة.")
-          : /TEAM_LOCKED|closed this team/i.test(error.message)
-            ? stageRoom
-              ? tr("أغلق قائد اللعبة هذه المرحلة.")
-              : tr("أغلق قائد اللعبة هذا الفريق.")
-            : error.message
-      );
+      toast.error(playerErrorMessage(error, { stageRoom }));
     },
   });
   const ready = trpc.rooms.ready.useMutation({
     onSuccess: () => void lobby.refetch(),
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error, { stageRoom })),
   });
 
   // Live channel: drives presence, the ready state and the host countdown.
@@ -275,9 +265,12 @@ export default function JoinRoom() {
     return (
       <div className="join-shell eliora-night">
         <div className={`join-card${stageRoom ? " join-card--stages" : ""}`}>
-          <Link href="/" className="join-brand" aria-label={tr("الصفحة الرئيسية")}>
-            <ElioraLogo size={34} showArabic={false} />
-          </Link>
+          <div className="join-card__top">
+            <Link href="/" className="join-brand" aria-label={tr("الصفحة الرئيسية")}>
+              <ElioraLogo size={34} showArabic={false} />
+            </Link>
+            <LanguageToggle className="control-button control-button--compact" />
+          </div>
           {stageRoom && (
             <img
               className="join-program-logo"
@@ -352,6 +345,7 @@ export default function JoinRoom() {
           <ElioraLogo size={32} showArabic={false} />
         </Link>
         <div className="game-topbar__meta">
+          <LanguageToggle className="control-button control-button--compact" />
           <span
             className={`status-dot status-dot--${live ? "teal" : channel.status === "reconnecting" ? "gold" : "coral"}`}
             title={connectionLabel(channel.status)}
@@ -375,7 +369,7 @@ export default function JoinRoom() {
 
       {channel.lastError && (
         <div className="join-card join-card--center" role="alert">
-          <X size={16} /> {channel.lastError.message}
+          <X size={16} /> {playerErrorMessage({ message: channel.lastError.message, data: { appCode: channel.lastError.code } }, { stageRoom })}
         </div>
       )}
 

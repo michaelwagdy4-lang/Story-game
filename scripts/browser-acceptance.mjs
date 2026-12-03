@@ -1911,12 +1911,38 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     );
     return rows[0]?.fits === true;
   };
+  let wrongAnswerChecked = false;
   for (let attempt = 0; attempt < 80; attempt += 1) {
     if (await gate.getByTestId("stage-waiting").isVisible().catch(() => false)) break;
     const drawn = await drawCard(gate);
     if (await fitsGate(drawn.claim)) await placeCard(gate);
-    else await returnCard(gate);
+    else if (!wrongAnswerChecked) {
+      // One deliberate wrong answer: the penalty message follows the selected
+      // language, switched from the game screen itself.
+      wrongAnswerChecked = true;
+      await placeCard(gate);
+      const feedback = gate.locator(".game-feedback--wrong");
+      await feedback.waitFor({ timeout: 10000 });
+      const arabic = ((await feedback.textContent()) ?? "").trim();
+      check(
+        /^إجابة غير صحيحة\. (عقوبة هذه الغرفة هي خصم .+|لا تُخصم نقاط في هذه الغرفة)، وتمت إعادة البطاقة إلى مجموعة البطاقات\.$/.test(arabic),
+        "the wrong-answer penalty message is Arabic when Arabic is selected",
+        arabic
+      );
+      await gate.getByTestId("language-toggle").tap();
+      await waitFor(async () => (await gate.locator("html").getAttribute("dir")) === "ltr", { label: "the game screen to switch to English" });
+      const english = ((await feedback.textContent()) ?? "").trim();
+      check(
+        /^Incorrect answer\. This room('s penalty is .+| deducts no points), and the card was returned to the deck\.$/.test(english),
+        "the same message is English after switching the language on the game screen",
+        english
+      );
+      await shot(gate, "29-wrong-answer-english.png");
+      await gate.getByTestId("language-toggle").tap();
+      await waitFor(async () => (await gate.locator("html").getAttribute("dir")) === "rtl", { label: "the game screen to switch back to Arabic" });
+    } else await returnCard(gate);
   }
+  check(wrongAnswerChecked, "the scenario exercised a wrong answer");
   await gate.getByTestId("stage-waiting").waitFor({ timeout: 20000 });
   check(true, "a group that completes its stage waits for the others, its picture clear");
   await auditResponsive(gate, "stage group waiting");

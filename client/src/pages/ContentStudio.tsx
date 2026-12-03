@@ -34,6 +34,7 @@ import { tr, uiLanguage } from "@/lib/uiText";
 import { ElioraMark } from "@/components/brand/ElioraLogo";
 import { bytesToBase64, ImageReadError, readImageFile, type ReadImage } from "@/lib/imageFile";
 import { isNonJsonServerError, prepareImageForUpload } from "@/lib/imagePrepare";
+import { playerErrorMessage } from "@/lib/playerErrors";
 
 const statusLabels: Record<string, string> = {
   draft: "مسودة",
@@ -1116,7 +1117,7 @@ export default function ContentStudio() {
       setSelectedId(id);
       await refresh();
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const updateStoryMutation = trpc.content.updateStory.useMutation({
     onSuccess: async () => {
@@ -1124,14 +1125,14 @@ export default function ContentStudio() {
       setModal(null);
       await refresh();
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const archiveStoryMutation = trpc.content.archiveStory.useMutation({
     onSuccess: async () => {
       toast.success(tr("تمت أرشفة القصة"));
       await refresh();
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const createStageMutation = trpc.content.createStage.useMutation({
     onSuccess: async () => {
@@ -1139,7 +1140,7 @@ export default function ContentStudio() {
       setModal(null);
       await refresh();
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const uploadImageMutation = trpc.content.uploadImage.useMutation();
   const uploadImage = async (picked: ReadImage) => {
@@ -1164,7 +1165,7 @@ export default function ContentStudio() {
       setModal(null);
       await refresh();
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const cutPuzzleMutation = trpc.content.cutPuzzle.useMutation({
     onSuccess: async result => {
@@ -1182,11 +1183,11 @@ export default function ContentStudio() {
         await utils.content.validateStory.invalidate({ id: selectedId, target: "published" });
       }
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const deleteStageMutation = trpc.content.deleteStage.useMutation({
     onSuccess: refresh,
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const createCardMutation = trpc.content.createCard.useMutation({
     onSuccess: async () => {
@@ -1194,7 +1195,7 @@ export default function ContentStudio() {
       setModal(null);
       await refresh();
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const updateCardMutation = trpc.content.updateCard.useMutation({
     onSuccess: async () => {
@@ -1202,11 +1203,11 @@ export default function ContentStudio() {
       setModal(null);
       await refresh();
     },
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const deleteCardMutation = trpc.content.deleteCard.useMutation({
     onSuccess: refresh,
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
 
   const stageForEdit = selected?.stages.find(
@@ -1294,7 +1295,7 @@ export default function ContentStudio() {
   // `canManageContent` flipped to true, which crashed the studio with React
   // error #310 ("Rendered more hooks than during the previous render").
   const saveLimitsMutation = trpc.content.saveStageCategoryLimits.useMutation({
-    onError: error => toast.error(error.message),
+    onError: error => toast.error(playerErrorMessage(error)),
   });
 
   if (auth.loading || foundation.isLoading)
