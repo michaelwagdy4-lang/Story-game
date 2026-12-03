@@ -13,6 +13,7 @@ import {
   inspectEmailConfirmationCallback,
   type EmailConfirmationCallback,
 } from "./emailConfirmation";
+import { tr } from "./uiText";
 
 export type RuntimeConfig = {
   supabaseUrl: string;
@@ -104,7 +105,7 @@ export async function primeAuth(): Promise<void> {
 
 export async function signIn(email: string, password: string) {
   const client = await getSupabase();
-  if (!client) throw new Error("لم يتم إعداد المصادقة على هذا النشر.");
+  if (!client) throw new Error(tr("لم يتم إعداد المصادقة على هذا النشر."));
   const { error } = await client.auth.signInWithPassword({ email, password });
   if (error) throw error;
   await primeAuth();
@@ -116,7 +117,7 @@ export async function signUp(
   displayName?: string
 ): Promise<{ confirmationRequired: boolean }> {
   const client = await getSupabase();
-  if (!client) throw new Error("لم يتم إعداد المصادقة على هذا النشر.");
+  if (!client) throw new Error(tr("لم يتم إعداد المصادقة على هذا النشر."));
   const { error, data } = await client.auth.signUp({
     email,
     password,
@@ -134,7 +135,7 @@ export async function signUp(
 
 export async function resendSignupConfirmation(email: string): Promise<void> {
   const client = await getSupabase();
-  if (!client) throw new Error("لم يتم إعداد المصادقة على هذا النشر.");
+  if (!client) throw new Error(tr("لم يتم إعداد المصادقة على هذا النشر."));
   const { error } = await client.auth.resend({
     type: "signup",
     email,

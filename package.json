@@ -24,6 +24,7 @@
     "realtime:verify": "node scripts/verify-realtime.mjs",
     "browser:install": "playwright install chromium",
     "browser:accept": "node scripts/browser-acceptance.mjs",
+    "nahumia:accept": "node scripts/nahumia-acceptance.mjs",
     "content:import": "node scripts/import-story-cards.mjs",
     "cf:preflight": "node scripts/cloudflare-preflight.mjs",
     "backend:verify": "node scripts/verify-backend-connections.mjs",

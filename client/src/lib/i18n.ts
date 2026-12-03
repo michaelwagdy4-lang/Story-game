@@ -6,6 +6,8 @@
 // can never disagree — that mismatch was the cause of the mirrored/misplaced
 // navigation after a language switch.
 
+import { setUiLanguage } from "./uiText";
+
 export type Language = "ar" | "en";
 export type Direction = "rtl" | "ltr";
 
@@ -169,6 +171,7 @@ export function readStoredLanguage(): Language {
 }
 
 export function applyLanguage(language: Language): void {
+  setUiLanguage(language);
   if (typeof document === "undefined") return;
   const html = document.documentElement;
   html.lang = language;

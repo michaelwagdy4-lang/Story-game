@@ -20,6 +20,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useRoute } from "wouter";
 import { toast } from "sonner";
+import { tr } from "@/lib/uiText";
+import { useLanguage } from "@/contexts/LanguageContext";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => {
@@ -42,16 +44,18 @@ const colors: Record<string, string> = {
 
 const connectionLabel = (status: string) =>
   status === "connected"
-    ? "متصل مباشر"
+    ? tr("متصل مباشر")
     : status === "reconnecting"
-      ? "جارٍ إعادة الاتصال"
+      ? tr("جارٍ إعادة الاتصال")
       : status === "connecting"
-        ? "جارٍ الاتصال"
+        ? tr("جارٍ الاتصال")
         : status === "replaced"
-          ? "فُتحت الجلسة في جهاز آخر"
-          : "غير متصل";
+          ? tr("فُتحت الجلسة في جهاز آخر")
+          : tr("غير متصل");
 
 export default function JoinRoom() {
+  // Re-renders this page when the interface language changes.
+  useLanguage();
   const [, params] = useRoute("/join/:code");
   const [, navigate] = useLocation();
   const code = (params?.code ?? "").toUpperCase();
@@ -69,7 +73,7 @@ export default function JoinRoom() {
     onSuccess: result => {
       setPlayerId(result.playerId);
       setSelectedTeam(result.teamId ?? undefined);
-      toast.success("انضممت إلى اللوبي");
+      toast.success(tr("انضممت إلى اللوبي"));
     },
     onError: error => toast.error(error.message),
   });
@@ -149,7 +153,7 @@ export default function JoinRoom() {
     return (
       <div className="loading-screen">
         <Loader2 className="animate-spin" />
-        <span>نبحث عن الغرفة…</span>
+        <span>{tr("نبحث عن الغرفة…")}</span>
       </div>
     );
   if (!lobby.data)
@@ -157,19 +161,18 @@ export default function JoinRoom() {
       <div className="join-shell">
         <div className="join-card join-card--center">
           {lobby.error?.data?.code === "NOT_FOUND" ? <DoorOpen size={38} /> : <WifiOff size={38} />}
-          <h1>{lobby.error?.data?.code === "NOT_FOUND" ? "الغرفة غير موجودة" : "تعذّر الاتصال بالغرفة"}</h1>
+          <h1>{lobby.error?.data?.code === "NOT_FOUND" ? tr("الغرفة غير موجودة") : tr("تعذّر الاتصال بالغرفة")}</h1>
           <p>
             {lobby.error?.data?.code === "NOT_FOUND"
-              ? "تحقق من رمز الدعوة أو اطلب رابطًا جديدًا من قائد اللعبة."
-              : "قد يكون الاتصال انقطع مؤقتًا. جرّب تحديث بيانات الغرفة قبل الرجوع."}
+              ? tr("تحقق من رمز الدعوة أو اطلب رابطًا جديدًا من قائد اللعبة.")
+              : tr("قد يكون الاتصال انقطع مؤقتًا. جرّب تحديث بيانات الغرفة قبل الرجوع.")}
           </p>
           {lobby.error?.data?.code !== "NOT_FOUND" && (
             <Button variant="outline" onClick={() => void lobby.refetch()} disabled={lobby.isFetching}>
               {lobby.isFetching ? <Loader2 className="animate-spin" size={16} /> : <Wifi size={16} />}
-              إعادة المحاولة
-            </Button>
+              {tr("إعادة المحاولة")}</Button>
           )}
-          <Link href="/workspace" className="join-back"><ArrowRight size={15} /> العودة</Link>
+          <Link href="/workspace" className="join-back"><ArrowRight size={15} /> {tr("العودة")}</Link>
         </div>
       </div>
     );
@@ -187,40 +190,35 @@ export default function JoinRoom() {
           <p className="join-story">{lobby.data.storyTitle}</p>
           <div className="join-room-summary">
             <span>
-              <Users size={16} /> {presence.length}/{room.maxPlayers} لاعب
-            </span>
+              <Users size={16} /> {presence.length}/{room.maxPlayers} {tr("لاعب")}</span>
             <span>
-              <RadioTower size={16} /> {lobby.data.teams.length} فرق
-            </span>
+              <RadioTower size={16} /> {lobby.data.teams.length} {tr("فرق")}</span>
           </div>
           <form onSubmit={submit} className="join-form">
             <label>
-              اسمك في الجلسة
-              <input
+              {tr("اسمك في الجلسة")}<input
                 autoFocus
                 value={name}
                 onChange={event => setName(event.target.value)}
                 required
                 minLength={2}
                 maxLength={120}
-                placeholder="اكتب اسمك هنا"
+                placeholder={tr("اكتب اسمك هنا")}
               />
             </label>
             {room.requiresPassword && (
               <label>
-                <LockKeyhole size={15} /> كلمة مرور الغرفة
-                <input
+                <LockKeyhole size={15} /> {tr("كلمة مرور الغرفة")}<input
                   type="password"
                   value={password}
                   onChange={event => setPassword(event.target.value)}
                   required
-                  placeholder="كلمة المرور"
+                  placeholder={tr("كلمة المرور")}
                 />
               </label>
             )}
             <Button className="button-gold" type="submit" disabled={join.isPending}>
-              {join.isPending ? <Loader2 className="animate-spin" size={17} /> : <DoorOpen size={17} />} دخول اللوبي
-            </Button>
+              {join.isPending ? <Loader2 className="animate-spin" size={17} /> : <DoorOpen size={17} />} {tr("دخول اللوبي")}</Button>
           </form>
         </div>
       </div>
@@ -245,15 +243,14 @@ export default function JoinRoom() {
           </span>
           {!live && (
             <Button variant="outline" onClick={channel.reconnect}>
-              إعادة الاتصال
-            </Button>
+              {tr("إعادة الاتصال")}</Button>
           )}
           <Badge>
             {room.status === "active"
-              ? "الجلسة بدأت"
+              ? tr("الجلسة بدأت")
               : room.status === "countdown"
-                ? "تبدأ الآن"
-                : "اللوبي مفتوح"}
+                ? tr("تبدأ الآن")
+                : tr("اللوبي مفتوح")}
           </Badge>
         </div>
       </header>
@@ -269,14 +266,13 @@ export default function JoinRoom() {
           <div>
             <span className="studio-kicker">STARTING / {code}</span>
             <h1>
-              <Timer size={26} /> تبدأ الرحلة خلال {channel.secondsLeft}…
+              <Timer size={26} /> {tr("تبدأ الرحلة خلال")}{channel.secondsLeft}…
             </h1>
-            <p>العد التنازلي يدار من الخادم؛ كل اللاعبين يرون نفس الوقت.</p>
+            <p>{tr("العد التنازلي يدار من الخادم؛ كل اللاعبين يرون نفس الوقت.")}</p>
           </div>
           {channel.you?.isHost && (
             <Button variant="outline" onClick={channel.cancel} className="ready-button">
-              <X size={16} /> إلغاء البدء
-            </Button>
+              <X size={16} /> {tr("إلغاء البدء")}</Button>
           )}
         </section>
       )}
@@ -286,29 +282,27 @@ export default function JoinRoom() {
           <div>
             <span className="studio-kicker">WAITING LOBBY / {room.code}</span>
             <h1>
-              أهلًا {me?.displayName}
+              {tr("أهلًا")} {me?.displayName}
               {me?.isHost && <Crown size={20} />}
             </h1>
             <p>
               {room.status === "active"
-                ? "بدأت الرحلة. استعد لاكتشاف الصورة مع فريقك."
+                ? tr("بدأت الرحلة. استعد لاكتشاف الصورة مع فريقك.")
                 : live
-                  ? "اختر الاستعداد وانتظر قائد اللعبة لبدء الرحلة."
-                  : "انقطع الاتصال المباشر — نعرض الحالة عبر الاستطلاع الدوري حتى يعود."}
+                  ? tr("اختر الاستعداد وانتظر قائد اللعبة لبدء الرحلة.")
+                  : tr("انقطع الاتصال المباشر — نعرض الحالة عبر الاستطلاع الدوري حتى يعود.")}
             </p>
             <div className="join-room-summary">
               <span>
-                <Wifi size={16} /> {connectedCount} متصل
-              </span>
+                <Wifi size={16} /> {connectedCount} {tr("متصل")}</span>
               <span>
-                <Check size={16} /> {readyCount} مستعد
-              </span>
-              {channel.latencyMs !== null && <span>زمن الاستجابة {channel.latencyMs}ms</span>}
+                <Check size={16} /> {readyCount} {tr("مستعد")}</span>
+              {channel.latencyMs !== null && <span>{tr("زمن الاستجابة")}{channel.latencyMs}ms</span>}
             </div>
           </div>
           <div className="join-ready-card">
-            <span>فريقك</span>
-            <strong style={{ color: colors[team?.color ?? "gold"] }}>{team?.name ?? "جارٍ التوزيع"}</strong>
+            <span>{tr("فريقك")}</span>
+            <strong style={{ color: colors[team?.color ?? "gold"] }}>{team?.name ?? tr("جارٍ التوزيع")}</strong>
             <Button
               className={me?.status === "online" ? "ready-button ready-button--on" : "button-gold"}
               onClick={toggleReady}
@@ -316,10 +310,9 @@ export default function JoinRoom() {
             >
               {me?.status === "online" ? (
                 <>
-                  <Check size={16} /> مستعد
-                </>
+                  <Check size={16} /> {tr("مستعد")}</>
               ) : (
-                "أنا مستعد"
+                tr("أنا مستعد")
               )}
             </Button>
             {channel.you?.isHost && (
@@ -328,8 +321,7 @@ export default function JoinRoom() {
                 onClick={channel.start}
                 disabled={Boolean(channel.countdown) || readyCount === 0}
               >
-                <Play size={16} /> ابدأ العد التنازلي
-              </Button>
+                <Play size={16} /> {tr("ابدأ العد التنازلي")}</Button>
             )}
           </div>
         </section>
@@ -338,7 +330,7 @@ export default function JoinRoom() {
           <div className="room-panel-heading">
             <div>
               <span className="studio-kicker">TEAM LOBBY</span>
-              <h2>الفرق</h2>
+              <h2>{tr("الفرق")}</h2>
             </div>
             <span className="studio-count">
               {presence.length}/{room.maxPlayers}
@@ -367,9 +359,9 @@ export default function JoinRoom() {
                         title={
                           playerItem.connected
                             ? playerItem.status === "online"
-                              ? "متصل ومستعد"
-                              : "متصل"
-                            : "غير متصل"
+                              ? tr("متصل ومستعد")
+                              : tr("متصل")
+                            : tr("غير متصل")
                         }
                         style={{ opacity: playerItem.connected ? 1 : 0.55 }}
                       >
@@ -380,7 +372,7 @@ export default function JoinRoom() {
                       </span>
                     ))}
                   {!presence.some(playerItem => playerItem.teamId === item.id) && (
-                    <small>في انتظار اللاعبين…</small>
+                    <small>{tr("في انتظار اللاعبين…")}</small>
                   )}
                 </div>
               </div>

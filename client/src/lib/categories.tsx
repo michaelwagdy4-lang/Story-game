@@ -6,6 +6,7 @@
 // colour alone.
 
 import type { CSSProperties } from "react";
+import { uiLanguage } from "./uiText";
 import {
   CalendarClock,
   Compass,
@@ -37,6 +38,14 @@ export const CATEGORY_ICONS: Record<string, LucideIcon> = {
 
 export function categoryIcon(category: Pick<CardCategory, "code"> | undefined): LucideIcon {
   return (category && CATEGORY_ICONS[category.code]) || Tag;
+}
+
+/** Category name in the active interface language (story data stays Arabic). */
+export function categoryLabel(
+  category: Pick<CardCategory, "nameAr" | "nameEn"> | undefined
+): string {
+  if (!category) return "";
+  return uiLanguage() === "en" ? category.nameEn || category.nameAr : category.nameAr;
 }
 
 export function categoryMap(categories: readonly CardCategory[] | undefined) {

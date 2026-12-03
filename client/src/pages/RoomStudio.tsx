@@ -16,6 +16,8 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { toast } from "sonner";
+import { tr } from "@/lib/uiText";
+import { useLanguage } from "@/contexts/LanguageContext";
 
 const statusLabels: Record<string, string> = {
   draft: "مسودة",
@@ -62,6 +64,8 @@ const initialForm: FormState = {
 };
 
 export default function RoomStudio() {
+  // Re-renders this page when the interface language changes.
+  useLanguage();
   const auth = useAuth();
   const rooms = trpc.rooms.list.useQuery(undefined, {
     enabled: auth.isAuthenticated,
@@ -81,7 +85,7 @@ export default function RoomStudio() {
   const utils = trpc.useUtils();
   const createRoom = trpc.rooms.create.useMutation({
     onSuccess: result => {
-      toast.success("تم إنشاء الغرفة");
+      toast.success(tr("تم إنشاء الغرفة"));
       setShowForm(false);
       setForm(initialForm);
       setSelectedCode(result.code);
@@ -129,14 +133,14 @@ export default function RoomStudio() {
     return (
       <div className="loading-screen">
         <Loader2 className="animate-spin" />
-        <span>نجهّز غرف اللعب…</span>
+        <span>{tr("نجهّز غرف اللعب…")}</span>
       </div>
     );
   if (rooms.error)
     return (
       <div className="loading-screen">
-        <span>لا تملك صلاحية إدارة الغرف.</span>
-        <Link href="/workspace">العودة لمساحة العمل</Link>
+        <span>{tr("لا تملك صلاحية إدارة الغرف.")}</span>
+        <Link href="/workspace">{tr("العودة لمساحة العمل")}</Link>
       </div>
     );
 
@@ -144,7 +148,7 @@ export default function RoomStudio() {
     setForm(current => ({ ...current, [key]: value }));
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (!form.storyId) return toast.error("اختر قصة منشورة أولًا");
+    if (!form.storyId) return toast.error(tr("اختر قصة منشورة أولًا"));
     createRoom.mutate({
       name: form.name,
       description: form.description || null,
@@ -165,36 +169,34 @@ export default function RoomStudio() {
     if (joinUrl)
       void navigator.clipboard
         .writeText(joinUrl)
-        .then(() => toast.success("تم نسخ رابط الدخول"));
+        .then(() => toast.success(tr("تم نسخ رابط الدخول")));
   };
 
   return (
     <div className="room-shell">
       <header className="room-topbar">
         <Link href="/workspace" className="room-back">
-          <ArrowRight size={16} /> مساحة العمل
-        </Link>
+          <ArrowRight size={16} /> {tr("مساحة العمل")}</Link>
         <div>
           <span className="studio-kicker">GAME HOST / PHASE 3</span>
-          <h1>غرف اللعب واللوبي</h1>
+          <h1>{tr("غرف اللعب واللوبي")}</h1>
         </div>
         <Button className="button-gold" onClick={() => setShowForm(true)}>
-          <Plus size={16} /> غرفة جديدة
-        </Button>
+          <Plus size={16} /> {tr("غرفة جديدة")}</Button>
       </header>
       <main className="room-main">
         <section className="room-intro">
           <div>
             <span className="studio-kicker">LIVE WORKSHOP</span>
             <h2>
-              حوّل القصة إلى <em>جلسة مشتركة.</em>
+              {tr("حوّل القصة إلى")} <em>{tr("جلسة مشتركة.")}</em>
             </h2>
-            <p>أنشئ غرفة، شارك الرمز، واجمع الفريق قبل أن تبدأ الرحلة.</p>
+            <p>{tr("أنشئ غرفة، شارك الرمز، واجمع الفريق قبل أن تبدأ الرحلة.")}</p>
           </div>
           <div className="room-intro__stat">
             <RadioTower size={20} />
             <strong>{rooms.data?.length ?? 0}</strong>
-            <span>غرفك</span>
+            <span>{tr("غرفك")}</span>
           </div>
         </section>
         <div className="room-grid">
@@ -202,11 +204,10 @@ export default function RoomStudio() {
             <div className="room-panel-heading">
               <div>
                 <span className="studio-kicker">YOUR ROOMS</span>
-                <h3>الغرف</h3>
+                <h3>{tr("الغرف")}</h3>
               </div>
               <span className="studio-count">
-                {rooms.data?.length ?? 0} غرفة
-              </span>
+                {rooms.data?.length ?? 0} {tr("غرفة")}</span>
             </div>
             {rooms.data?.length ? (
               <div className="room-list">
@@ -221,25 +222,23 @@ export default function RoomStudio() {
                       <strong>{room.name}</strong>
                       <small>
                         {room.storyTitle} · {room.playerCount}/{room.maxPlayers}{" "}
-                        لاعب
-                      </small>
+                        {tr("لاعب")}</small>
                     </span>
-                    <Badge>{statusLabels[room.status] ?? room.status}</Badge>
+                    <Badge>{tr(statusLabels[room.status] ?? room.status)}</Badge>
                   </button>
                 ))}
               </div>
             ) : (
               <div className="room-empty">
                 <DoorOpen size={28} />
-                <strong>لا توجد غرف بعد</strong>
-                <span>أنشئ غرفة مرتبطة بقصة منشورة لبدء اللوبي.</span>
+                <strong>{tr("لا توجد غرف بعد")}</strong>
+                <span>{tr("أنشئ غرفة مرتبطة بقصة منشورة لبدء اللوبي.")}</span>
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={() => setShowForm(true)}
                 >
-                  <Plus size={15} /> إنشاء غرفة
-                </Button>
+                  <Plus size={15} /> {tr("إنشاء غرفة")}</Button>
               </div>
             )}
           </section>
@@ -254,7 +253,7 @@ export default function RoomStudio() {
                     <h3>{lobby.data.room.name}</h3>
                     <p>{lobby.data.storyTitle}</p>
                   </div>
-                  <Badge>{statusLabels[lobby.data.room.status]}</Badge>
+                  <Badge>{tr(statusLabels[lobby.data.room.status])}</Badge>
                 </div>
                 <div className="room-share">
                   <div>
@@ -264,11 +263,10 @@ export default function RoomStudio() {
                   </div>
                   <div className="room-share__actions">
                     <Button variant="outline" size="sm" onClick={copyJoin}>
-                      <Copy size={14} /> نسخ الرابط
-                    </Button>
+                      <Copy size={14} /> {tr("نسخ الرابط")}</Button>
                     <img
                       src={`https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(joinUrl)}`}
-                      alt="QR Code للدخول"
+                      alt={tr("QR Code للدخول")}
                     />
                   </div>
                 </div>
@@ -276,17 +274,17 @@ export default function RoomStudio() {
                   <div>
                     <Users size={16} />
                     <strong>{lobby.data.players.length}</strong>
-                    <span>لاعب</span>
+                    <span>{tr("لاعب")}</span>
                   </div>
                   <div>
                     <RadioTower size={16} />
                     <strong>{lobby.data.teams.length}</strong>
-                    <span>فرق</span>
+                    <span>{tr("فرق")}</span>
                   </div>
                   <div>
                     <Rocket size={16} />
                     <strong>{lobby.data.room.maxPlayers}</strong>
-                    <span>السعة</span>
+                    <span>{tr("السعة")}</span>
                   </div>
                 </div>
                 <div className="room-teams">
@@ -338,8 +336,7 @@ export default function RoomStudio() {
                         startRoom.mutate({ roomId: lobby.data.room.id })
                       }
                     >
-                      <Rocket size={16} /> بدء الجلسة
-                    </Button>
+                      <Rocket size={16} /> {tr("بدء الجلسة")}</Button>
                   ) : null}
                   {lobby.data.room.status === "open" ||
                   lobby.data.room.status === "lobby" ? (
@@ -352,13 +349,12 @@ export default function RoomStudio() {
                         })
                       }
                     >
-                      إغلاق الغرفة
-                    </Button>
+                      {tr("إغلاق الغرفة")}</Button>
                   ) : null}
                 </div>
                 {countdown !== null && (
                   <div className="room-countdown">
-                    <span>تبدأ الرحلة خلال</span>
+                    <span>{tr("تبدأ الرحلة خلال")}</span>
                     <strong>{countdown}</strong>
                   </div>
                 )}
@@ -366,8 +362,8 @@ export default function RoomStudio() {
             ) : (
               <div className="room-empty room-empty--large">
                 <RadioTower size={38} />
-                <strong>اختر غرفة من القائمة</strong>
-                <span>ستظهر هنا دعوة QR والفرق واللاعبون وحالة الاستعداد.</span>
+                <strong>{tr("اختر غرفة من القائمة")}</strong>
+                <span>{tr("ستظهر هنا دعوة QR والفرق واللاعبون وحالة الاستعداد.")}</span>
               </div>
             )}
           </section>
@@ -384,25 +380,23 @@ export default function RoomStudio() {
               <X size={18} />
             </button>
             <span className="studio-kicker">CREATE ROOM</span>
-            <h3>إنشاء غرفة لعب</h3>
-            <p>اختر قصة منشورة وحدد مساحة الفرق.</p>
+            <h3>{tr("إنشاء غرفة لعب")}</h3>
+            <p>{tr("اختر قصة منشورة وحدد مساحة الفرق.")}</p>
             <label>
-              اسم الغرفة
-              <input
+              {tr("اسم الغرفة")}<input
                 value={form.name}
                 onChange={event => update("name", event.target.value)}
                 required
-                placeholder="ورشة سفراء الإنجيل"
+                placeholder={tr("ورشة سفراء الإنجيل")}
               />
             </label>
             <label>
-              القصة
-              <select
+              {tr("القصة")}<select
                 value={form.storyId}
                 onChange={event => update("storyId", event.target.value)}
                 required
               >
-                <option value="">اختر قصة منشورة</option>
+                <option value="">{tr("اختر قصة منشورة")}</option>
                 {publishedStories.map(story => (
                   <option key={story.id} value={story.id}>
                     {story.title}
@@ -411,18 +405,16 @@ export default function RoomStudio() {
               </select>
             </label>
             <label>
-              كلمة مرور اختيارية
-              <input
+              {tr("كلمة مرور اختيارية")}<input
                 type="password"
                 value={form.password}
                 onChange={event => update("password", event.target.value)}
-                placeholder="اتركها فارغة للدخول المفتوح"
+                placeholder={tr("اتركها فارغة للدخول المفتوح")}
               />
             </label>
             <div className="room-form-grid">
               <label>
-                عدد الفرق
-                <input
+                {tr("عدد الفرق")}<input
                   type="number"
                   min="2"
                   max="12"
@@ -431,8 +423,7 @@ export default function RoomStudio() {
                 />
               </label>
               <label>
-                لاعبون لكل فريق
-                <input
+                {tr("لاعبون لكل فريق")}<input
                   type="number"
                   min="1"
                   max="20"
@@ -444,14 +435,13 @@ export default function RoomStudio() {
               </label>
             </div>
             <div className="room-capacity">
-              السعة الإجمالية: <strong>{capacity} لاعب</strong>
+              {tr("السعة الإجمالية:")}<strong>{capacity} {tr("لاعب")}</strong>
             </div>
             <label>
-              وصف مختصر
-              <textarea
+              {tr("وصف مختصر")}<textarea
                 value={form.description}
                 onChange={event => update("description", event.target.value)}
-                placeholder="هدف هذه الجلسة…"
+                placeholder={tr("هدف هذه الجلسة…")}
               />
             </label>
             <Button
@@ -464,8 +454,7 @@ export default function RoomStudio() {
               ) : (
                 <Plus size={16} />
               )}{" "}
-              إنشاء الغرفة
-            </Button>
+              {tr("إنشاء الغرفة")}</Button>
           </form>
         </div>
       )}
