@@ -8,6 +8,11 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### ELIORA rebrand and production recovery
 
+- **Fixed — Worker deploy rejected.** The Workers API now rejects the Pages
+  `_redirects` SPA rule (`/*  /index.html  200`) as an infinite loop (code
+  100324). `worker:deploy`, `worker:dry-run` and `worker:dev` drop it from the
+  Worker upload first; the Worker's own SPA fallback serves those paths and
+  Pages keeps the file.
 - **Fixed — production React error #310.** Root cause: the Worker deploy job did
   not declare the `MicEnv` GitHub environment (so its Cloudflare secrets were
   empty) and did not rebuild the SPA, so production kept serving a bundle from
