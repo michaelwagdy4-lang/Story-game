@@ -1936,7 +1936,7 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   // The host ends the session: everyone sees every stage, the winners and the ranking.
   await host.locator(".room-list-item", { hasText: stageCode }).click();
   await host.getByRole("button", { name: "إنهاء الجلسة" }).click();
-  await host.getByRole("dialog").getByRole("button", { name: "إنهاء الجلسة" }).click();
+  await host.getByRole("alertdialog").getByRole("button", { name: "إنهاء الجلسة" }).click();
   await gate.getByTestId("stage-gallery").waitFor({ timeout: 30000 });
   const galleryItems = await gate.locator(".stage-gallery li").count();
   const winningTeam = (await gate.getByTestId("winning-team").first().textContent()) ?? "";

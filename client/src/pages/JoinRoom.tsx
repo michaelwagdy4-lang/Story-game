@@ -274,7 +274,7 @@ export default function JoinRoom() {
   if (!playerId)
     return (
       <div className="join-shell eliora-night">
-        <div className="join-card">
+        <div className={`join-card${stageRoom ? " join-card--stages" : ""}`}>
           <Link href="/" className="join-brand" aria-label={tr("الصفحة الرئيسية")}>
             <ElioraLogo size={34} showArabic={false} />
           </Link>
