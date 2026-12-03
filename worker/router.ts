@@ -324,6 +324,35 @@ async function assertPlayerRoomActive(db: Db, playerId: number) {
   }
 }
 
+/**
+ * Decodes base64 with a plain loop. `Uint8Array.from(atob(x), fn)` calls a
+ * function per byte, which on a multi-megabyte photo can exceed the Worker's
+ * CPU limit — the platform then answers with an HTML error page.
+ */
+export function decodeBase64(value: string) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+/** Checks the file signature, so a renamed non-image is not stored as one. */
+export function matchesImageSignature(bytes: Uint8Array, contentType: string) {
+  const starts = (...signature: number[]) => signature.every((byte, index) => bytes[index] === byte);
+  switch (contentType) {
+    case "image/jpeg":
+      return starts(0xff, 0xd8, 0xff);
+    case "image/png":
+      return starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+    case "image/gif":
+      return starts(0x47, 0x49, 0x46, 0x38);
+    case "image/webp":
+      return starts(0x52, 0x49, 0x46, 0x46) && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+    default:
+      return false;
+  }
+}
+
 async function sha256(value: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest))
@@ -655,7 +684,10 @@ export const appRouter = router({
       )
       .mutation(async ({ ctx, input }) => {
         try {
-          const bytes = Uint8Array.from(atob(input.dataBase64), character => character.charCodeAt(0));
+          const bytes = decodeBase64(input.dataBase64);
+          if (!matchesImageSignature(bytes, input.contentType)) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "الملف ليس صورة صالحة من النوع المحدد." });
+          }
           if (bytes.length < 1 || bytes.length > 10 * 1024 * 1024) {
             throw new TRPCError({
               code: "BAD_REQUEST",

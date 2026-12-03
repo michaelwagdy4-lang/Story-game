@@ -6,6 +6,39 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — stage images, jigsaw puzzle and reported gameplay bugs
+
+- **Fixed — the puzzle did not show the complete uploaded image.** The board
+  had a fixed height; the blurred layer used `background-size: cover` (cropping
+  the picture) while revealed pieces stretched the whole image to the box, so
+  the two layers used different coordinates. The board now takes the image's
+  own aspect ratio, and the blurred layer and every piece are drawn in one SVG
+  coordinate system from the original image URL.
+- **Added — real jigsaw pieces.** Pieces are interlocking jigsaw shapes
+  generated from the stored grid (shared edges drawn identically from both
+  sides, so there are no gaps), with outlines for pieces still hidden and a
+  short arrival animation for a newly revealed piece (off with reduced motion).
+- **Fixed — "Unexpected token '<' … is not valid JSON" on image upload.** Large
+  phone photos sent as base64 could exceed the Worker's limits, and the
+  platform answered with an HTML error page. Images are now scaled in the
+  browser to at most 2560 px on the longest side (never cropped), the Worker
+  decodes base64 without a per-byte callback, checks the file signature
+  against the declared type, and the editor shows a clear message if the
+  server still cannot process an image.
+- **Fixed — the story cover image was never displayed.** It now shows in the
+  content studio overview and on the player's join card.
+- **Fixed — players were thrown out of the game.** Any failed refresh of the
+  game state (a dropped connection, a brief server error) replaced the board
+  with "could not open the journey". The board now stays on screen with an
+  "unstable connection" notice while it retries; only a definitive refusal
+  ends the session view.
+- **Fixed — the stage editor's category-limits heading was squeezed on
+  phones** (one word per line, title shown twice).
+- **Tests:** the local stack now emulates Storage, and the browser acceptance
+  run uploads a real portrait image through the story and stage editors,
+  checks the stored bytes and URL, and compares the board pixel by pixel
+  against the original after a refresh and on a second device.
+
 ### ELIORA — room controls and results export
 
 - **Added — host controls in Room Studio:** pause, resume and end a running

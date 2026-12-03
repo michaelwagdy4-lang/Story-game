@@ -258,6 +258,9 @@ function findPlayerId(payload) {
   return null;
 }
 
+// Colours of the nine cells of the acceptance stage image (row-major).
+const STAGE_IMAGE_CELLS = ["#c0392b", "#27ae60", "#2980b9", "#8e44ad", "#d35400", "#16a085", "#f1c40f", "#2c3e50", "#e84393"];
+
 const RESPONSIVE_VIEWPORTS = [
   [320, 568], [360, 800], [375, 812], [390, 844], [412, 915],
   [430, 932], [768, 1024], [1024, 1366], [1366, 768], [1920, 1080],
@@ -561,6 +564,83 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   );
   await guestStaff.close();
 
+  // ---- Content: a real stage image through the stage editor ---------------
+  // A portrait test card (900 × 1400, not the board's old 4:3 box) with nine
+  // numbered colour cells, so the board can be checked pixel by pixel.
+  log("content: uploading a portrait stage image through the stage editor");
+  await host.goto(url("/workspace/content"), { waitUntil: "domcontentloaded" });
+  await host.locator(".studio-story-item", { hasText: "رحلة النور" }).click();
+  const stageImage = Buffer.from(
+    await host.evaluate(cells => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 900;
+      canvas.height = 1400;
+      const context = canvas.getContext("2d");
+      cells.forEach((color, index) => {
+        const row = Math.floor(index / 3);
+        const column = index % 3;
+        context.fillStyle = color;
+        context.fillRect((column * 900) / 3, (row * 1400) / 3, 900 / 3 + 1, 1400 / 3 + 1);
+        context.fillStyle = "#ffffff";
+        context.font = "bold 120px sans-serif";
+        context.textAlign = "center";
+        context.fillText(String(index + 1), ((column + 0.5) * 900) / 3, ((row + 0.5) * 1400) / 3 - 90);
+      });
+      return canvas.toDataURL("image/png").split(",")[1];
+    }, STAGE_IMAGE_CELLS),
+    "base64"
+  );
+  // The story cover: uploaded in the story editor, then shown in the studio.
+  await host.getByRole("button", { name: /تعديل القصة/ }).click();
+  await host.locator(".studio-upload-field__input").first().setInputFiles({
+    name: "cover.png",
+    mimeType: "image/png",
+    buffer: stageImage,
+  });
+  await host.locator(".studio-upload-field__success").first().waitFor({ timeout: 30000 });
+  await host.getByRole("button", { name: /حفظ التعديلات/ }).click();
+  const coverUrl = await waitFor(
+    async () => (await sql("select cover_image_path from public.stories where title = $1", ["رحلة النور"]))[0]?.cover_image_path || null,
+    { label: "the saved story cover", timeout: 20000 }
+  );
+  const coverShown = await waitFor(
+    async () => {
+      const shown = await host.locator(".studio-story-hero__visual--cover img").getAttribute("src").catch(() => null);
+      return shown === coverUrl ? shown : null;
+    },
+    { label: "the cover image in the story overview", timeout: 20000 }
+  );
+  check(Boolean(coverShown), "the uploaded story cover is displayed in the content studio", coverUrl);
+  await shot(host, "18-story-cover.png");
+
+  await host.getByRole("button", { name: /^المراحل/ }).click();
+  await host.getByRole("button", { name: "تعديل", exact: true }).first().click();
+  await host.getByRole("heading", { name: "تعديل المرحلة" }).waitFor({ timeout: 20000 });
+  await host.locator(".studio-upload-field__input").first().setInputFiles({
+    name: "stage-portrait.png",
+    mimeType: "image/png",
+    buffer: stageImage,
+  });
+  await host.locator(".studio-upload-field__success").first().waitFor({ timeout: 30000 });
+  await shot(host, "18-stage-image-uploaded.png");
+  await host.getByRole("button", { name: /حفظ المرحلة/ }).click();
+  const stageImageUrl = await waitFor(
+    async () => (await sql("select image_path from public.story_stages where title = $1", ["السور"]))[0]?.image_path || null,
+    { label: "the saved stage image", timeout: 20000 }
+  );
+  check(
+    stageImageUrl.startsWith(`${baseUrl}${SUPABASE_PREFIX}/storage/v1/object/public/story-artwork/content/`),
+    "the stage stores the public Storage URL of the uploaded original",
+    stageImageUrl
+  );
+  const storedImage = await fetch(stageImageUrl);
+  const storedBytes = Buffer.from(await storedImage.arrayBuffer());
+  check(
+    storedImage.ok && storedImage.headers.get("content-type") === "image/png" && storedBytes.equals(stageImage),
+    "Storage serves the exact uploaded bytes (no thumbnail or re-encode for a small image)",
+    `${storedImage.status} ${storedImage.headers.get("content-type")} ${storedBytes.length}/${stageImage.length}`
+  );
+
   log("host: creating a two-team room");
   await host.goto(url("/workspace/rooms"), { waitUntil: "domcontentloaded" });
   await host.getByRole("heading", { name: "غرف اللعب واللوبي" }).waitFor({ timeout: 30000 });
@@ -760,6 +840,11 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   log("room controls: a fourth player joins and the host removes them");
   const intruder = await openPage(browser, "removed-player", errors);
   await intruder.goto(url(`/join/${code}`), { waitUntil: "domcontentloaded" });
+  await intruder.locator(".join-cover").waitFor({ timeout: 20000 });
+  check(
+    (await intruder.locator(".join-cover").getAttribute("src")) === coverUrl,
+    "the player's join card shows the story cover"
+  );
   await intruder.getByPlaceholder("اكتب اسمك هنا").fill("Leaving Soon");
   await intruder.getByRole("button", { name: /دخول اللوبي/ }).click();
   await intruder.locator(".join-lobby").waitFor({ timeout: 30000 });
@@ -879,6 +964,77 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     `${prayerCounter.accepted} / ${prayerCounter.required}`
   );
   await shot(hostLobby, "24-category-progress.png");
+
+  // ---- The puzzle shows the complete uploaded image, aligned -------------
+  log("puzzle: checking the board against the uploaded image");
+  const verifyBoard = async (page, label) => {
+    const board = page.locator(".puzzle-board");
+    await board.waitFor({ timeout: 20000 });
+    await waitFor(async () => (await board.getAttribute("data-ratio")) ?? null, { label: `${label}: image ratio` });
+    const geometry = await board.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      const images = [...node.querySelectorAll("image")].map(image => image.getAttribute("href"));
+      return { width: box.width, height: box.height, ratio: Number(node.getAttribute("data-ratio")), images };
+    });
+    check(
+      Math.abs(geometry.ratio - 900 / 1400) < 0.01 && Math.abs(geometry.width / geometry.height - 900 / 1400) < 0.02,
+      `${label}: the board keeps the image's portrait aspect ratio (whole picture, no crop or stretch)`,
+      JSON.stringify(geometry)
+    );
+    check(
+      geometry.images.length > 0 && geometry.images.every(href => href === stageImageUrl),
+      `${label}: every layer uses the uploaded original image URL`,
+      JSON.stringify(geometry.images.slice(0, 3))
+    );
+    const revealed = await sql(
+      `select pp.row_index, pp.column_index from public.team_puzzle_discoveries d
+         join public.puzzle_pieces pp on pp.id = d.piece_id
+         join public.room_teams t on t.id = d.team_id
+        where t.room_id = (select id from public.game_rooms where code = $1) and t.name = $2`,
+      [code, hostTeam]
+    );
+    check(revealed.length > 0, `${label}: the host team has revealed pieces to compare`, String(revealed.length));
+    const shotBytes = await board.screenshot();
+    const samples = await page.evaluate(
+      async ({ png, cells }) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${png}`;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext("2d");
+        context.drawImage(image, 0, 0);
+        return cells.map(({ row, column }) => {
+          // Lower half of the cell: away from the number and the piece's tabs.
+          const x = Math.round(((column + 0.5) / 3) * image.width);
+          const y = Math.round(((row + 0.72) / 3) * image.height);
+          return [...context.getImageData(x, y, 1, 1).data.slice(0, 3)];
+        });
+      },
+      { png: shotBytes.toString("base64"), cells: revealed.map(row => ({ row: row.row_index, column: row.column_index })) }
+    );
+    const mismatches = revealed
+      .map((row, index) => {
+        const expected = STAGE_IMAGE_CELLS[row.row_index * 3 + row.column_index];
+        const [r, g, b] = [1, 3, 5].map(offset => parseInt(expected.slice(offset, offset + 2), 16));
+        const actual = samples[index];
+        const distance = Math.hypot(actual[0] - r, actual[1] - g, actual[2] - b);
+        return distance > 40 ? `cell ${row.row_index},${row.column_index}: expected ${expected}, saw rgb(${actual})` : null;
+      })
+      .filter(Boolean);
+    check(
+      mismatches.length === 0,
+      `${label}: every revealed piece shows the matching part of the original image`,
+      mismatches.join("; ") || `${revealed.length} pieces`
+    );
+  };
+  await verifyBoard(hostLobby, "puzzle");
+  await shot(hostLobby, "24-puzzle-board.png");
+  await hostLobby.reload({ waitUntil: "domcontentloaded" });
+  await verifyBoard(hostLobby, "puzzle after refresh");
+  await verifyBoard(guestTwo, "puzzle on another device");
+  await auditResponsive(hostLobby, "puzzle board");
 
   // ---- Phase 2: a further PRAYER card must be rejected --------------------
   log("phase 2: drawing one more PRAYER card and placing it");

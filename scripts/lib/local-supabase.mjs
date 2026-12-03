@@ -390,6 +390,7 @@ export async function startLocalSupabase({ root, users = {}, log = () => {} } = 
     }
   }
 
+  const storageObjects = new Map();
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://127.0.0.1");
     const headers = {
@@ -471,6 +472,41 @@ export async function startLocalSupabase({ root, users = {}, log = () => {} } = 
       }
 
       // ---- Test-only admin (loopback scripts only) -------------------------
+      // ---- Storage (only what the app uses: upload + public read) ---------
+      // Objects live in memory for the lifetime of the local stack.
+      const uploadMatch = /^\/storage\/v1\/object\/(?!public\/)([a-z0-9_-]+)\/(.+)$/i.exec(url.pathname);
+      if (uploadMatch && (request.method === "POST" || request.method === "PUT")) {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const key = `${uploadMatch[1]}/${decodeURIComponent(uploadMatch[2])}`;
+        if (storageObjects.has(key) && request.headers["x-upsert"] !== "true") {
+          send(409, { statusCode: "409", error: "Duplicate", message: "The resource already exists" });
+          return;
+        }
+        storageObjects.set(key, {
+          body: Buffer.concat(chunks),
+          contentType: String(request.headers["content-type"] ?? "application/octet-stream"),
+        });
+        send(200, { Key: key, Id: key });
+        return;
+      }
+      const publicMatch = /^\/storage\/v1\/object\/public\/([a-z0-9_-]+)\/(.+)$/i.exec(url.pathname);
+      if (publicMatch && (request.method === "GET" || request.method === "HEAD")) {
+        const stored = storageObjects.get(`${publicMatch[1]}/${decodeURIComponent(publicMatch[2])}`);
+        if (!stored) {
+          send(404, { statusCode: "404", error: "not_found", message: "Object not found" });
+          return;
+        }
+        response.writeHead(200, {
+          "content-type": stored.contentType,
+          "content-length": String(stored.body.length),
+          "cache-control": "public, max-age=60",
+          "access-control-allow-origin": "*",
+        });
+        response.end(request.method === "HEAD" ? undefined : stored.body);
+        return;
+      }
+
       if (url.pathname === "/__test__/sql" && request.method === "POST") {
         const body = (await readBody(request)) ?? {};
         const result = await db.query(String(body.sql ?? ""), body.params ?? []);

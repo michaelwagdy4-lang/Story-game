@@ -713,4 +713,11 @@ export const UI_TEXT_EN: Record<string, string> = {
   "انتهت الجلسة": "The session ended",
   "أُغلقت الغرفة": "The room was closed",
   "تم تحديث حالة الغرفة": "Room status updated",
+  "الاتصال غير مستقر": "Unstable connection",
+  "تعذر تحميل صورة المرحلة": "The stage image could not be loaded",
+  "صورة غلاف القصة": "Story cover image",
+  "غلاف القصة: {title}": "Story cover: {title}",
+  "قواعد المرحلة": "Stage rules",
+  "لم يتمكن الخادم من معالجة الصورة (قد تكون كبيرة جدًا). جرّب صورة أصغر أو أعد المحاولة.": "The server could not process the image (it may be too large). Try a smaller image or try again.",
+  "نحاول تحديث اللعبة… ستبقى في مكانك.": "Trying to refresh the game… you keep your place.",
 };

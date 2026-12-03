@@ -809,3 +809,42 @@ describe("room controls: pause, end, remove players, results report", () => {
   });
 });
 
+
+describe("content.uploadImage", () => {
+  const ADMIN = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+
+  function adminCaller(fake: FakeSupabase) {
+    return appRouter.createCaller({
+      db: fake as never,
+      user: { id: ADMIN, name: "Admin", email: "admin@example.test", role: "super_admin", lastSignedIn: null },
+    });
+  }
+
+  it("rejects bytes that do not match the declared image type before storing them", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const uploads: string[] = [];
+    (fake as unknown as { storage: unknown }).storage = {
+      from: () => ({
+        upload: async (path: string) => (uploads.push(path), { error: null }),
+        getPublicUrl: (path: string) => ({ data: { publicUrl: `https://storage.test/${path}` } }),
+      }),
+    };
+    await expect(
+      adminCaller(fake).content.uploadImage({
+        fileName: "fake.png",
+        contentType: "image/png",
+        dataBase64: Buffer.from("<html>not an image</html>").toString("base64"),
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(uploads).toEqual([]);
+
+    const ok = await adminCaller(fake).content.uploadImage({
+      fileName: "real.png",
+      contentType: "image/png",
+      dataBase64: PNG.toString("base64"),
+    });
+    expect(ok.url).toMatch(/^https:\/\/storage\.test\/content\/\d+-[0-9a-f-]+\.png$/);
+    expect(uploads).toHaveLength(1);
+  });
+});

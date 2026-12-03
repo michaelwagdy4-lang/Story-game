@@ -363,7 +363,9 @@ const wrangler = spawn(
     "--ip",
     "127.0.0.1",
     "--var",
-    `SUPABASE_URL:${supabase.url}`,
+    // Through the front proxy, so Storage public URLs are same-origin with the
+    // app and the page's CSP (img-src 'self' … https:) allows them locally.
+    `SUPABASE_URL:http://127.0.0.1:${PORT}${SUPABASE_PREFIX}`,
     "--var",
     "SUPABASE_SERVICE_ROLE_KEY:local-service-role-key",
     "--var",
