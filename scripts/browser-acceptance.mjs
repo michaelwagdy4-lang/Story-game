@@ -217,6 +217,9 @@ const readBoard = page =>
     };
   });
 
+// Every page the scenario opens, for a screenshot of each when it aborts.
+const OPEN_PAGES = [];
+
 async function openPage(browser, label, errors) {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 960 },
@@ -229,6 +232,7 @@ async function openPage(browser, label, errors) {
     if (message.type() === "error") errors.push(`${label} console: ${message.text()}`);
   });
   await page.addInitScript(TOAST_RECORDER);
+  OPEN_PAGES.push({ label, page });
   return page;
 }
 
@@ -1048,7 +1052,8 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   // screen without scrolling on phones, mirrored between Arabic and English.
   const measureDeck = page =>
     page.evaluate(async () => {
-      window.scrollTo(0, 0);
+      // The page scrolls smoothly; measure from the very top, instantly.
+      window.scrollTo({ top: 0, behavior: "instant" });
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const box = selector => {
         const rect = document.querySelector(selector).getBoundingClientRect();
@@ -2165,6 +2170,13 @@ try {
 } catch (error) {
   failures.push(`scenario aborted — ${error.message}`);
   log(`aborted: ${error.message}`);
+  if (screenshotsDir) {
+    for (const { label, page } of OPEN_PAGES) {
+      await page
+        .screenshot({ path: path.resolve(ROOT, screenshotsDir, `aborted-${label}.png`), fullPage: true })
+        .catch(() => undefined);
+    }
+  }
 } finally {
   if (browser) await browser.close().catch(() => {});
   if (stack) {
