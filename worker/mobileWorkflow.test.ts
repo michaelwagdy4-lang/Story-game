@@ -38,8 +38,8 @@ describe("StoryQuest Android release pipeline", () => {
     expect(gradle).toContain(`applicationId "${ADMIN_PACKAGE}"`);
     expect(gradle).toContain('productFlavors {');
     expect(gradle).toContain('flavorDimensions "variant"');
-    expect(gradle).toContain('resValue "string", "app_name", "StoryQuest"');
-    expect(gradle).toContain('resValue "string", "app_name", "StoryQuest Admin"');
+    expect(gradle).toContain('resValue "string", "app_name", "ELIORA"');
+    expect(gradle).toContain('resValue "string", "app_name", "ELIORA Admin"');
   });
 
   it("keeps the packaged app pointed at the verified production origin", async () => {
@@ -59,5 +59,19 @@ describe("StoryQuest Android release pipeline", () => {
     expect(workflow).toContain("CLOUDFLARE_API_TOKEN");
     expect(workflow).toContain("supabase-connected");
     expect(workflow).toContain("workflow_dispatch");
+  });
+
+  it("reads the Cloudflare secrets from the MicEnv environment and builds before deploying", async () => {
+    const workflow = await readFile(WORKER_WORKFLOW, "utf8");
+
+    // The secrets live in the MicEnv GitHub Environment; a job that does not
+    // declare it sees them as empty and fails with "Missing secret(s)".
+    expect(workflow).toMatch(/environment:\s*\n\s*name: MicEnv/);
+    // The Worker serves ./dist/public, so the SPA must be built in the same job.
+    expect(workflow.indexOf("run: pnpm build:static")).toBeGreaterThan(-1);
+    expect(workflow.indexOf("run: pnpm build:static")).toBeLessThan(workflow.indexOf("run: pnpm worker:deploy"));
+    // Automatic deploys only follow a green CI on main.
+    expect(workflow).toContain("workflows: [CI]");
+    expect(workflow).toContain("github.event.workflow_run.conclusion == 'success'");
   });
 });

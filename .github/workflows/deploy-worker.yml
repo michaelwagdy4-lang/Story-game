@@ -1,10 +1,26 @@
 name: Deploy Cloudflare Worker
 
-# The Worker is deployed with Wrangler so its assets, Durable Object migration,
-# bindings and existing secrets are handled exactly as `pnpm worker:deploy` would.
-# It is manual-only on purpose: it needs the CLOUDFLARE_API_TOKEN repository secret,
-# and a push trigger would go red on every commit until that secret exists.
+# Publishes the live ELIORA app (https://storyquest.michaelwagdy4.workers.dev):
+# the Worker API, the ROOM_COORDINATOR Durable Object and the built SPA assets,
+# exactly as `pnpm worker:deploy` would.
+#
+# Credentials: CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are stored as
+# secrets of the `MicEnv` GitHub Environment (the same environment the earlier
+# production Pages job used). Environment secrets are only exposed to jobs that
+# declare `environment: MicEnv`; this job previously read them as *repository*
+# secrets, so every run failed with "Missing repository secret(s)" and production
+# kept serving an old bundle (including the React #310 Content Studio crash that
+# was already fixed on main).
+#
+# Triggers:
+#   * automatically after the CI workflow succeeds on a push to main, so the live
+#     Worker always follows verified main;
+#   * manually (type "deploy") for a redeploy or a rollback to a chosen ref.
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       confirm_production:
@@ -16,30 +32,49 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: deploy-worker-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
     name: wrangler deploy storyquest
+    # Automatic runs only for a green CI on a push to main; never for a PR run.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main')
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    environment:
+      name: MicEnv
+      url: https://storyquest.michaelwagdy4.workers.dev
     steps:
       - uses: actions/checkout@v4
+        with:
+          # workflow_run executes in the default-branch context; deploy exactly
+          # the commit CI verified.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Require explicit confirmation and credentials
         shell: bash
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          CONFIRM: ${{ inputs.confirm_production }}
         run: |
           set -euo pipefail
-          test "${{ inputs.confirm_production }}" = "deploy" || {
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "${CONFIRM:-}" != "deploy" ]; then
             echo "::error::Set confirm_production to \"deploy\" to publish to production."
             exit 1
-          }
+          fi
           missing=""
           [ -n "${CF_TOKEN:-}" ] || missing="$missing CLOUDFLARE_API_TOKEN"
           [ -n "${CF_ACCOUNT:-}" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
           if [ -n "$missing" ]; then
-            echo "::error::Missing repository secret(s):$missing"
+            echo "::error::Missing secret(s) in the MicEnv environment:$missing"
             exit 1
           fi
 
@@ -53,24 +88,33 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # `wrangler deploy` uploads ./dist/public as the Worker's static assets, so
+      # the SPA must be built from this commit first. Without this step the
+      # deployment would publish whatever assets happened to exist.
+      - name: Build the SPA
+        run: pnpm build:static
+
       - name: Deploy Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: pnpm worker:deploy
 
-      - name: Verify production health
+      - name: Verify production health and served bundle
         shell: bash
         run: |
           set -euo pipefail
-          for attempt in 1 2 3 4 5; do
+          expected=$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' dist/public/index.html | head -1)
+          echo "expected bundle: $expected"
+          for attempt in 1 2 3 4 5 6; do
             body=$(curl -fsS https://storyquest.michaelwagdy4.workers.dev/api/health || true)
+            html=$(curl -fsS -H 'Cache-Control: no-cache' https://storyquest.michaelwagdy4.workers.dev/ || true)
             echo "$body"
-            if echo "$body" | grep -q '"database":"supabase-connected"'; then
-              echo "worker health OK"
+            if echo "$body" | grep -q '"database":"supabase-connected"' && echo "$html" | grep -q "$expected"; then
+              echo "worker health OK and serving $expected"
               exit 0
             fi
-            sleep 6
+            sleep 8
           done
-          echo "::error::Worker health check did not report supabase-connected"
+          echo "::error::Production did not report supabase-connected or is not serving $expected"
           exit 1

@@ -169,10 +169,23 @@ rate limiting without needing live credentials. Live-database behaviour is a
 separate, explicitly reported run (`wrangler dev` with real secrets, or a
 deployed preview).
 
-**CI does not deploy.** No workflow runs `wrangler deploy`. Publishing stays a
-manual, approved action; the deploy workflow would need the repository secrets
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` plus the Worker secrets above.
-Never echo them; use `wrangler secret put` or the dashboard.
+**CI itself does not deploy.** The Worker is published only by
+`.github/workflows/deploy-worker.yml`, which runs after a **successful CI run of
+a push to `main`** (or a manual dispatch with the confirmation `deploy`). The
+job declares the GitHub environment **`MicEnv`**: the Cloudflare credentials
+(`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`) are environment secrets of
+`MicEnv`, so a job that does not name that environment cannot see them. It
+builds the SPA (`pnpm build:static`) before `pnpm worker:deploy`, then checks
+that `/api/health` reports `supabase-connected` and that the live HTML references
+the `assets/index-*.js` bundle that was just built, so a stale deployment fails
+the job instead of passing silently. Never echo the secrets; use
+`wrangler secret put` or the dashboard.
+
+> **Incident 2026-12 (React #310 in production).** The source fix for the
+> ContentStudio hook-order bug was already on `main`, but production kept
+> serving an old bundle: the deploy job never declared `MicEnv`, so its secrets
+> resolved empty, and it did not rebuild the SPA. The workflow now declares the
+> environment, rebuilds, and verifies the served bundle hash.
 
 ---
 
