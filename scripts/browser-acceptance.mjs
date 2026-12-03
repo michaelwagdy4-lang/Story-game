@@ -1675,11 +1675,29 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     "a team that completed the story earns the journey achievement",
     JSON.stringify(achievements)
   );
-  check(
-    achievements.some(([, earned]) => earned === "false"),
-    "achievements not earned stay locked",
-    JSON.stringify(achievements)
+  // Which achievements a player earns depends on how the round went (the
+  // server's rules are unit-tested in worker/achievements.test.ts); a player
+  // may fairly earn all seven, which this check used to treat as a failure.
+  // Here every player's gallery must draw each one as its flag says.
+  const galleries = await Promise.all(
+    players.map(async ([label, page]) => [
+      label,
+      await page.locator('[data-testid="achievements"] li').evaluateAll(nodes =>
+        nodes.map(node => ({
+          id: node.dataset.achievement,
+          earned: node.dataset.earned,
+          drawnLocked: node.classList.contains("is-locked"),
+        }))
+      ),
+    ])
   );
+  check(
+    galleries.every(([, list]) => list.length === 7 && list.every(item => item.drawnLocked === (item.earned === "false"))),
+    "achievements not earned stay locked, earned ones are unlocked, for every player",
+    JSON.stringify(galleries)
+  );
+  if (!galleries.some(([, list]) => list.some(item => item.earned === "false")))
+    log("note: every player earned every achievement this round");
   await hostLobby.locator('[data-testid="achievements"]').scrollIntoViewIfNeeded();
   await shot(hostLobby, "26-achievements.png");
 

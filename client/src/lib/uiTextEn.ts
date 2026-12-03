@@ -515,6 +515,7 @@ export const UI_TEXT_EN: Record<string, string> = {
   "كارتك": "Your card",
   "المرحلة {n}: {title}": "Stage {n}: {title}",
   "كما يراه اللاعب": "As a player sees it",
+  "تخطي": "Skip",
   "شاهد السحب": "Watch the draw",
   "الأزرار تعمل داخل اللعبة فقط.": "The buttons work in the game only.",
   "زميل": "A teammate",
