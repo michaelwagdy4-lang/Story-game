@@ -1907,14 +1907,17 @@ export const appRouter = router({
             ).length
           : 0;
 
-        const activeTeamClaims = claims
-          .filter(claim => claim.status === "claimed" && claim.teamId === player.team_id && claim.card)
-          .map(claim => ({
-            id: claim.id,
-            card: claim.card!,
-            playerId: claim.playerId,
-            claimedAt: claim.claimedAt,
-          }));
+        // Every player holds their own card. Only the holder sees its content;
+        // teammates only learn that someone is holding a card.
+        const ownClaim = claims.find(
+          claim => claim.status === "claimed" && claim.playerId === player.id && claim.card
+        );
+        const activeClaim = ownClaim
+          ? { id: ownClaim.id, card: ownClaim.card!, playerId: ownClaim.playerId, claimedAt: ownClaim.claimedAt }
+          : null;
+        const teammateClaims = claims
+          .filter(claim => claim.status === "claimed" && claim.teamId === player.team_id && claim.playerId !== player.id)
+          .map(claim => ({ playerId: claim.playerId, claimedAt: claim.claimedAt }));
 
         const teamScore =
           leaderboard.teams.find(team => team.id === player.team_id)?.score ??
@@ -1959,7 +1962,8 @@ export const appRouter = router({
           },
           deckCount,
           leaderboard,
-          activeTeamClaims,
+          activeClaim,
+          teammateClaims,
           // Category extension: the four categories, this stage's configured
           // limits, the team's authoritative counters and its accepted cards.
           categories,
@@ -2060,8 +2064,9 @@ export const appRouter = router({
             .eq("id", input.claimId)
             .maybeSingle();
           if (claim.error) throw new DbError(claim.error.code ?? "CLAIM_ERROR", claim.error.message);
-          if (!claim.data || claim.data.team_id !== player.team_id || claim.data.status !== "claimed") {
-            throw new TRPCError({ code: "FORBIDDEN", message: "This card cannot be returned by your team" });
+          // Only the player who drew a card can return it.
+          if (!claim.data || claim.data.player_id !== player.id || claim.data.status !== "claimed") {
+            throw new TRPCError({ code: "FORBIDDEN", message: "CLAIM_FORBIDDEN: This card belongs to another player" });
           }
           const { error } = await ctx.db
             .from("card_claims")
