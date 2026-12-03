@@ -17,7 +17,8 @@ import {
   type StageRow,
   type StoryRow,
 } from "./dto";
-import { DbError, unwrap } from "./supabase";
+import { DbError, toDbError, unwrap } from "./supabase";
+import type { Role } from "./auth";
 import { RoomCodeCollisionError } from "./roomSecurity";
 
 export type Db = SupabaseClient;
@@ -231,13 +232,163 @@ export async function recordAuditEvent(
   db: Db,
   input: { actorId?: string | null; action: string; entityType: string; entityId?: string; metadata?: unknown }
 ) {
-  await db.from("audit_events").insert({
+  const { error } = await db.from("audit_events").insert({
     actor_id: input.actorId ?? null,
     action: input.action,
     entity_type: input.entityType,
     entity_id: input.entityId ?? null,
     metadata: input.metadata ?? null,
   });
+  // The change it describes has already happened, so a failed audit write is
+  // logged rather than reported to the user as a failed action.
+  if (error) console.error("[worker] audit event not recorded", input.action, (error as { code?: string }).code);
+}
+
+// ---------------------------------------------------------------------------
+// Administration: audit log and users
+// ---------------------------------------------------------------------------
+
+export type AuditEventRow = {
+  id: number;
+  actor_id: string | null;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  metadata: unknown;
+  created_at: string;
+};
+
+type ProfileSummaryRow = {
+  id: string;
+  display_name: string | null;
+  email: string | null;
+  role: Role;
+  created_at: string;
+  last_signed_in: string | null;
+};
+
+export type AuditLogFilter = {
+  before?: number;
+  limit: number;
+  action?: string;
+  entityType?: string;
+  actorId?: string;
+};
+
+/** Newest first, keyset-paginated on the identity column. */
+export async function listAuditEvents(db: Db, filter: AuditLogFilter) {
+  let query = db.from("audit_events").select("*").order("id", { ascending: false }).limit(filter.limit + 1);
+  if (filter.before) query = query.lt("id", filter.before);
+  if (filter.action) query = query.eq("action", filter.action);
+  if (filter.entityType) query = query.eq("entity_type", filter.entityType);
+  if (filter.actorId) query = query.eq("actor_id", filter.actorId);
+  const rows = await unwrap<AuditEventRow[]>(query);
+  const page = rows.slice(0, filter.limit);
+
+  const actorIds = Array.from(new Set(page.map(row => row.actor_id).filter((id): id is string => Boolean(id))));
+  const actors = actorIds.length
+    ? await unwrap<Pick<ProfileSummaryRow, "id" | "display_name" | "email" | "role">[]>(
+        db.from("profiles").select("id, display_name, email, role").in("id", actorIds)
+      )
+    : [];
+  const actorById = new Map(actors.map(actor => [actor.id, actor]));
+
+  return {
+    events: page.map(row => {
+      const actor = row.actor_id ? actorById.get(row.actor_id) : undefined;
+      return {
+        id: Number(row.id),
+        action: row.action,
+        entityType: row.entity_type,
+        entityId: row.entity_id,
+        metadata: row.metadata ?? null,
+        createdAt: row.created_at,
+        actor: row.actor_id
+          ? {
+              id: row.actor_id,
+              name: actor?.display_name ?? null,
+              email: actor?.email ?? null,
+              role: actor?.role ?? null,
+            }
+          : null,
+      };
+    }),
+    nextCursor: rows.length > filter.limit ? Number(page[page.length - 1].id) : null,
+  };
+}
+
+/**
+ * Characters that carry meaning inside a PostgREST `or=(...)` filter (commas,
+ * parentheses, quotes, backslashes) or act as wildcards (`*`, `%`). Removing
+ * them keeps the search a plain substring match that cannot add filters.
+ */
+const SEARCH_UNSAFE = /[,()*%\\"']/g;
+
+export function sanitizeUserSearch(search: string) {
+  return search.replace(SEARCH_UNSAFE, " ").replace(/\s+/g, " ").trim();
+}
+
+export async function listUsers(
+  db: Db,
+  filter: { search?: string; role?: Role; page: number; pageSize: number }
+) {
+  const from = (filter.page - 1) * filter.pageSize;
+  let query = db
+    .from("profiles")
+    .select("id, display_name, email, role, created_at, last_signed_in", { count: "exact" })
+    .order("created_at", { ascending: false })
+    .range(from, from + filter.pageSize - 1);
+  if (filter.role) query = query.eq("role", filter.role);
+  const term = filter.search ? sanitizeUserSearch(filter.search) : "";
+  if (term) query = query.or(`display_name.ilike.*${term}*,email.ilike.*${term}*`);
+  const { data, error, count } = await query;
+  if (error) throw toDbError(error);
+  const rows = (data ?? []) as ProfileSummaryRow[];
+  return {
+    users: rows.map(row => ({
+      id: row.id,
+      name: row.display_name,
+      email: row.email,
+      role: row.role,
+      createdAt: row.created_at,
+      lastSignedIn: row.last_signed_in,
+    })),
+    total: count ?? rows.length,
+  };
+}
+
+export async function countUsersByRole(db: Db) {
+  const roles: Role[] = ["super_admin", "content_admin", "game_host", "player"];
+  const counts = await Promise.all(
+    roles.map(async role => {
+      const { count, error } = await db
+        .from("profiles")
+        .select("id", { count: "exact", head: true })
+        .eq("role", role);
+      if (error) throw toDbError(error);
+      return [role, count ?? 0] as const;
+    })
+  );
+  return Object.fromEntries(counts) as Record<Role, number>;
+}
+
+export async function getProfileRole(db: Db, userId: string) {
+  const row = await unwrap<{ id: string; role: Role } | null>(
+    db.from("profiles").select("id, role").eq("id", userId).maybeSingle()
+  );
+  return row?.role ?? null;
+}
+
+/**
+ * Changes a role only if it is still `expected`, so two administrators editing
+ * the same person cannot silently overwrite each other. Returns false when the
+ * row changed in the meantime.
+ */
+export async function updateProfileRole(db: Db, userId: string, expected: Role, role: Role) {
+  const rows = await unwrap<{ id: string }[]>(
+    db.from("profiles").update({ role }).eq("id", userId).eq("role", expected).select("id")
+  );
+  return rows.length > 0;
 }
 
 // ---------------------------------------------------------------------------

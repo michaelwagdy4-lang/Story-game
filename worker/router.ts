@@ -46,6 +46,11 @@ import {
   listSessionClaims,
   listStories,
   recordAuditEvent,
+  listAuditEvents,
+  listUsers,
+  countUsersByRole,
+  getProfileRole,
+  updateProfileRole,
   savePuzzleConfig,
   updateCardRow,
   updatePlayer,
@@ -55,7 +60,7 @@ import {
   uploadArtwork,
 } from "./repo";
 import { buildGridPuzzlePieces, validateStoryForPublishing } from "./validation";
-import { hasRole } from "./auth";
+import { ROLE_CAPABILITIES, can, hasRole } from "./auth";
 import type { Env } from "./env";
 import { notifyRoom, startRoomCountdown } from "./notify";
 import { publicCard, publicStage, publicStory } from "./dto";
@@ -109,8 +114,10 @@ function roleProcedure(...allowed: AuthUser["role"][]) {
   });
 }
 
-export const adminProcedure = roleProcedure("super_admin", "content_admin");
-const hostProcedure = roleProcedure("super_admin", "game_host");
+export const adminProcedure = roleProcedure(...ROLE_CAPABILITIES.manageContent);
+const hostProcedure = roleProcedure(...ROLE_CAPABILITIES.hostRooms);
+const userAdminProcedure = roleProcedure(...ROLE_CAPABILITIES.manageUsers);
+const auditProcedure = roleProcedure(...ROLE_CAPABILITIES.viewAuditLog);
 
 // ---------------------------------------------------------------------------
 // Error mapping: SQL RPC codes → tRPC codes
@@ -133,6 +140,7 @@ const CONFLICT_CODES = new Set([
   "PUZZLE_COMPLETE",
   "TEAM_COMPLETED",
   "ROOM_CLOSED",
+  "LAST_SUPER_ADMIN",
 ]);
 
 /** Wraps a handler so database/SQL failures become typed tRPC errors. */
@@ -280,7 +288,7 @@ async function assertStoryExists(db: Db, storyId: number) {
 }
 
 function canManageRoom(user: AuthUser, roomHostId: string) {
-  return user.role === "super_admin" || (user.role === "game_host" && user.id === roomHostId);
+  return can(user, "manageAllRooms") || (can(user, "hostRooms") && user.id === roomHostId);
 }
 
 async function sha256(value: string) {
@@ -316,13 +324,14 @@ export const appRouter = router({
   foundation: router({
     bootstrap: protectedProcedure.query(async ({ ctx }) => {
       try {
-        const canManageContent = hasRole(ctx.user, "super_admin", "content_admin");
-        const canManageRooms = hasRole(ctx.user, "super_admin", "game_host");
-        const canManageUsers = ctx.user.role === "super_admin";
+        const canManageContent = can(ctx.user, "manageContent");
+        const canManageRooms = can(ctx.user, "hostRooms");
+        const canManageUsers = can(ctx.user, "manageUsers");
+        const canViewAuditLog = can(ctx.user, "viewAuditLog");
         const stats = canManageContent || canManageRooms ? await foundationStats(ctx.db) : null;
         return {
           user: ctx.user,
-          permissions: { canManageContent, canManageRooms, canManageUsers, canPlay: true },
+          permissions: { canManageContent, canManageRooms, canManageUsers, canViewAuditLog, canPlay: true },
           stats,
           roles: ROLE_DIRECTORY,
         };
@@ -338,10 +347,104 @@ export const appRouter = router({
         return fail(error);
       }
     }),
-    contentAccess: roleProcedure("super_admin", "content_admin").query(() => ({
+    contentAccess: roleProcedure(...ROLE_CAPABILITIES.manageContent).query(() => ({
       allowed: true,
       nextRoute: "/workspace/content",
     })),
+  }),
+
+  admin: router({
+    /** The permission matrix as enforced by the procedures in this file. */
+    capabilities: userAdminProcedure.query(() =>
+      Object.entries(ROLE_CAPABILITIES).map(([id, roles]) => ({ id, roles: [...roles] }))
+    ),
+
+    auditLog: auditProcedure
+      .input(
+        z
+          .object({
+            cursor: z.number().int().positive().nullish(),
+            limit: z.number().int().min(1).max(100).default(50),
+            action: z.string().trim().min(1).max(120).optional(),
+            entityType: z.string().trim().min(1).max(80).optional(),
+            actorId: z.string().uuid().optional(),
+          })
+          .default({ limit: 50 })
+      )
+      .query(async ({ ctx, input }) => {
+        try {
+          const { cursor, ...filter } = input;
+          return await listAuditEvents(ctx.db, { ...filter, before: cursor ?? undefined });
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+  }),
+
+  users: router({
+    list: userAdminProcedure
+      .input(
+        z
+          .object({
+            search: z.string().max(80).optional(),
+            role: z.enum(["player", "game_host", "content_admin", "super_admin"]).optional(),
+            page: z.number().int().min(1).max(10_000).default(1),
+            pageSize: z.number().int().min(5).max(100).default(25),
+          })
+          .default({ page: 1, pageSize: 25 })
+      )
+      .query(async ({ ctx, input }) => {
+        try {
+          const [list, roleCounts] = await Promise.all([listUsers(ctx.db, input), countUsersByRole(ctx.db)]);
+          return { ...list, page: input.page, pageSize: input.pageSize, roleCounts };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    setRole: userAdminProcedure
+      .input(
+        z.object({
+          userId: z.string().uuid(),
+          role: z.enum(["player", "game_host", "content_admin", "super_admin"]),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          if (input.userId === ctx.user.id) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "You cannot change your own role" });
+          }
+          const current = await getProfileRole(ctx.db, input.userId);
+          if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
+          if (current === input.role) return { success: true as const, role: current, changed: false };
+
+          if (current === "super_admin") {
+            const { count, error } = await ctx.db
+              .from("profiles")
+              .select("id", { count: "exact", head: true })
+              .eq("role", "super_admin");
+            if (error) throw toDbError(error);
+            if ((count ?? 0) <= 1) {
+              throw new TRPCError({ code: "CONFLICT", message: "At least one super administrator must remain" });
+            }
+          }
+
+          const updated = await updateProfileRole(ctx.db, input.userId, current, input.role);
+          if (!updated) {
+            throw new TRPCError({ code: "CONFLICT", message: "This user's role changed meanwhile. Reload and try again." });
+          }
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "user.role_changed",
+            entityType: "user",
+            entityId: input.userId,
+            metadata: { from: current, to: input.role },
+          });
+          return { success: true as const, role: input.role, changed: true };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
   }),
 
   content: router({
@@ -576,10 +679,10 @@ export const appRouter = router({
         try {
           const current = await assertStoryExists(ctx.db, input.id);
           if (input.status && current.story.status !== input.status) {
-            if (input.status === "archived" && ctx.user.role !== "super_admin") {
+            if (input.status === "archived" && !can(ctx.user, "publishContent")) {
               throw new TRPCError({ code: "FORBIDDEN", message: "Only super administrators can archive stories" });
             }
-            if (!["draft", "under_review"].includes(input.status) && ctx.user.role !== "super_admin") {
+            if (!["draft", "under_review"].includes(input.status) && !can(ctx.user, "publishContent")) {
               throw new TRPCError({
                 code: "FORBIDDEN",
                 message: "Only super administrators can approve or publish stories",
@@ -643,7 +746,7 @@ export const appRouter = router({
         }
       }),
 
-    archiveStory: roleProcedure("super_admin")
+    archiveStory: roleProcedure(...ROLE_CAPABILITIES.publishContent)
       .input(z.object({ id: z.number().int().positive() }))
       .mutation(async ({ ctx, input }) => {
         try {
@@ -933,7 +1036,7 @@ export const appRouter = router({
   rooms: router({
     list: hostProcedure.query(async ({ ctx }) => {
       try {
-        return await listRooms(ctx.db, ctx.user.role === "super_admin" ? undefined : ctx.user.id);
+        return await listRooms(ctx.db, can(ctx.user, "manageAllRooms") ? undefined : ctx.user.id);
       } catch (error) {
         return fail(error);
       }
@@ -1187,7 +1290,7 @@ export const appRouter = router({
         try {
           const room = await getRoomById(ctx.db, input.roomId);
           if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
-          if (ctx.user.role !== "super_admin" && room.host_id !== ctx.user.id) {
+          if (!can(ctx.user, "manageAllRooms") && room.host_id !== ctx.user.id) {
             throw new TRPCError({ code: "FORBIDDEN", message: "You do not own this room" });
           }
           await rpc(ctx.db, "sq_activate_room", { p_room_id: input.roomId, p_actor: ctx.user.id });

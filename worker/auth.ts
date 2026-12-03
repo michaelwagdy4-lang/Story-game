@@ -29,6 +29,27 @@ export const ROLE_RANK: Record<Role, number> = {
   super_admin: 3,
 };
 
+/**
+ * What each role may do. This table is the single source of truth: the tRPC
+ * procedures are built from it, and the admin console shows it as the
+ * permission matrix, so the matrix cannot drift from what is enforced.
+ */
+export const ROLE_CAPABILITIES = {
+  play: ["player", "game_host", "content_admin", "super_admin"],
+  manageContent: ["content_admin", "super_admin"],
+  publishContent: ["super_admin"],
+  hostRooms: ["game_host", "super_admin"],
+  manageAllRooms: ["super_admin"],
+  manageUsers: ["super_admin"],
+  viewAuditLog: ["super_admin"],
+} as const satisfies Record<string, readonly Role[]>;
+
+export type Capability = keyof typeof ROLE_CAPABILITIES;
+
+export function can(user: AuthUser | null, capability: Capability): boolean {
+  return hasRole(user, ...ROLE_CAPABILITIES[capability]);
+}
+
 type ProfileRow = {
   id: string;
   display_name: string | null;

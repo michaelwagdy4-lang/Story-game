@@ -6,6 +6,28 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — admin console: users, roles and activity log
+
+- **Added — `/workspace/admin`** (super administrators only):
+  - **Users:** search by name or email, filter by role with live counts, and
+    change a role after a confirmation dialog.
+  - **Roles & permissions:** the role descriptions and a permission matrix
+    generated from the same table the server enforces.
+  - **Activity log:** the existing `audit_events`, newest first, with actor
+    names, filters by type and by person, details, and "show older events".
+- **Server-side enforcement.** New procedures `users.list`, `users.setRole`,
+  `admin.auditLog` and `admin.capabilities` are super-admin only and refuse
+  everyone else with `FORBIDDEN`. A super admin cannot change their own role,
+  a role change only applies if the role did not change meanwhile, and every
+  change is written to the audit log with the old and new role.
+- **Single source of truth for permissions.** `ROLE_CAPABILITIES` in
+  `worker/auth.ts` now builds the content, room, publishing and admin
+  procedures, so the matrix shown in the console is what the server checks.
+- **Migration** `20261203130000_guard_last_super_admin.sql` (additive trigger):
+  the last super administrator can never be demoted, even by two concurrent
+  requests. The Worker also checks this, so the console is safe before the
+  migration is applied.
+
 ### ELIORA overhaul — Phase 1 (audit and urgent fixes)
 
 - **Fixed — Android image upload.** Picking a stage/story image on Android could

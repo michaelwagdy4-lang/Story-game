@@ -16,6 +16,7 @@ import GameBoard from "./pages/GameBoard";
 const ContentStudio = lazy(() => import("./pages/ContentStudio"));
 const RoomStudio = lazy(() => import("./pages/RoomStudio"));
 const Login = lazy(() => import("./pages/Login"));
+const AdminConsole = lazy(() => import("./pages/AdminConsole"));
 
 function ScreenLoader() {
   return (
@@ -38,6 +39,7 @@ function Router() {
         <Route path="/login" component={Login} />
         <Route path="/workspace/content" component={ContentStudio} />
         <Route path="/workspace/rooms" component={RoomStudio} />
+        <Route path="/workspace/admin" component={AdminConsole} />
         <Route path="/join/:code" component={JoinRoom} />
         <Route path="/play/:code/:playerId" component={GameBoard} />
         <Route path="/404" component={NotFound} />

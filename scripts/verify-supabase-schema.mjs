@@ -306,6 +306,34 @@ try {
     `update public.profiles set role = 'super_admin' where id = '${playerId}'`,
     "permission denied"
   );
+  await resetRole(db);
+  await expectRejected(
+    db,
+    "the last super admin cannot be demoted, even by the service role",
+    `set role service_role; update public.profiles set role = 'player' where id = '${adminId}'`,
+    "LAST_SUPER_ADMIN"
+  );
+  await resetRole(db);
+  await db.exec(`set role service_role; update public.profiles set role = 'super_admin' where id = '${hostId}'`);
+  await db.exec(`update public.profiles set role = 'game_host' where id = '${hostId}'`);
+  await resetRole(db);
+  check(
+    "a super admin can be demoted while another remains",
+    (await count(db, `select count(*) from public.profiles where id = '${hostId}' and role = 'game_host'`)) === 1 &&
+      (await count(db, `select count(*) from public.profiles where role = 'super_admin'`)) === 1
+  );
+  await db.exec(
+    `insert into public.audit_events (actor_id, action, entity_type, entity_id) values ('${adminId}', 'probe.created', 'probe', '1')`
+  );
+  let playerSeesAudit;
+  try {
+    const seen = await asUser(db, playerId, "select count(*)::int as total from public.audit_events");
+    playerSeesAudit = Number(seen.rows[0].total) > 0;
+  } catch (error) {
+    playerSeesAudit = !/permission denied/i.test(String(error?.message ?? error));
+  }
+  await resetRole(db);
+  check("players cannot read the audit log", playerSeesAudit === false);
   await asUser(db, playerId, `update public.profiles set display_name = 'Renamed' where id = '${playerId}'`);
   check(
     "player can rename their own profile",

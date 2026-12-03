@@ -98,6 +98,18 @@ function parseFilters(url, columnTypes, { skipDotted = false } = {}) {
     if (["select", "order", "limit", "offset", "columns", "on_conflict"].includes(key)) continue;
     // `relation.column=eq.x` filters the embedded resource, not the base row.
     if (skipDotted && key.includes(".")) continue;
+    // `or=(a.ilike.*x*,b.ilike.*x*)`: only the case-insensitive substring
+    // search shape the Worker sends is supported.
+    if (key === "or") {
+      const alternatives = splitTopLevel(raw.replace(/^\(|\)$/g, "")).map(part => {
+        const alternative = /^([a-z_]+)\.ilike\.(.*)$/s.exec(part);
+        if (!alternative) throw new Error(`local-supabase: unsupported or() filter ${part}`);
+        params.push(alternative[2].replace(/\*/g, "%"));
+        return `"${alternative[1]}" ilike $${params.length}`;
+      });
+      clauses.push(`(${alternatives.join(" or ")})`);
+      continue;
+    }
     const match = /^(eq|neq|gt|gte|lt|lte|in|is)\.(.*)$/s.exec(raw);
     if (!match) continue;
     const [, operator, rawValue] = match;
@@ -486,6 +498,8 @@ export async function startLocalSupabase({ root, users = {}, log = () => {} } = 
 
         if (request.method === "GET" || request.method === "HEAD") {
           if (prefer.includes("count=exact")) {
+            // GET with a count returns the rows too (`select(..., { count })`);
+            // HEAD (`head: true`) returns only the count.
             const numeric = numericColumns.get(table) ?? new Set();
             const { clauses, params } = parseFilters(url, {
       numeric,
@@ -493,6 +507,11 @@ export async function startLocalSupabase({ root, users = {}, log = () => {} } = 
     });
             const where = clauses.length ? ` where ${clauses.join(" and ")}` : "";
             const counted = await db.query(`select count(*)::int as count from public."${table}"${where}`, params);
+            if (request.method === "GET") {
+              const result = await selectTable(table, url, single);
+              send(result.status, result.body, { "content-range": `*/${counted.rows[0].count}` });
+              return;
+            }
             send(200, undefined, { "content-range": `*/${counted.rows[0].count}` });
             return;
           }

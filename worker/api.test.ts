@@ -412,3 +412,140 @@ describe("authorisation", () => {
     });
   });
 });
+
+describe("administration: audit log, users and roles", () => {
+  const ADMIN_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const SECOND_ADMIN_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const PLAYER_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+  function adminFixtures(): Tables {
+    const tables = fixtures();
+    tables.profiles = [
+      { id: ADMIN_ID, display_name: "Admin", email: "admin@example.test", role: "super_admin", created_at: "2026-11-01T00:00:00Z", last_signed_in: null },
+      { id: HOST_ID, display_name: "Host", email: "host@example.test", role: "game_host", created_at: "2026-11-02T00:00:00Z", last_signed_in: null },
+      { id: PLAYER_ID, display_name: "Mina", email: "mina.player@example.test", role: "player", created_at: "2026-11-03T00:00:00Z", last_signed_in: null },
+    ];
+    tables.audit_events = Array.from({ length: 5 }, (_, index) => ({
+      id: index + 1,
+      actor_id: index % 2 === 0 ? ADMIN_ID : HOST_ID,
+      action: index % 2 === 0 ? "story.created" : "room.created",
+      entity_type: index % 2 === 0 ? "story" : "room",
+      entity_id: String(index + 1),
+      metadata: { storyId: 3 },
+      created_at: `2026-12-0${index + 1}T10:00:00Z`,
+    }));
+    return tables;
+  }
+
+  function as(fake: FakeSupabase, id: string, role: "player" | "game_host" | "content_admin" | "super_admin") {
+    return appRouter.createCaller({
+      db: fake as never,
+      user: { id, name: role, email: `${role}@example.test`, role, lastSignedIn: null },
+    });
+  }
+
+  it.each(["player", "game_host", "content_admin"] as const)("refuses %s on every admin procedure", async role => {
+    const fake = new FakeSupabase(adminFixtures());
+    const caller = as(fake, HOST_ID, role);
+    for (const call of [
+      () => caller.admin.auditLog({ limit: 10 }),
+      () => caller.admin.capabilities(),
+      () => caller.users.list({ page: 1, pageSize: 25 }),
+      () => caller.users.setRole({ userId: PLAYER_ID, role: "super_admin" }),
+    ]) {
+      await expect(call()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    expect(fake.tables.profiles.find(row => row.id === PLAYER_ID)?.role).toBe("player");
+  });
+
+  it("refuses anonymous callers", async () => {
+    const caller = callerFor(new FakeSupabase(adminFixtures()));
+    await expect(caller.admin.auditLog({ limit: 10 })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(caller.users.list({ page: 1, pageSize: 25 })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("pages the audit log newest first with actor names and filters", async () => {
+    const caller = as(new FakeSupabase(adminFixtures()), ADMIN_ID, "super_admin");
+    const first = await caller.admin.auditLog({ limit: 2 });
+    expect(first.events.map(event => event.id)).toEqual([5, 4]);
+    expect(first.events[0].actor).toMatchObject({ id: ADMIN_ID, name: "Admin", role: "super_admin" });
+    expect(first.nextCursor).toBe(4);
+    const second = await caller.admin.auditLog({ limit: 2, cursor: first.nextCursor });
+    expect(second.events.map(event => event.id)).toEqual([3, 2]);
+    const last = await caller.admin.auditLog({ limit: 2, cursor: second.nextCursor });
+    expect(last.events.map(event => event.id)).toEqual([1]);
+    expect(last.nextCursor).toBeNull();
+
+    const rooms = await caller.admin.auditLog({ limit: 10, entityType: "room" });
+    expect(rooms.events.map(event => event.action)).toEqual(["room.created", "room.created"]);
+    const byHost = await caller.admin.auditLog({ limit: 10, actorId: HOST_ID });
+    expect(byHost.events.every(event => event.actor?.id === HOST_ID)).toBe(true);
+  });
+
+  it("lists, searches and counts users", async () => {
+    const caller = as(new FakeSupabase(adminFixtures()), ADMIN_ID, "super_admin");
+    const all = await caller.users.list({ page: 1, pageSize: 25 });
+    expect(all.total).toBe(3);
+    expect(all.users[0]).toMatchObject({ id: PLAYER_ID, name: "Mina", role: "player" });
+    expect(all.roleCounts).toEqual({ super_admin: 1, content_admin: 0, game_host: 1, player: 1 });
+
+    const search = await caller.users.list({ page: 1, pageSize: 25, search: "mina.player" });
+    expect(search.users.map(user => user.id)).toEqual([PLAYER_ID]);
+    const hostile = await caller.users.list({ page: 1, pageSize: 25, search: "x,role.eq.super_admin)" });
+    expect(hostile.users).toEqual([]);
+    const hosts = await caller.users.list({ page: 1, pageSize: 25, role: "game_host" });
+    expect(hosts.users.map(user => user.id)).toEqual([HOST_ID]);
+  });
+
+  it("changes a role and records who did it", async () => {
+    const fake = new FakeSupabase(adminFixtures());
+    const result = await as(fake, ADMIN_ID, "super_admin").users.setRole({ userId: PLAYER_ID, role: "content_admin" });
+    expect(result).toEqual({ success: true, role: "content_admin", changed: true });
+    expect(fake.tables.profiles.find(row => row.id === PLAYER_ID)?.role).toBe("content_admin");
+    expect(fake.tables.audit_events.at(-1)).toMatchObject({
+      actor_id: ADMIN_ID,
+      action: "user.role_changed",
+      entity_type: "user",
+      entity_id: PLAYER_ID,
+      metadata: { from: "player", to: "content_admin" },
+    });
+  });
+
+  it("does not let an administrator change their own role", async () => {
+    const fake = new FakeSupabase(adminFixtures());
+    fake.tables.profiles.push({ id: SECOND_ADMIN_ID, display_name: "Second", email: "s@example.test", role: "super_admin", created_at: "2026-11-04T00:00:00Z", last_signed_in: null });
+    await expect(
+      as(fake, ADMIN_ID, "super_admin").users.setRole({ userId: ADMIN_ID, role: "player" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(fake.tables.profiles.find(row => row.id === ADMIN_ID)?.role).toBe("super_admin");
+  });
+
+  it("keeps at least one super administrator", async () => {
+    const fake = new FakeSupabase(adminFixtures());
+    // A second admin demoting the only other one is fine…
+    fake.tables.profiles.push({ id: SECOND_ADMIN_ID, display_name: "Second", email: "s@example.test", role: "super_admin", created_at: "2026-11-04T00:00:00Z", last_signed_in: null });
+    await as(fake, SECOND_ADMIN_ID, "super_admin").users.setRole({ userId: ADMIN_ID, role: "player" });
+    // …but the last one cannot be demoted (here by a stale session).
+    await expect(
+      as(fake, ADMIN_ID, "super_admin").users.setRole({ userId: SECOND_ADMIN_ID, role: "player" })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(fake.tables.profiles.find(row => row.id === SECOND_ADMIN_ID)?.role).toBe("super_admin");
+  });
+
+  it("reports unknown users and treats a same-role change as a no-op", async () => {
+    const fake = new FakeSupabase(adminFixtures());
+    const caller = as(fake, ADMIN_ID, "super_admin");
+    await expect(
+      caller.users.setRole({ userId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", role: "player" })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    const before = fake.tables.audit_events.length;
+    expect(await caller.users.setRole({ userId: HOST_ID, role: "game_host" })).toMatchObject({ changed: false });
+    expect(fake.tables.audit_events.length).toBe(before);
+  });
+
+  it("exposes the enforced permission matrix", async () => {
+    const matrix = await as(new FakeSupabase(adminFixtures()), ADMIN_ID, "super_admin").admin.capabilities();
+    expect(matrix).toContainEqual({ id: "manageUsers", roles: ["super_admin"] });
+    expect(matrix).toContainEqual({ id: "manageContent", roles: ["content_admin", "super_admin"] });
+  });
+});
