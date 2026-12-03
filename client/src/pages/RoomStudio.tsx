@@ -1,15 +1,31 @@
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { RoomReportDialog } from "@/components/rooms/RoomReportDialog";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import {
   ArrowRight,
   Copy,
   DoorOpen,
+  FileSpreadsheet,
+  Flag,
   Loader2,
+  Pause,
+  Play,
   Plus,
   RadioTower,
   Rocket,
+  UserMinus,
   Users,
   X,
 } from "lucide-react";
@@ -28,6 +44,12 @@ const statusLabels: Record<string, string> = {
   paused: "متوقفة",
   completed: "مكتملة",
   closed: "مغلقة",
+};
+const statusToasts: Record<string, string> = {
+  paused: "تم إيقاف الجلسة مؤقتًا",
+  active: "استُؤنفت الجلسة",
+  completed: "انتهت الجلسة",
+  closed: "أُغلقت الغرفة",
 };
 const teamColors: Record<string, string> = {
   gold: "#d6a64a",
@@ -63,6 +85,14 @@ const initialForm: FormState = {
   countdownSeconds: "3",
 };
 
+// Mirrors the server: players can be removed until the room is finished.
+function canRemovePlayers(status: string) {
+  return status !== "completed" && status !== "closed";
+}
+function hasSession(status: string) {
+  return status === "active" || status === "paused" || status === "completed" || status === "closed";
+}
+
 export default function RoomStudio() {
   // Re-renders this page when the interface language changes.
   useLanguage();
@@ -93,10 +123,33 @@ export default function RoomStudio() {
     },
     onError: error => toast.error(error.message),
   });
+  const [confirm, setConfirm] = useState<
+    | { kind: "end" }
+    | { kind: "remove"; playerId: number; name: string }
+    | null
+  >(null);
+  const [reportOpen, setReportOpen] = useState(false);
   const updateStatus = trpc.rooms.updateStatus.useMutation({
-    onSuccess: () =>
-      void Promise.all([utils.rooms.list.invalidate(), lobby.refetch()]),
-    onError: error => toast.error(error.message),
+    onSuccess: result => {
+      if (result.changed) toast.success(tr(statusToasts[result.status] ?? "تم تحديث حالة الغرفة"));
+      setConfirm(null);
+      void Promise.all([utils.rooms.list.invalidate(), lobby.refetch()]);
+    },
+    onError: error => {
+      setConfirm(null);
+      toast.error(error.message);
+    },
+  });
+  const removePlayer = trpc.rooms.removePlayer.useMutation({
+    onSuccess: () => {
+      toast.success(tr("تم إخراج اللاعب من الغرفة"));
+      setConfirm(null);
+      void Promise.all([utils.rooms.list.invalidate(), lobby.refetch()]);
+    },
+    onError: error => {
+      setConfirm(null);
+      toast.error(error.message);
+    },
   });
   const startRoom = trpc.rooms.start.useMutation({
     onSuccess: result => {
@@ -318,6 +371,26 @@ export default function RoomStudio() {
                             >
                               {player.displayName}
                               {player.status === "online" ? " ✓" : ""}
+                              {!player.isHost &&
+                                canRemovePlayers(lobby.data.room.status) && (
+                                  <button
+                                    type="button"
+                                    className="room-player-remove"
+                                    aria-label={tr("إخراج {name}", {
+                                      name: player.displayName,
+                                    })}
+                                    title={tr("إخراج اللاعب")}
+                                    onClick={() =>
+                                      setConfirm({
+                                        kind: "remove",
+                                        playerId: player.id,
+                                        name: player.displayName,
+                                      })
+                                    }
+                                  >
+                                    <UserMinus size={13} />
+                                  </button>
+                                )}
                             </span>
                           ))}
                       </div>
@@ -351,7 +424,68 @@ export default function RoomStudio() {
                     >
                       {tr("إغلاق الغرفة")}</Button>
                   ) : null}
+                  {lobby.data.room.status === "active" && (
+                    <Button
+                      variant="outline"
+                      disabled={updateStatus.isPending}
+                      onClick={() =>
+                        updateStatus.mutate({
+                          roomId: lobby.data.room.id,
+                          status: "paused",
+                        })
+                      }
+                    >
+                      <Pause size={16} /> {tr("إيقاف مؤقت")}</Button>
+                  )}
+                  {lobby.data.room.status === "paused" && (
+                    <Button
+                      className="button-gold"
+                      disabled={updateStatus.isPending}
+                      onClick={() =>
+                        updateStatus.mutate({
+                          roomId: lobby.data.room.id,
+                          status: "active",
+                        })
+                      }
+                    >
+                      <Play size={16} /> {tr("استئناف")}</Button>
+                  )}
+                  {(lobby.data.room.status === "active" ||
+                    lobby.data.room.status === "paused") && (
+                    <Button
+                      variant="outline"
+                      className="room-action--danger"
+                      disabled={updateStatus.isPending}
+                      onClick={() => setConfirm({ kind: "end" })}
+                    >
+                      <Flag size={16} /> {tr("إنهاء الجلسة")}</Button>
+                  )}
+                  {lobby.data.room.status === "completed" && (
+                    <Button
+                      variant="outline"
+                      disabled={updateStatus.isPending}
+                      onClick={() =>
+                        updateStatus.mutate({
+                          roomId: lobby.data.room.id,
+                          status: "closed",
+                        })
+                      }
+                    >
+                      {tr("إغلاق الغرفة")}</Button>
+                  )}
+                  {hasSession(lobby.data.room.status) && (
+                    <Button
+                      variant="outline"
+                      onClick={() => setReportOpen(true)}
+                    >
+                      <FileSpreadsheet size={16} /> {tr("تقرير النتائج")}</Button>
+                  )}
                 </div>
+                <RoomReportDialog
+                  roomId={lobby.data.room.id}
+                  open={reportOpen}
+                  onOpenChange={setReportOpen}
+                />
                 {countdown !== null && (
                   <div className="room-countdown">
                     <span>{tr("تبدأ الرحلة خلال")}</span>
@@ -369,6 +503,55 @@ export default function RoomStudio() {
           </section>
         </div>
       </main>
+      <AlertDialog
+        open={Boolean(confirm)}
+        onOpenChange={open =>
+          !open &&
+          !updateStatus.isPending &&
+          !removePlayer.isPending &&
+          setConfirm(null)
+        }
+      >
+        <AlertDialogContent className="eliora-night">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {confirm?.kind === "remove"
+                ? tr("إخراج اللاعب")
+                : tr("إنهاء الجلسة")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirm?.kind === "remove"
+                ? tr("سيخرج {name} من الغرفة ولن يستطيع العودة إليها، وتعود أي بطاقة يحملها إلى فريقه. يُسجَّل الإجراء في السجل.", {
+                    name: confirm.name,
+                  })
+                : tr("ستنتهي الجلسة لجميع اللاعبين وتُثبَّت النتائج الحالية. لا يمكن استئنافها بعد ذلك.")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel
+              disabled={updateStatus.isPending || removePlayer.isPending}
+            >
+              {tr("إلغاء")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={updateStatus.isPending || removePlayer.isPending}
+              onClick={event => {
+                event.preventDefault();
+                const roomId = lobby.data?.room.id;
+                if (!confirm || !roomId) return;
+                if (confirm.kind === "remove")
+                  removePlayer.mutate({ roomId, playerId: confirm.playerId });
+                else updateStatus.mutate({ roomId, status: "completed" });
+              }}
+            >
+              {(updateStatus.isPending || removePlayer.isPending) && (
+                <Loader2 className="animate-spin" size={15} />
+              )}{" "}
+              {confirm?.kind === "remove" ? tr("إخراج") : tr("إنهاء الجلسة")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {showForm && (
         <div className="room-modal-backdrop">
           <form className="room-modal" onSubmit={submit}>

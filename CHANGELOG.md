@@ -6,6 +6,33 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — room controls and results export
+
+- **Added — host controls in Room Studio:** pause, resume and end a running
+  session (ending asks for confirmation), and close a finished room. The
+  server only allows real transitions (active ⇄ paused, active/paused →
+  completed, completed → closed, open/lobby → closed); anything else is
+  refused, a concurrent change is a `CONFLICT`, and every change is audited
+  as `room.status.<status>`.
+- **Pause is enforced on the server.** While a room is paused, drawing,
+  placing, returning and answering are all refused, and players see a
+  "session paused" banner with the controls disabled.
+- **Added — remove a player** (with confirmation). Only the room's host or a
+  super admin can do it; a card the player holds goes back to their team, the
+  player's open connection is closed, they see a "removed by the host" screen
+  and cannot rejoin. The action is written to the audit log.
+- **Added — results report** with team ranking, per-player points and
+  correct/wrong cards (removed players marked), and stage statistics, plus a
+  **CSV download** that opens correctly in Excel (UTF-8 byte-order mark) and
+  neutralises spreadsheet formulas in player names.
+- Signed-in users who join a room are linked to their account, so the host's
+  own lobby entry is recognised and cannot be removed.
+- **Migration** `20261204120000_room_player_removal.sql` (additive): a removed
+  player stays removed, `sq_join_room` refuses their rejoin and no longer
+  counts them toward room or team capacity. The Worker already refuses the
+  rejoin before the migration is applied; until then, a removed player's seat
+  is not freed.
+
 ### ELIORA — admin console: users, roles and activity log
 
 - **Added — `/workspace/admin`** (super administrators only):

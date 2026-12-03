@@ -650,3 +650,34 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 .avatar-dialog { max-height: min(92vh, 760px); overflow-y: auto; border-color: var(--border) !important; color: var(--foreground); background: var(--eliora-night-2) !important; }
 .avatar-dialog [data-slot="dialog-description"] { color: var(--muted-foreground); }
 @media (prefers-reduced-motion: reduce) { .avatar-picker__option { transition: none; } .avatar-picker__option:hover { transform: none; } }
+/* Room controls: host actions, removed players, paused game, results report */
+.room-actions { flex-wrap: wrap; }
+.room-actions .room-action--danger { border-color: rgba(255, 107, 107, 0.55); color: #ffb3b3; }
+.room-actions .room-action--danger:hover { background: rgba(255, 107, 107, 0.12); }
+.room-team__players span:has(> .room-player-remove) { display: inline-flex; align-items: center; gap: 6px; padding-inline-end: 4px !important; }
+.room-player-remove { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; color: var(--muted-foreground); background: transparent; cursor: pointer; }
+.room-player-remove:hover { color: #ffb3b3; background: rgba(255, 107, 107, 0.16); }
+.room-player-remove:focus-visible { outline: 2px solid var(--eliora-light); outline-offset: 1px; }
+.room-removed svg { color: var(--eliora-light); }
+.room-removed p { max-width: 34ch; color: var(--muted-foreground); line-height: 1.7; }
+.game-paused-banner { display: flex; align-items: center; gap: 10px; margin: 12px auto 0; width: min(1100px, calc(100% - 24px)); padding: 12px 16px; border: 1px solid rgba(255, 201, 77, 0.45); border-radius: 14px; color: var(--foreground); background: rgba(255, 201, 77, 0.12); font-size: 0.92rem; line-height: 1.6; }
+.game-paused-banner svg { flex: none; color: var(--eliora-light); }
+.game-paused-banner strong { color: var(--eliora-light); }
+.room-report { width: min(760px, calc(100vw - 24px)) !important; max-width: none !important; max-height: min(calc(100dvh - 24px), 820px) !important; overflow-y: auto; overflow-x: hidden; border-color: var(--border) !important; color: var(--foreground); background: var(--eliora-night-2) !important; }
+.room-report [data-slot="dialog-description"] { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.room-report__state { display: grid; place-items: center; min-height: 160px; color: var(--muted-foreground); text-align: center; }
+.room-report__body { display: grid; gap: 18px; min-width: 0; }
+.room-report__body h4 { margin-bottom: 8px; font-size: 0.95rem; font-weight: 800; }
+.room-report__table-wrap { max-width: 100%; overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; }
+.room-report table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.room-report th, .room-report td { padding: 8px 10px; text-align: start; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.room-report th { color: var(--muted-foreground); font-weight: 700; background: rgba(255, 255, 255, 0.04); }
+.room-report tbody tr:last-child td { border-bottom: 0; }
+.room-report tr.is-removed td { color: var(--muted-foreground); }
+.room-report tr.is-removed small { color: #ffb3b3; }
+.room-report__empty { color: var(--muted-foreground); font-size: 0.9rem; }
+/* `duration-200` on DialogContent animates every property (transition-property defaults to all), so the width would slide on rotation or resize. */
+.room-report { grid-template-columns: minmax(0, 1fr); transition-property: opacity, transform, translate, scale; }
+.room-report > *, .room-report__body > section { min-width: 0; max-width: 100%; }
+.room-report__table-wrap { width: 100%; }
+.room-report [data-slot="dialog-close"] { display: grid; place-items: center; width: 40px; height: 40px; top: 10px; inset-inline-end: 10px; }

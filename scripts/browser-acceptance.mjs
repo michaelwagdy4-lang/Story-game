@@ -756,6 +756,53 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await joinRoom(guestTwo, "Gold Mate");
   await shot(hostLobby, "21-host-lobby.png");
 
+  // ---- Host removes a player from the lobby --------------------------------
+  log("room controls: a fourth player joins and the host removes them");
+  const intruder = await openPage(browser, "removed-player", errors);
+  await intruder.goto(url(`/join/${code}`), { waitUntil: "domcontentloaded" });
+  await intruder.getByPlaceholder("اكتب اسمك هنا").fill("Leaving Soon");
+  await intruder.getByRole("button", { name: /دخول اللوبي/ }).click();
+  await intruder.locator(".join-lobby").waitFor({ timeout: 30000 });
+  await host.locator(".room-list-item", { hasText: code }).click();
+  const removeButton = host.getByRole("button", { name: "إخراج Leaving Soon" });
+  await removeButton.waitFor({ timeout: 20000 });
+  check(
+    (await host.getByRole("button", { name: "إخراج Host Captain" }).count()) === 0,
+    "the host's own lobby entry has no remove button"
+  );
+  await removeButton.click();
+  await host.getByRole("alertdialog").waitFor();
+  await shot(host, "21-remove-player-confirm.png");
+  await host.getByRole("alertdialog").getByRole("button", { name: /^إخراج$/ }).click();
+  await intruder.locator(".room-removed").waitFor({ timeout: 20000 });
+  await shot(intruder, "21-removed-player.png");
+  const removedRows = await sql(
+    "select p.status, (select count(*) from public.audit_events a where a.action = 'room.player_removed' and a.metadata->>'playerId' = p.id::text) as audits from public.room_players p where p.display_name = $1",
+    ["Leaving Soon"]
+  );
+  check(removedRows[0]?.status === "removed", "the removed player is stored as removed", removedRows[0]?.status);
+  check(Number(removedRows[0]?.audits) === 1, "removing a player writes one audit event", removedRows[0]?.audits);
+  // The rejoin below is meant to be refused (HTTP 403), which the browser and
+  // the API client log as console errors. Run it in a fresh context that
+  // carries the same guest session but is not wired to the page-error
+  // collector, and assert the refusal explicitly instead.
+  const intruderState = await intruder.context().storageState();
+  await intruder.context().close();
+  const rejoinContext = await browser.newContext({ storageState: intruderState, isMobile: true, hasTouch: true });
+  const rejoin = await rejoinContext.newPage();
+  await rejoin.goto(url(`/join/${code}`), { waitUntil: "domcontentloaded" });
+  await rejoin.getByPlaceholder("اكتب اسمك هنا").fill("Leaving Soon");
+  const refusal = rejoin.waitForResponse(response => response.url().includes("/api/trpc/rooms.join"), { timeout: 30000 });
+  await rejoin.getByRole("button", { name: /دخول اللوبي/ }).click();
+  const refusedStatus = (await refusal).status();
+  await rejoin.locator(".room-removed").waitFor({ timeout: 20000 });
+  check(refusedStatus === 403, "a removed player's rejoin is refused by the server (403)", String(refusedStatus));
+  check(
+    (await sql("select count(*) as n from public.room_players where display_name = $1", ["Leaving Soon"]))[0]?.n == 1,
+    "the refused rejoin does not create a new player"
+  );
+  await rejoinContext.close();
+
   // ---- Host starts the countdown from the studio --------------------------
   log("host: starting the session");
   await host.locator(".room-list-item", { hasText: code }).click();
@@ -780,6 +827,25 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await auditResponsive(hostLobby, "question/answer card and puzzle image");
   await shot(hostLobby, "23-drawn-card.png");
   await returnCard(hostLobby);
+
+  // ---- Host pauses and resumes the game ------------------------------------
+  log("room controls: host pauses the session");
+  await host.getByRole("button", { name: /إيقاف مؤقت/ }).click();
+  await guestOne.locator(".game-paused-banner").waitFor({ timeout: 20000 });
+  check(
+    await guestOne.getByRole("button", { name: /سحب كارت/ }).isDisabled(),
+    "players cannot draw while the host has paused the game"
+  );
+  const pausedRoom = await sql("select status from public.game_rooms where code = $1", [code]);
+  check(pausedRoom[0]?.status === "paused", "the paused status is stored", pausedRoom[0]?.status);
+  await shot(guestOne, "23-paused-board.png");
+  await shot(host, "23-host-controls-paused.png");
+  await host.getByRole("button", { name: /استئناف/ }).click();
+  await guestOne.locator(".game-paused-banner").waitFor({ state: "detached", timeout: 20000 });
+  check(
+    await guestOne.getByRole("button", { name: /سحب كارت/ }).isEnabled(),
+    "drawing is available again after the host resumes"
+  );
 
   const hostTeam = (await readBoard(hostLobby)).team;
   check(Boolean(hostTeam), "the board shows the host's team", String(hostTeam));
@@ -936,6 +1002,30 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     results.groups.map(group => group.name).join(", ")
   );
   await auditResponsive(hostLobby, "game results");
+
+  log("room controls: results report and CSV export");
+  await host.locator(".room-list-item", { hasText: code }).click();
+  await host.getByRole("button", { name: /تقرير النتائج/ }).click();
+  const reportDialog = host.getByRole("dialog");
+  await reportDialog.locator(".room-report__body").waitFor({ timeout: 20000 });
+  check(
+    (await reportDialog.locator("tr.is-removed").count()) === 1,
+    "the report lists the removed player, marked as removed"
+  );
+  await shot(host, "27-results-report.png");
+  await auditResponsive(host, "results report dialog");
+  const [download] = await Promise.all([
+    host.waitForEvent("download"),
+    reportDialog.getByTestId("room-report-download").click(),
+  ]);
+  const csvPath = path.join(screenshots, download.suggestedFilename());
+  await download.saveAs(csvPath);
+  const csvBytes = await import("node:fs/promises").then(fs => fs.readFile(csvPath));
+  const csvText = csvBytes.toString("utf8");
+  check(csvBytes[0] === 0xef && csvBytes[1] === 0xbb && csvBytes[2] === 0xbf, "the CSV starts with a UTF-8 byte-order mark for Excel");
+  check(download.suggestedFilename().includes(code), "the CSV file name contains the room code", download.suggestedFilename());
+  check(csvText.includes("Teal Player") && csvText.includes("Gold Mate"), "the CSV contains every player");
+  await host.keyboard.press("Escape");
   await shot(hostLobby, "26-category-results.png");
 
   // ---- Database agreement -------------------------------------------------

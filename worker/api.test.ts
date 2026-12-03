@@ -622,3 +622,190 @@ describe("player avatar choice", () => {
     });
   });
 });
+
+describe("room controls: pause, end, remove players, results report", () => {
+  const OTHER_HOST_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const SUPER_ID = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+
+  function controlFixtures(status = "active"): Tables {
+    const tables = fixtures();
+    tables.game_rooms[0].status = status;
+    tables.audit_events = [];
+    tables.room_players.push({
+      id: 6,
+      room_id: 9,
+      team_id: 1,
+      profile_id: HOST_ID,
+      display_name: "Host Captain",
+      guest_session_hash: "host-session",
+      status: "online",
+      individual_score: 0,
+      joined_at: "2026-11-30T09:11:00.000Z",
+      last_seen_at: "2026-11-30T09:11:00.000Z",
+    });
+    tables.score_ledger = [
+      { id: 1, session_id: 2, team_id: 1, player_id: 5, card_id: 7, event_type: "correct_card", points_delta: 1, created_at: "2026-11-30T09:21:00.000Z" },
+      { id: 2, session_id: 2, team_id: 1, player_id: 5, card_id: 7, event_type: "wrong_card", points_delta: -1, created_at: "2026-11-30T09:22:00.000Z" },
+      { id: 3, session_id: 2, team_id: 1, player_id: 5, card_id: 7, event_type: "correct_card", points_delta: 1, created_at: "2026-11-30T09:23:00.000Z" },
+    ];
+    return tables;
+  }
+
+  function as(fake: FakeSupabase, id: string, role: "player" | "game_host" | "super_admin") {
+    return appRouter.createCaller({
+      db: fake as never,
+      user: { id, name: role, email: `${role}@example.test`, role, lastSignedIn: null },
+    });
+  }
+
+  it("pauses, resumes and ends a session along the allowed transitions, with an audit trail", async () => {
+    const fake = new FakeSupabase(controlFixtures());
+    const host = as(fake, HOST_ID, "game_host");
+
+    await expect(host.rooms.updateStatus({ roomId: 9, status: "paused" })).resolves.toMatchObject({ changed: true, status: "paused" });
+    await expect(host.rooms.updateStatus({ roomId: 9, status: "paused" })).resolves.toMatchObject({ changed: false });
+    await expect(host.rooms.updateStatus({ roomId: 9, status: "active" })).resolves.toMatchObject({ changed: true });
+    await expect(host.rooms.updateStatus({ roomId: 9, status: "completed" })).resolves.toMatchObject({ changed: true });
+
+    expect(fake.tables.game_rooms[0].status).toBe("completed");
+    expect(fake.tables.game_sessions[0]).toMatchObject({ status: "completed" });
+    expect(fake.tables.game_sessions[0].completed_at).toBeTruthy();
+    expect(fake.tables.audit_events.map(event => event.action)).toEqual([
+      "room.status.paused",
+      "room.status.active",
+      "room.status.completed",
+    ]);
+    expect(fake.tables.audit_events[0]).toMatchObject({ actor_id: HOST_ID, metadata: { from: "active", to: "paused" } });
+
+    // A finished session cannot be resumed or reopened.
+    await expect(host.rooms.updateStatus({ roomId: 9, status: "active" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(host.rooms.updateStatus({ roomId: 9, status: "open" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(host.rooms.updateStatus({ roomId: 9, status: "closed" })).resolves.toMatchObject({ changed: true });
+  });
+
+  it("refuses transitions that skip the game flow", async () => {
+    const fake = new FakeSupabase(controlFixtures("open"));
+    const host = as(fake, HOST_ID, "game_host");
+    await expect(host.rooms.updateStatus({ roomId: 9, status: "paused" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(host.rooms.updateStatus({ roomId: 9, status: "completed" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fake.tables.game_rooms[0].status).toBe("open");
+    expect(fake.tables.audit_events).toEqual([]);
+  });
+
+  it("lets only the room's host or a super admin control it", async () => {
+    const fake = new FakeSupabase(controlFixtures());
+    const otherHost = as(fake, OTHER_HOST_ID, "game_host");
+    await expect(otherHost.rooms.updateStatus({ roomId: 9, status: "paused" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(otherHost.rooms.removePlayer({ roomId: 9, playerId: 5 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(otherHost.rooms.report({ roomId: 9 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(as(fake, "22222222-2222-4222-8222-222222222222", "player").rooms.report({ roomId: 9 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(callerFor(fake).rooms.report({ roomId: 9 })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(fake.tables.game_rooms[0].status).toBe("active");
+    expect(fake.tables.room_players.find(row => row.id === 5)?.status).toBe("playing");
+
+    await expect(as(fake, SUPER_ID, "super_admin").rooms.updateStatus({ roomId: 9, status: "paused" })).resolves.toMatchObject({ changed: true });
+  });
+
+  it("blocks every gameplay action while the host has paused the game", async () => {
+    const fake = new FakeSupabase(controlFixtures("paused"));
+    fake.rpcHandlers.sq_place_card = () => ({ alreadyProcessed: false, correct: true, score: 1, completed: false });
+    fake.rpcHandlers.sq_resolve_claim = () => ({ success: true });
+    const caller = callerFor(fake);
+    const session = { claimId: 33, playerId: 5, guestSession: GUEST_TOKEN };
+
+    await expect(caller.game.placeCard(session)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/GAME_PAUSED/) });
+    await expect(caller.game.returnCard(session)).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/GAME_PAUSED/) });
+    await expect(caller.game.submitAnswer({ ...session, answer: "The father" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fake.rpcCalls).toEqual([]);
+    expect(fake.tables.card_claims[0].status).toBe("claimed");
+  });
+
+  it("removes a player, returns their card to the team and records it", async () => {
+    const fake = new FakeSupabase(controlFixtures());
+    const host = as(fake, HOST_ID, "game_host");
+
+    await expect(host.rooms.removePlayer({ roomId: 9, playerId: 5 })).resolves.toMatchObject({ success: true, returnedCards: 1 });
+    expect(fake.tables.room_players.find(row => row.id === 5)?.status).toBe("removed");
+    expect(fake.tables.card_claims[0]).toMatchObject({ status: "returned", active_card_key: null, active_team_key: null });
+    expect(fake.tables.audit_events).toEqual([
+      expect.objectContaining({ actor_id: HOST_ID, action: "room.player_removed", entity_type: "room", entity_id: "9", metadata: { playerId: 5, teamId: 1, returnedCards: 1 } }),
+    ]);
+
+    // The removed player is gone from the lobby and cannot keep playing.
+    const lobby = await callerFor(fake).rooms.getLobby({ code: "ABC123" });
+    expect(lobby.players.map(player => player.id)).toEqual([6]);
+    await expect(
+      callerFor(fake).game.state({ code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN })
+    ).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringMatching(/PLAYER_REMOVED/) });
+    await expect(
+      callerFor(fake).game.placeCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // Removing twice is a no-op, not a second audit entry.
+    await expect(host.rooms.removePlayer({ roomId: 9, playerId: 5 })).resolves.toMatchObject({ removed: false, returnedCards: 0 });
+    expect(fake.tables.audit_events).toHaveLength(1);
+  });
+
+  it("refuses to remove the host, a player from another room, or anyone after the game", async () => {
+    const fake = new FakeSupabase(controlFixtures());
+    const host = as(fake, HOST_ID, "game_host");
+    await expect(host.rooms.removePlayer({ roomId: 9, playerId: 6 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(host.rooms.removePlayer({ roomId: 9, playerId: 999 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    fake.tables.game_rooms[0].status = "completed";
+    await expect(host.rooms.removePlayer({ roomId: 9, playerId: 5 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fake.tables.room_players.every(row => row.status !== "removed")).toBe(true);
+    expect(fake.tables.audit_events).toEqual([]);
+  });
+
+  it("refuses a rejoin by a removed player even before the database migration is applied", async () => {
+    const fake = new FakeSupabase(controlFixtures());
+    fake.tables.room_players[0].status = "removed";
+    fake.rpcHandlers.sq_join_room = () => ({ playerId: 5, teamId: 1, rejoined: true });
+    await expect(
+      callerFor(fake).rooms.join({ code: "ABC123", displayName: "Player", guestSession: GUEST_TOKEN })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("links a signed-in joiner to their account so the host console recognises them", async () => {
+    const fake = new FakeSupabase(controlFixtures("open"));
+    fake.tables.room_players = fake.tables.room_players.filter(row => row.id !== 6);
+    fake.rpcHandlers.sq_join_room = () => {
+      fake.tables.room_players.push({
+        id: 7, room_id: 9, team_id: 1, profile_id: null, display_name: "Host Captain",
+        guest_session_hash: "x", status: "online", individual_score: 0,
+        joined_at: "2026-11-30T09:12:00.000Z", last_seen_at: "2026-11-30T09:12:00.000Z",
+      });
+      return { playerId: 7, roomCode: "ABC123", teamId: 1, rejoined: false };
+    };
+    await as(fake, HOST_ID, "game_host").rooms.join({ code: "ABC123", displayName: "Host Captain", guestSession: GUEST_TOKEN });
+    expect(fake.tables.room_players.find(row => row.id === 7)?.profile_id).toBe(HOST_ID);
+
+    const lobby = await callerFor(fake).rooms.getLobby({ code: "ABC123" });
+    expect(lobby.players.find(player => player.id === 7)).toMatchObject({ isHost: true });
+    expect(lobby.players.find(player => player.id === 5)).toMatchObject({ isHost: false });
+    expect(JSON.stringify(lobby)).not.toContain(HOST_ID);
+    await expect(as(fake, HOST_ID, "game_host").rooms.removePlayer({ roomId: 9, playerId: 7 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("builds a results report with team ranks, player stats and removed players last", async () => {
+    const fake = new FakeSupabase(controlFixtures());
+    fake.tables.room_players[1].status = "removed";
+    const report = await as(fake, HOST_ID, "game_host").rooms.report({ roomId: 9 });
+
+    expect(report).toMatchObject({
+      room: { id: 9, code: "ABC123", storyTitle: "The Prodigal Son", status: "active" },
+      session: { status: "active", startedAt: "2026-11-30T09:15:00.000Z" },
+    });
+    expect(report?.teams[0]).toMatchObject({ id: 1, rank: 1, name: "Gold" });
+    expect(report?.players).toEqual([
+      expect.objectContaining({ id: 5, displayName: "Player", teamName: "Gold", teamRank: 1, score: 1, correctCards: 2, wrongCards: 1, removed: false }),
+      expect.objectContaining({ id: 6, removed: true, score: 0 }),
+    ]);
+    // No account identifiers or guest secrets in the export.
+    const serialized = JSON.stringify(report);
+    expect(serialized).not.toContain(guestHash);
+    expect(serialized).not.toContain("22222222-2222-4222-8222-222222222222");
+  });
+});
+
