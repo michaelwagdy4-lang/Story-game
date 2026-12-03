@@ -1291,6 +1291,165 @@ try {
   check("placing a card of another stage is scored as wrong", wrongStage.correct === false, JSON.stringify(wrongStage));
   await db.query("update public.cards set active = true where id = any($1::bigint[])", [parkedDeck.rows.map(row => row.id)]);
 
+  // ---- Stage groups: one group per stage ----------------------------------
+  await expectRejected(
+    db,
+    "a room's play mode is 'teams' or 'stages'",
+    `insert into public.game_rooms (code, name, story_id, host_id, play_mode) values ('BADMOD', 'Bad', ${deckStory}, '${hostId}', 'bogus')`,
+    "game_rooms_play_mode_check"
+  );
+  check(
+    "existing rooms keep the 'teams' mode and stories start manually",
+    (await count(db, `select count(*) from public.game_rooms where play_mode <> 'teams'`)) === 0 &&
+      (await count(db, `select count(*) from public.stories where auto_start`)) === 0
+  );
+  const [catX, catY] = (await db.query("select id from public.card_categories order by display_order limit 2")).rows.map(row => row.id);
+  const groupStory = (
+    await db.query(
+      `insert into public.stories (slug, title, created_by, auto_start) values ('stage-groups', 'Stage groups', $1, true) returning id`,
+      [adminId]
+    )
+  ).rows[0].id;
+  const groupStages = (
+    await db.query(
+      `insert into public.story_stages (story_id, stage_number, title)
+       values ($1, 1, 'A'), ($1, 2, 'B'), ($1, 3, 'C') returning id, title`,
+      [groupStory]
+    )
+  ).rows;
+  const stageOf = title => groupStages.find(row => row.title === title).id;
+  const groupCard = async (stage, title, category) =>
+    (
+      await db.query(
+        `insert into public.cards (story_id, stage_id, title, body, category_id) values ($1, $2, $3, 'Body', $4) returning id`,
+        [groupStory, stageOf(stage), title, category]
+      )
+    ).rows[0].id;
+  const a1 = await groupCard("A", "a1", catX);
+  const a2 = await groupCard("A", "a2", catY);
+  const b1 = await groupCard("B", "b1", catX);
+  const b2 = await groupCard("B", "b2", catY);
+  await groupCard("C", "c1", catY);
+  await db.query(
+    `insert into public.stage_category_limits (stage_id, category_id, required_count, max_count)
+     values ($1, $2, 1, 1), ($1, $3, 1, 1)`,
+    [stageOf("B"), catX, catY]
+  );
+  const groupRoom = (
+    await db.query(
+      `insert into public.game_rooms (code, name, story_id, host_id, status, play_mode, team_count)
+       values ('STAGE1', 'Stages', $1, $2, 'lobby', 'stages', 3) returning id`,
+      [groupStory, hostId]
+    )
+  ).rows[0].id;
+  const groupTeams = (
+    await db.query(
+      `insert into public.room_teams (room_id, name, color, max_players, assigned_stage_id)
+       values ($1, 'A', 'gold', 4, $2), ($1, 'B', 'teal', 4, $3), ($1, 'C', 'blue', 4, $4) returning id, name`,
+      [groupRoom, stageOf("A"), stageOf("B"), stageOf("C")]
+    )
+  ).rows;
+  const groupTeam = name => groupTeams.find(row => row.name === name).id;
+  const groupPlayer = async name =>
+    (
+      await db.query(
+        `insert into public.room_players (room_id, team_id, display_name, guest_session_hash) values ($1, $2, $3, $4) returning id`,
+        [groupRoom, groupTeam(name), `Player ${name}`, `hash-stage-${name}`]
+      )
+    ).rows[0].id;
+  const playerA = await groupPlayer("A");
+  const playerB = await groupPlayer("B");
+  const groupActivation = (await db.query("select public.sq_activate_room($1::bigint, $2::uuid) as result", [groupRoom, hostId]))
+    .rows[0].result;
+  const groupSession = groupActivation.sessionId;
+  const groupProgress = await db.query(
+    `select team_id, stage_id, status from public.team_stage_progress where session_id = $1 order by team_id`,
+    [groupSession]
+  );
+  check(
+    "each group with players plays only its own stage, from the start",
+    groupProgress.rows.length === 2 &&
+      groupProgress.rows.every(row => row.status === "playing") &&
+      String(groupProgress.rows[0].stage_id) === String(stageOf("A")) &&
+      String(groupProgress.rows[1].stage_id) === String(stageOf("B")),
+    JSON.stringify(groupProgress.rows)
+  );
+
+  const drawUntil = async (playerId, name, cardId) => {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const result = (
+        await db.query("select public.sq_draw_card('STAGE1', $1::bigint, $2) as result", [playerId, `hash-stage-${name}`])
+      ).rows[0].result;
+      if (String(result.card.id) === String(cardId)) return result.claimId;
+      await returnClaim(result.claimId);
+    }
+    throw new Error(`card ${cardId} never drawn`);
+  };
+  const placeGroup = async (claimId, playerId, name) =>
+    (
+      await db.query("select public.sq_place_card($1::bigint, $2::bigint, $3) as result", [claimId, playerId, `hash-stage-${name}`])
+    ).rows[0].result;
+  const drawnBy = async (playerId, name, times) => {
+    const seen = new Set();
+    for (let attempt = 0; attempt < times; attempt += 1) {
+      const result = (
+        await db.query("select public.sq_draw_card('STAGE1', $1::bigint, $2) as result", [playerId, `hash-stage-${name}`])
+      ).rows[0].result;
+      seen.add(String(result.card.id));
+      await returnClaim(result.claimId);
+    }
+    return seen;
+  };
+
+  const placedB1 = await placeGroup(await drawUntil(playerB, "B", b1), playerB, "B");
+  check("a card placed on its own stage scores", placedB1.correct === true && placedB1.accepted === true, JSON.stringify(placedB1));
+  const seenByA = await drawnBy(playerA, "A", 40);
+  check("a placed card leaves the library of every group", !seenByA.has(String(b1)), [...seenByA].join(","));
+  const seenByB = await drawnBy(playerB, "B", 40);
+  check(
+    "a filled category leaves the library of that stage's group",
+    !seenByB.has(String(a1)) && seenByB.has(String(a2)) && seenByB.has(String(b2)),
+    [...seenByB].join(",")
+  );
+  check("other groups still draw the filled category", seenByA.has(String(a1)), [...seenByA].join(","));
+
+  await placeGroup(await drawUntil(playerA, "A", a1), playerA, "A");
+  const finishA = await placeGroup(await drawUntil(playerA, "A", a2), playerA, "A");
+  check("a group completes its stage on its own cards", finishA.completed === true, JSON.stringify(finishA));
+  const bonusRows = async () =>
+    (
+      await db.query(
+        `select team_id, player_id, points_delta from public.score_ledger where session_id = $1 and event_type = 'finish_bonus'`,
+        [groupSession]
+      )
+    ).rows;
+  const afterA = await bonusRows();
+  check(
+    "the first group to finish earns a point per group still playing",
+    afterA.length === 1 && String(afterA[0].team_id) === String(groupTeam("A")) && afterA[0].player_id === null && afterA[0].points_delta === 1,
+    JSON.stringify(afterA)
+  );
+  check(
+    "every player of the finished group earns the stage bonus",
+    (await count(
+      db,
+      `select count(*) from public.score_ledger where session_id = ${groupSession} and event_type = 'stage_completion' and player_id = ${playerA}`
+    )) === 1
+  );
+  await expectRejected(
+    db,
+    "a finished group draws no more cards",
+    `select public.sq_draw_card('STAGE1', ${playerA}, 'hash-stage-A')`,
+    "TEAM_COMPLETED"
+  );
+  const finishB = await placeGroup(await drawUntil(playerB, "B", b2), playerB, "B");
+  check("the last group's card ends the game", finishB.storyCompleted === true, JSON.stringify(finishB));
+  check("the last group to finish earns no finish bonus", (await bonusRows()).length === 1);
+  check(
+    "an empty group does not hold the game open",
+    (await count(db, `select count(*) from public.game_rooms where id = ${groupRoom} and status = 'completed'`)) === 1
+  );
+
   await resetRole(db);
 } finally {
   await db.close();

@@ -41,7 +41,7 @@ export async function notifyRoom(env: Env | undefined, roomCode: string | null |
  */
 export async function startRoomCountdown(
   env: Env | undefined,
-  input: { roomCode: string; hostProfileId: string }
+  input: { roomCode: string; hostProfileId: string; allowUnready?: boolean }
 ): Promise<{ ok: true; endsAt: number; seconds: number } | { ok: false; code: string; message: string } | null> {
   if (!env) return null;
   try {
@@ -49,6 +49,7 @@ export async function startRoomCountdown(
       internalRequest("/start", {
         roomCode: input.roomCode.toUpperCase(),
         hostProfileId: input.hostProfileId,
+        ...(input.allowUnready ? { allowUnready: true } : {}),
       })
     );
     if (!response.ok) return { ok: false, code: "START_FAILED", message: "Could not start the countdown" };

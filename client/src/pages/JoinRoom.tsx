@@ -69,6 +69,9 @@ export default function JoinRoom() {
       retry: (failureCount, error) => error.data?.code !== "NOT_FOUND" && failureCount < 3,
     }
   );
+  // A stage room: every group plays one stage, and players pick theirs.
+  const stageRoom = lobby.data?.room.playMode === "stages";
+  const stageFor = (stageId: number | null) => lobby.data?.stages.find(stage => stage.id === stageId) ?? null;
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [playerId, setPlayerId] = useState<number | null>(null);
@@ -117,17 +120,21 @@ export default function JoinRoom() {
     onSuccess: result => {
       setSelectedTeam(result.teamId);
       void lobby.refetch();
-      if (result.changed) toast.success(tr("انضممت إلى الفريق"));
+      if (result.changed) toast.success(stageRoom ? tr("انضممت إلى المرحلة") : tr("انضممت إلى الفريق"));
     },
     onError: error => {
       void lobby.refetch();
       toast.error(
         /TEAM_FULL|team is full/i.test(error.message)
-          ? tr("امتلأ هذا الفريق للتو، اختر فريقًا آخر.")
+          ? stageRoom
+            ? tr("امتلأت هذه المرحلة للتو، اختر مرحلة أخرى.")
+            : tr("امتلأ هذا الفريق للتو، اختر فريقًا آخر.")
           : /SWITCH_DISABLED/i.test(error.message)
             ? tr("لا يمكن تغيير الفريق في هذه الغرفة.")
           : /TEAM_LOCKED|closed this team/i.test(error.message)
-            ? tr("أغلق قائد اللعبة هذا الفريق.")
+            ? stageRoom
+              ? tr("أغلق قائد اللعبة هذه المرحلة.")
+              : tr("أغلق قائد اللعبة هذا الفريق.")
             : error.message
       );
     },
@@ -271,17 +278,34 @@ export default function JoinRoom() {
           <Link href="/" className="join-brand" aria-label={tr("الصفحة الرئيسية")}>
             <ElioraLogo size={34} showArabic={false} />
           </Link>
+          {stageRoom && (
+            <img
+              className="join-program-logo"
+              src="/brand/eliora-program-logo.webp"
+              alt={tr("شعار البرنامج: ورشة العمل — المسيح نور العالم")}
+              width={720}
+              height={928}
+              data-testid="join-program-logo"
+            />
+          )}
           {lobby.data.storyCoverUrl && (
             <img className="join-cover" src={lobby.data.storyCoverUrl} alt={tr("غلاف القصة: {title}", { title: lobby.data.storyTitle ?? "" })} />
           )}
           <span className="studio-kicker">{tr("الدخول إلى الغرفة")} · <span dir="ltr">{room.code}</span></span>
           <h1>{room.name}</h1>
           <p className="join-story">{lobby.data.storyTitle}</p>
+          {stageRoom && lobby.data.storyDescription && (
+            <p className="join-story-summary" data-testid="join-story-summary">{lobby.data.storyDescription}</p>
+          )}
           <div className="join-room-summary">
             <span>
               <Users size={16} /> {tr("{count}/{max} لاعب", { count: presence.length, max: room.maxPlayers })}</span>
             <span>
-              <RadioTower size={16} /> {tr("{count} فرق", { count: lobby.data.teams.length })}</span>
+              <RadioTower size={16} />{" "}
+              {stageRoom
+                ? tr("{count} مراحل", { count: lobby.data.stages.length })
+                : tr("{count} فرق", { count: lobby.data.teams.length })}
+            </span>
           </div>
           <form onSubmit={submit} className="join-form">
             <label>
@@ -311,7 +335,8 @@ export default function JoinRoom() {
               <AvatarPicker value={avatar} onChange={setAvatar} />
             </fieldset>
             <Button className="button-gold" type="submit" disabled={join.isPending}>
-              {join.isPending ? <Loader2 className="animate-spin" size={17} /> : <DoorOpen size={17} />} {tr("دخول اللوبي")}</Button>
+              {join.isPending ? <Loader2 className="animate-spin" size={17} /> : <DoorOpen size={17} />}{" "}
+              {stageRoom ? tr("اختر مرحلتك") : tr("دخول اللوبي")}</Button>
           </form>
         </div>
       </div>
@@ -397,6 +422,12 @@ export default function JoinRoom() {
             <p>
               {room.status === "active"
                 ? tr("بدأت الرحلة. استعد لاكتشاف الصورة مع فريقك.")
+                : stageRoom
+                  ? myTeamId === null
+                    ? tr("اختر المرحلة التي ستلعبها من القائمة.")
+                    : lobby.data.autoStart
+                      ? tr("انتظر حتى تكتمل كل المراحل أو يغلقها قائد اللعبة؛ تبدأ الرحلة تلقائيًا.")
+                      : tr("انتظر حتى تكتمل المراحل ويبدأ قائد اللعبة الرحلة.")
                 : live
                   ? tr("اختر الاستعداد وانتظر قائد اللعبة لبدء الرحلة.")
                   : tr("انقطع الاتصال المباشر — نعرض الحالة عبر الاستطلاع الدوري حتى يعود.")}
@@ -410,8 +441,12 @@ export default function JoinRoom() {
             </div>
           </div>
           <div className="join-ready-card">
-            <span>{tr("فريقك")}</span>
-            <strong style={{ color: teamSwatch(team?.color) }}>{team?.name ?? (roomMode === "auto" ? tr("جارٍ التوزيع") : tr("لم تختر فريقًا بعد"))}</strong>
+            <span>{stageRoom ? tr("مرحلتك") : tr("فريقك")}</span>
+            <strong style={{ color: teamSwatch(team?.color) }} data-testid="join-my-team">
+              {stageRoom
+                ? (stageFor(team?.assignedStageId ?? null)?.title ?? team?.name ?? tr("لم تختر مرحلة بعد"))
+                : (team?.name ?? (roomMode === "auto" ? tr("جارٍ التوزيع") : tr("لم تختر فريقًا بعد")))}
+            </strong>
             <Button
               className={me?.status === "online" ? "ready-button ready-button--on" : "button-gold"}
               onClick={toggleReady}
@@ -438,8 +473,8 @@ export default function JoinRoom() {
         <section className="join-teams">
           <div className="room-panel-heading">
             <div>
-              <span className="studio-kicker">{tr("اختيار الفرق")}</span>
-              <h2>{tr("الفرق")}</h2>
+              <span className="studio-kicker">{stageRoom ? tr("اختيار المرحلة") : tr("اختيار الفرق")}</span>
+              <h2>{stageRoom ? tr("المراحل") : tr("الفرق")}</h2>
             </div>
             <span className="studio-count">
               {presence.length}/{room.maxPlayers}
@@ -447,22 +482,34 @@ export default function JoinRoom() {
           </div>
           {playerId && roomMode !== "auto" && myTeamId === null && (
             <p className="join-team-prompt" data-testid="join-team-prompt">
-              {tr("اختر فريقك من الفرق التالية. من لا يختار يوزَّع تلقائيًا عند البدء.")}
+              {stageRoom
+                ? tr("اختر المرحلة التي ستلعبها. لاعبو المرحلة الواحدة مجموعة واحدة، ولكل مرحلة عدد أقصى.")
+                : tr("اختر فريقك من الفرق التالية. من لا يختار يوزَّع تلقائيًا عند البدء.")}
             </p>
           )}
-          <div className="join-team-grid">
-            {lobby.data.teams.map(item => (
+          <div className={`join-team-grid${stageRoom ? " join-team-grid--stages" : ""}`}>
+            {lobby.data.teams.map(item => {
+              const stage = stageRoom ? stageFor(item.assignedStageId) : null;
+              return (
               <div
-                className={`join-team ${item.id === team?.id ? "join-team--mine" : ""}`}
+                className={`join-team ${item.id === team?.id ? "join-team--mine" : ""}${stage ? " join-team--stage" : ""}`}
                 key={item.id}
+                data-testid={stage ? `join-stage-${stage.stageNumber}` : undefined}
               >
+                {stage && (
+                  <div className="join-stage__art" aria-hidden="true">
+                    {(stage.blurredImageUrl || stage.imageUrl) && <img src={stage.blurredImageUrl || stage.imageUrl || ""} alt="" />}
+                    <span>{tr("المرحلة {n}", { n: stage.stageNumber })}</span>
+                  </div>
+                )}
                 <div className="room-team__title">
                   <span style={{ background: teamSwatch(item.color) }} />
-                  <strong>{item.name}</strong>
+                  <strong>{stage ? stage.title : item.name}</strong>
                   <small>
                     {presence.filter(playerItem => playerItem.teamId === item.id).length}/{item.maxPlayers}
                   </small>
                 </div>
+                {stage?.description && <p className="join-stage__text">{stage.description}</p>}
                 <div className="room-team__players">
                   {presence
                     .filter(playerItem => playerItem.teamId === item.id)
@@ -506,7 +553,15 @@ export default function JoinRoom() {
                         chooseTeam.mutate({ playerId, guestSession: getGuestSession(), teamId: item.id })
                       }
                     >
-                      {closed
+                      {stageRoom
+                        ? closed
+                          ? tr("المرحلة مغلقة")
+                          : full
+                            ? tr("المرحلة مكتملة")
+                            : myTeamId === null
+                              ? tr("ادخل هذه المرحلة")
+                              : tr("انتقل لهذه المرحلة")
+                        : closed
                         ? tr("الفريق مغلق")
                         : full
                         ? tr("الفريق مكتمل")
@@ -517,7 +572,8 @@ export default function JoinRoom() {
                   );
                 })()}
               </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       </main>
