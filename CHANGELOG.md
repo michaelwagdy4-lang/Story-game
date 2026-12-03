@@ -6,6 +6,29 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — a physical card deck and game sounds
+
+- **Added — the team's deck is a 3D stack** in the team's colour. Its height
+  follows the cards really left (the count still comes from the server), and
+  every card back carries the team's name. Drawing lifts the top card off the
+  deck; the card arrives in the team's hand face down and turns over.
+- **Added — cards on the picture:** a small pile beside the hand shows how many
+  cards the team has laid on the picture (the stage's accepted cards). Returned
+  cards go back into the deck, as before; there is no separate discard pile.
+- **Added — game sounds** for drawing, turning a card over, a correct card, a
+  wrong card, returning a card and completing a stage. Every sound is
+  synthesised in the browser (Web Audio), so there are no audio files and
+  nothing to license. The audio starts only after the player taps.
+- **Added — sound settings** in the game header: on/off, volume and a test
+  button, remembered on this device.
+- **Accessibility:** with "reduce motion" the deck is flat and cards appear
+  without flying or turning. The sound button is 44 px.
+- **Tests:** unit tests for the stored sound settings and the stack height;
+  browser acceptance checks that the deck shrinks by exactly the drawn card and
+  grows back on return, that the drawn card arrives face down and turns over,
+  that drawing and returning play their sounds, that muting is remembered after
+  a reload and silences every cue, and that reduced motion removes the turn.
+
 ### ELIORA — desktop layouts for play and content editing
 
 - **Changed — the game board on desktop (≥1280 px)** is a three-column table:

@@ -743,4 +743,11 @@ export const UI_TEXT_EN: Record<string, string> = {
   "انضم لهذا الفريق": "Join this team",
   "انتقل لهذا الفريق": "Move to this team",
   "لم تختر فريقًا بعد": "No team chosen yet",
+  "كارت على الصورة": "cards on the picture",
+  "الصوت مفعّل": "Sound on",
+  "الصوت مكتوم": "Sound off",
+  "إعدادات الصوت": "Sound settings",
+  "تشغيل أصوات اللعبة": "Play game sounds",
+  "مستوى الصوت": "Volume",
+  "تجربة الصوت": "Test sound",
 };
