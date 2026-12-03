@@ -113,6 +113,23 @@ export default function JoinRoom() {
           : error.message
       ),
   });
+  const chooseTeam = trpc.rooms.chooseTeam.useMutation({
+    onSuccess: result => {
+      setSelectedTeam(result.teamId);
+      void lobby.refetch();
+      if (result.changed) toast.success(tr("انضممت إلى الفريق"));
+    },
+    onError: error => {
+      void lobby.refetch();
+      toast.error(
+        /TEAM_FULL|team is full/i.test(error.message)
+          ? tr("امتلأ هذا الفريق للتو، اختر فريقًا آخر.")
+          : /SWITCH_DISABLED/i.test(error.message)
+            ? tr("لا يمكن تغيير الفريق في هذه الغرفة.")
+            : error.message
+      );
+    },
+  });
   const ready = trpc.rooms.ready.useMutation({
     onSuccess: () => void lobby.refetch(),
     onError: error => toast.error(error.message),
@@ -158,9 +175,17 @@ export default function JoinRoom() {
     if (playerId && myAvatarKey) keys.set(playerId, myAvatarKey);
     return keys;
   }, [lobby.data?.players, myAvatarKey, playerId]);
-  const team = lobby.data?.teams.find(
-    item => item.id === (me?.teamId ?? selectedTeam)
-  );
+  const myTeamId = me ? me.teamId : (selectedTeam ?? null);
+  const team = lobby.data?.teams.find(item => item.id === myTeamId);
+  const roomMode = lobby.data?.room.teamAssignmentMode ?? "auto";
+  const lobbyOpen = lobby.data ? ["open", "lobby"].includes(lobby.data.room.status) : false;
+  // Mirrors the server rules (sq_set_player_team) only to decide what to show;
+  // the server enforces them again under the room lock.
+  const canPickTeam =
+    Boolean(playerId) &&
+    lobbyOpen &&
+    roomMode !== "auto" &&
+    (myTeamId === null || (lobby.data?.room.allowTeamSwitch ?? true));
 
   // The authoritative transition: the Durable Object broadcasts `room:active`
   // after its alarm fires. Navigate exactly once.
@@ -382,7 +407,7 @@ export default function JoinRoom() {
           </div>
           <div className="join-ready-card">
             <span>{tr("فريقك")}</span>
-            <strong style={{ color: teamSwatch(team?.color) }}>{team?.name ?? tr("جارٍ التوزيع")}</strong>
+            <strong style={{ color: teamSwatch(team?.color) }}>{team?.name ?? (roomMode === "auto" ? tr("جارٍ التوزيع") : tr("لم تختر فريقًا بعد"))}</strong>
             <Button
               className={me?.status === "online" ? "ready-button ready-button--on" : "button-gold"}
               onClick={toggleReady}
@@ -416,6 +441,11 @@ export default function JoinRoom() {
               {presence.length}/{room.maxPlayers}
             </span>
           </div>
+          {playerId && roomMode !== "auto" && myTeamId === null && (
+            <p className="join-team-prompt" data-testid="join-team-prompt">
+              {tr("اختر فريقك من الفرق التالية. من لا يختار يوزَّع تلقائيًا عند البدء.")}
+            </p>
+          )}
           <div className="join-team-grid">
             {lobby.data.teams.map(item => (
               <div
@@ -456,6 +486,29 @@ export default function JoinRoom() {
                     <small>{tr("في انتظار اللاعبين…")}</small>
                   )}
                 </div>
+                {canPickTeam && item.id !== myTeamId && (() => {
+                  const taken = presence.filter(playerItem => playerItem.teamId === item.id).length;
+                  const full = taken >= item.maxPlayers;
+                  return (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="join-team__pick"
+                      data-testid={`join-team-pick-${item.id}`}
+                      disabled={full || chooseTeam.isPending}
+                      onClick={() =>
+                        playerId &&
+                        chooseTeam.mutate({ playerId, guestSession: getGuestSession(), teamId: item.id })
+                      }
+                    >
+                      {full
+                        ? tr("الفريق مكتمل")
+                        : myTeamId === null
+                          ? tr("انضم لهذا الفريق")
+                          : tr("انتقل لهذا الفريق")}
+                    </Button>
+                  );
+                })()}
               </div>
             ))}
           </div>

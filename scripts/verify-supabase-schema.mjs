@@ -454,6 +454,75 @@ try {
   const replacement = await db.query("select public.sq_join_room('SEAT01', 'hash-seat-2', 'Second') as result");
   check("removing a player frees their seat", replacement.rows[0].result.rejoined === false);
 
+  // ---- Team assignment modes -----------------------------------------------
+  check(
+    "existing rooms default to automatic team assignment",
+    (await count(db, "select count(*) from public.game_rooms where code = 'SEAT01' and team_assignment_mode = 'auto' and allow_team_switch")) === 1
+  );
+  await expectRejected(
+    db,
+    "an unknown team assignment mode is refused",
+    "update public.game_rooms set team_assignment_mode = 'random' where code = 'SEAT01'",
+    "game_rooms_team_assignment_mode_valid"
+  );
+  const pickRoom = await db.query(
+    `insert into public.game_rooms
+       (code, name, story_id, host_id, status, max_players, team_count, players_per_team, team_assignment_mode, allow_team_switch)
+     values ('PICK01', 'Choose', $1, $2, 'lobby', 4, 2, 1, 'choose', false) returning id`,
+    [story.rows[0].id, hostId]
+  );
+  const pickRoomId = pickRoom.rows[0].id;
+  const pickTeams = await db.query(
+    `insert into public.room_teams (room_id, name, color, max_players)
+     values ($1, 'Gold', 'gold', 1), ($1, 'Teal', 'teal', 1) returning id`,
+    [pickRoomId]
+  );
+  const [goldTeam, tealTeam] = pickTeams.rows.map(row => row.id);
+  const chooser = (await db.query("select public.sq_join_room('PICK01', 'hash-pick-1', 'Chooser') as result")).rows[0].result;
+  check("in a 'choose' room a player joins without a team", chooser.teamId === null);
+  const rival = (await db.query("select public.sq_join_room('PICK01', 'hash-pick-2', 'Rival') as result")).rows[0].result;
+  const picked = await db.query("select public.sq_set_player_team($1::bigint, $2::bigint) as result", [chooser.playerId, goldTeam]);
+  check("a player can choose a team with a free seat", String(picked.rows[0].result.teamId) === String(goldTeam));
+  await expectRejected(
+    db,
+    "a full team refuses another player",
+    `select public.sq_set_player_team(${rival.playerId}, ${goldTeam})`,
+    "TEAM_FULL"
+  );
+  await expectRejected(
+    db,
+    "a room that freezes choices refuses a switch",
+    `select public.sq_set_player_team(${chooser.playerId}, ${tealTeam})`,
+    "TEAM_SWITCH_DISABLED"
+  );
+  await expectRejected(
+    db,
+    "the host override still respects team capacity",
+    `select public.sq_set_player_team(${rival.playerId}, ${goldTeam}, true)`,
+    "TEAM_FULL"
+  );
+  const hostMove = await db.query("select public.sq_set_player_team($1::bigint, $2::bigint, true) as result", [chooser.playerId, tealTeam]);
+  check("the host can move a player even when switching is frozen", hostMove.rows[0].result.changed === true);
+  const seatedCount = await db.query("select public.sq_auto_assign_players($1::bigint) as result", [pickRoomId]);
+  check(
+    "players without a team are seated when the game starts",
+    Number(seatedCount.rows[0].result) === 1 &&
+      (await count(db, `select count(*) from public.room_players where room_id = ${pickRoomId} and team_id is null`)) === 0
+  );
+  await expectRejected(
+    db,
+    "an automatic room does not let players choose",
+    `select public.sq_set_player_team(${replacement.rows[0].result.playerId}, (select id from public.room_teams where room_id = ${seatRoom.rows[0].id} limit 1))`,
+    "TEAM_CHOICE_DISABLED"
+  );
+  await db.exec(`update public.game_rooms set status = 'active' where id = ${pickRoomId}`);
+  await expectRejected(
+    db,
+    "teams are locked once the game starts",
+    `select public.sq_set_player_team(${chooser.playerId}, ${goldTeam}, true)`,
+    "TEAMS_LOCKED"
+  );
+
   for (let piece = 0; piece < 4; piece += 1) {
     await db.query(
       `insert into public.puzzle_pieces

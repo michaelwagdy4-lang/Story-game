@@ -28,6 +28,7 @@ import {
   UserMinus,
   Users,
   X,
+  Shuffle,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
@@ -74,7 +75,15 @@ type FormState = {
   teamCount: string;
   playersPerTeam: string;
   countdownSeconds: string;
+  teamAssignmentMode: TeamMode;
+  allowTeamSwitch: boolean;
 };
+type TeamMode = "auto" | "choose" | "mixed";
+const TEAM_MODES: { value: TeamMode; title: string; hint: string }[] = [
+  { value: "auto", title: "توزيع تلقائي", hint: "اللعبة توزّع اللاعبين بالتساوي، وأنت تنقل من تشاء." },
+  { value: "choose", title: "اللاعب يختار", hint: "يختار كل لاعب فريقه في اللوبي حتى يمتلئ." },
+  { value: "mixed", title: "مختلط", hint: "توزيع تلقائي، ويستطيع اللاعب الانتقال لفريق فيه مكان." },
+];
 const initialForm: FormState = {
   name: "",
   description: "",
@@ -83,6 +92,8 @@ const initialForm: FormState = {
   teamCount: "4",
   playersPerTeam: "4",
   countdownSeconds: "3",
+  teamAssignmentMode: "auto",
+  allowTeamSwitch: true,
 };
 
 // Mirrors the server: players can be removed until the room is finished.
@@ -151,6 +162,13 @@ export default function RoomStudio() {
       toast.error(error.message);
     },
   });
+  const movePlayer = trpc.rooms.movePlayer.useMutation({
+    onSuccess: result => {
+      if (result.changed) toast.success(tr("تم نقل اللاعب"));
+      void lobby.refetch();
+    },
+    onError: error => toast.error(error.message),
+  });
   const startRoom = trpc.rooms.start.useMutation({
     onSuccess: result => {
       setCountdown(result.countdownSeconds);
@@ -163,6 +181,7 @@ export default function RoomStudio() {
     onError: error => toast.error(error.message),
   });
   const selectedRoom = rooms.data?.find(room => room.code === selectedCode);
+  const teamsEditable = lobby.data ? ["open", "lobby"].includes(lobby.data.room.status) : false;
   const publishedStories = useMemo(
     () => (stories.data ?? []).filter(story => story.status === "published"),
     [stories.data]
@@ -197,7 +216,7 @@ export default function RoomStudio() {
       </div>
     );
 
-  const update = (key: keyof FormState, value: string) =>
+  const update = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm(current => ({ ...current, [key]: value }));
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -213,6 +232,8 @@ export default function RoomStudio() {
       correctPoints: 1,
       wrongPenalty: 1,
       completionBonus: 10,
+      teamAssignmentMode: form.teamAssignmentMode,
+      allowTeamSwitch: form.teamAssignmentMode === "choose" ? form.allowTeamSwitch : true,
     });
   };
   const joinUrl = selectedCode
@@ -340,6 +361,41 @@ export default function RoomStudio() {
                     <span>{tr("السعة")}</span>
                   </div>
                 </div>
+                <div className="room-team-mode" data-testid="room-team-mode">
+                  <Shuffle size={14} />
+                  {tr(TEAM_MODES.find(mode => mode.value === lobby.data.room.teamAssignmentMode)?.title ?? "توزيع تلقائي")}
+                  {lobby.data.room.teamAssignmentMode === "choose" && !lobby.data.room.allowTeamSwitch
+                    ? ` · ${tr("الاختيار نهائي")}`
+                    : ""}
+                </div>
+                {lobby.data.players.some(player => player.teamId === null) && (
+                  <div className="room-team room-team--unassigned" data-testid="room-unassigned">
+                    <div className="room-team__title">
+                      <strong>{tr("لم يختاروا فريقًا بعد")}</strong>
+                      <small>{tr("يوزَّعون تلقائيًا عند البدء")}</small>
+                    </div>
+                    <div className="room-team__players">
+                      {lobby.data.players
+                        .filter(player => player.teamId === null)
+                        .map(player => (
+                          <span key={player.id}>
+                            {player.displayName}
+                            {teamsEditable && (
+                              <TeamMoveSelect
+                                playerName={player.displayName}
+                                currentTeamId={null}
+                                teams={lobby.data.teams}
+                                disabled={movePlayer.isPending}
+                                onMove={teamId =>
+                                  movePlayer.mutate({ roomId: lobby.data.room.id, playerId: player.id, teamId })
+                                }
+                              />
+                            )}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                )}
                 <div className="room-teams">
                   {lobby.data.teams.map(team => (
                     <div className="room-team" key={team.id}>
@@ -371,6 +427,17 @@ export default function RoomStudio() {
                             >
                               {player.displayName}
                               {player.status === "online" ? " ✓" : ""}
+                              {teamsEditable && lobby.data.teams.length > 1 && (
+                                <TeamMoveSelect
+                                  playerName={player.displayName}
+                                  currentTeamId={team.id}
+                                  teams={lobby.data.teams}
+                                  disabled={movePlayer.isPending}
+                                  onMove={teamId =>
+                                    movePlayer.mutate({ roomId: lobby.data.room.id, playerId: player.id, teamId })
+                                  }
+                                />
+                              )}
                               {!player.isHost &&
                                 canRemovePlayers(lobby.data.room.status) && (
                                   <button
@@ -620,6 +687,37 @@ export default function RoomStudio() {
             <div className="room-capacity">
               {tr("السعة الإجمالية:")}<strong>{capacity} {tr("لاعب")}</strong>
             </div>
+            <fieldset className="team-mode-picker">
+              <legend>{tr("طريقة توزيع الفرق")}</legend>
+              <div className="team-mode-picker__options" role="radiogroup">
+                {TEAM_MODES.map(mode => (
+                  <label
+                    key={mode.value}
+                    className={`team-mode-option${form.teamAssignmentMode === mode.value ? " is-selected" : ""}`}
+                  >
+                    <input
+                      type="radio"
+                      name="teamAssignmentMode"
+                      value={mode.value}
+                      checked={form.teamAssignmentMode === mode.value}
+                      onChange={() => update("teamAssignmentMode", mode.value)}
+                    />
+                    <strong>{tr(mode.title)}</strong>
+                    <small>{tr(mode.hint)}</small>
+                  </label>
+                ))}
+              </div>
+              {form.teamAssignmentMode === "choose" && (
+                <label className="team-mode-picker__switch">
+                  <input
+                    type="checkbox"
+                    checked={form.allowTeamSwitch}
+                    onChange={event => update("allowTeamSwitch", event.target.checked)}
+                  />
+                  {tr("السماح للاعب بتغيير فريقه بعد الاختيار")}
+                </label>
+              )}
+            </fieldset>
             <label>
               {tr("وصف مختصر")}<textarea
                 value={form.description}
@@ -642,5 +740,42 @@ export default function RoomStudio() {
         </div>
       )}
     </div>
+  );
+}
+
+/** The host's override: move a player to another team that has a free seat. */
+function TeamMoveSelect({
+  playerName,
+  currentTeamId,
+  teams,
+  disabled,
+  onMove,
+}: {
+  playerName: string;
+  currentTeamId: number | null;
+  teams: { id: number; name: string }[];
+  disabled: boolean;
+  onMove: (teamId: number) => void;
+}) {
+  return (
+    <select
+      className="room-player-move"
+      aria-label={tr("نقل {name} إلى فريق آخر", { name: playerName })}
+      value=""
+      disabled={disabled}
+      onChange={event => {
+        const teamId = Number(event.target.value);
+        if (teamId) onMove(teamId);
+      }}
+    >
+      <option value="">{currentTeamId === null ? tr("ضع في فريق…") : tr("نقل إلى…")}</option>
+      {teams
+        .filter(team => team.id !== currentTeamId)
+        .map(team => (
+          <option key={team.id} value={team.id}>
+            {team.name}
+          </option>
+        ))}
+    </select>
   );
 }

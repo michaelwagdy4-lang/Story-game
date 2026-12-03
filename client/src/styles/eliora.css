@@ -694,3 +694,115 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 .game-connection-banner svg, .game-connection-banner strong { color: #7fe3ff; }
 .studio-upload-field__preview { max-height: 220px !important; object-fit: contain !important; background: rgba(7, 5, 26, 0.6) !important; }
 @media (max-height: 700px), (max-width: 380px) { .join-cover { aspect-ratio: auto; height: 92px; margin-bottom: 10px; } }
+
+/* ---- Team assignment modes ------------------------------------------------ */
+.team-mode-picker {
+  border: 1px solid rgba(214, 166, 74, 0.28);
+  border-radius: 14px;
+  padding: 12px;
+  margin: 0;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.team-mode-picker legend {
+  padding: 0 6px;
+  font-weight: 700;
+}
+.team-mode-picker__options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+.team-mode-option {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  transition-property: border-color, background-color, box-shadow;
+  transition-duration: 160ms;
+}
+.team-mode-option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.team-mode-option small {
+  opacity: 0.75;
+  line-height: 1.45;
+}
+.team-mode-option.is-selected {
+  border-color: #d6a64a;
+  background: rgba(214, 166, 74, 0.12);
+  box-shadow: 0 0 0 1px rgba(214, 166, 74, 0.4);
+}
+.team-mode-option:focus-within {
+  outline: 2px solid #d6a64a;
+  outline-offset: 2px;
+}
+.team-mode-picker__switch {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px;
+}
+.room-team-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-block: 4px 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  background: rgba(214, 166, 74, 0.14);
+  color: #f1d49a;
+}
+.room-team--unassigned {
+  border-style: dashed;
+  margin-bottom: 12px;
+}
+.room-player-move {
+  margin-inline-start: 6px;
+  max-width: 120px;
+  font-size: 0.75rem;
+  padding: 2px 4px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.3);
+  color: inherit;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+.join-team-prompt {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(214, 166, 74, 0.12);
+  border: 1px solid rgba(214, 166, 74, 0.35);
+}
+.join-team__pick {
+  width: 100%;
+  margin-top: 10px;
+}
+.team-mode-picker__switch {
+  justify-content: flex-start;
+  cursor: pointer;
+}
+.team-mode-picker__switch input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: #d6a64a;
+}
+.team-mode-picker__switch {
+  min-height: 44px;
+}
+.team-mode-picker__switch input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+}

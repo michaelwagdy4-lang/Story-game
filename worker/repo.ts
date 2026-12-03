@@ -39,6 +39,9 @@ export type RoomRow = {
   correct_points: number;
   wrong_penalty: number;
   completion_bonus: number;
+  /** Added by 20261205120000; absent until that migration is applied. */
+  team_assignment_mode?: string | null;
+  allow_team_switch?: boolean | null;
   created_at: string;
   updated_at: string;
 };
@@ -109,6 +112,13 @@ export type LedgerRow = {
 // ---------------------------------------------------------------------------
 
 /** Room as the browser sees it. Internal account IDs and password hashes stay server-side. */
+export const TEAM_ASSIGNMENT_MODES = ["auto", "choose", "mixed"] as const;
+export type TeamAssignmentMode = (typeof TEAM_ASSIGNMENT_MODES)[number];
+
+export function normalizeTeamMode(value: string | null | undefined): TeamAssignmentMode {
+  return (TEAM_ASSIGNMENT_MODES as readonly string[]).includes(value ?? "") ? (value as TeamAssignmentMode) : "auto";
+}
+
 export function roomDto(row: RoomRow, storyTitle?: string | null) {
   return {
     id: Number(row.id),
@@ -125,6 +135,8 @@ export function roomDto(row: RoomRow, storyTitle?: string | null) {
     wrongPenalty: row.wrong_penalty,
     completionBonus: row.completion_bonus,
     requiresPassword: Boolean(row.password_hash),
+    teamAssignmentMode: normalizeTeamMode(row.team_assignment_mode),
+    allowTeamSwitch: row.allow_team_switch ?? true,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(storyTitle ? { storyTitle } : {}),
@@ -686,6 +698,8 @@ export type RoomCreateInput = {
   correctPoints: number;
   wrongPenalty: number;
   completionBonus: number;
+  teamAssignmentMode?: TeamAssignmentMode;
+  allowTeamSwitch?: boolean;
 };
 
 export async function createRoom(
@@ -713,6 +727,12 @@ export async function createRoom(
           correct_points: input.correctPoints,
           wrong_penalty: input.wrongPenalty,
           completion_bonus: input.completionBonus,
+          // Written only when they differ from the column defaults, so room
+          // creation keeps working before 20261205120000 is applied.
+          ...(input.teamAssignmentMode && input.teamAssignmentMode !== "auto"
+            ? { team_assignment_mode: input.teamAssignmentMode }
+            : {}),
+          ...(input.allowTeamSwitch === false ? { allow_team_switch: false } : {}),
         })
         .select("id")
         .single()
@@ -1259,4 +1279,22 @@ export async function uploadArtwork(db: Db, path: string, bytes: Uint8Array, con
   if (error) throw error;
   const { data } = db.storage.from("story-artwork").getPublicUrl(path);
   return data.publicUrl;
+}
+
+/** Moves a player to a team through the locking RPC (see 20261205120000). */
+export async function setPlayerTeam(db: Db, playerId: number, teamId: number, byHost: boolean) {
+  const result = await unwrap<{ playerId: number; teamId: number; previousTeamId?: number | null; changed: boolean }>(
+    db.rpc("sq_set_player_team", { p_player_id: playerId, p_team_id: teamId, p_by_host: byHost })
+  );
+  return {
+    playerId: Number(result.playerId),
+    teamId: Number(result.teamId),
+    previousTeamId: result.previousTeamId == null ? null : Number(result.previousTeamId),
+    changed: Boolean(result.changed),
+  };
+}
+
+/** Seats every player still without a team; returns how many were seated. */
+export async function autoAssignPlayers(db: Db, roomId: number) {
+  return Number(await unwrap<number>(db.rpc("sq_auto_assign_players", { p_room_id: roomId })));
 }
