@@ -1,0 +1,143 @@
+/*
+ * Desktop layouts.
+ *
+ * Phones and tablets keep the stacked layout. From 1280px the game becomes a
+ * three-column table: the team's hand and stage progress, the picture in the
+ * middle, and the live standings, so a player never scrolls away from the
+ * board to see the scores. Everything here is additive and scoped to wide
+ * screens; nothing below 1280px changes.
+ */
+
+@media (min-width: 1280px) {
+  .game-desktop {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(320px, 24vw, 400px);
+    gap: 24px;
+    align-items: start;
+    max-width: 1760px;
+    margin: 0 auto;
+    padding: 26px clamp(24px, 2.6vw, 48px) 40px;
+  }
+
+  .game-desktop .game-layout {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    grid-template-columns: minmax(0, 1fr) clamp(320px, 23vw, 380px);
+    align-items: start;
+  }
+
+  /* The picture gets the room, but its whole height fits under the stage
+     heading and progress bar (about 330px) on the first screen. */
+  .game-desktop .stage-art.puzzle-board {
+    width: min(100%, calc(min(100vh - 330px, 760px) * var(--board-ratio, 1.333)));
+  }
+
+  /* A scrolling column must not squash its cards (the deck and draw button). */
+  .game-desktop .game-side-card > * {
+    flex-shrink: 0;
+  }
+
+  /* Hand and standings stay in view while the page scrolls. */
+  .game-desktop .game-side-card,
+  .game-desktop .game-leaderboard-wrap {
+    position: sticky;
+    top: 88px;
+    max-height: calc(100vh - 108px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .game-desktop .game-leaderboard-wrap {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  /* One column of standings in the side rail. */
+  .game-desktop .leaderboard-card {
+    padding: 18px;
+  }
+  .game-desktop .leaderboard-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .game-desktop .leaderboard-heading {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .game-desktop .podium {
+    margin-bottom: 14px;
+  }
+  .game-desktop .podium__place--1 .podium__block { height: 84px; }
+  .game-desktop .podium__place--2 .podium__block { height: 62px; }
+  .game-desktop .podium__place--3 .podium__block { height: 48px; }
+}
+
+/* Very wide screens: a little more air, never wider than the content needs. */
+@media (min-width: 1680px) {
+  .game-desktop {
+    gap: 32px;
+  }
+}
+
+/* ---- Content studio: the stage editor ----------------------------------- */
+
+/* Narrow screens keep one column; the media block simply follows the text. */
+.stage-form-columns__media > .studio-form-grid {
+  margin-top: 16px;
+}
+
+@media (min-width: 1100px) {
+  .studio-modal--wide {
+    width: min(1240px, 100%);
+  }
+
+  /* Text on one side, the picture and the stage's card rules on the other,
+     so the author sees the image while writing about it. */
+  .stage-form-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+
+  .stage-form-columns__media {
+    position: sticky;
+    top: 0;
+    display: grid;
+    gap: 18px;
+    min-width: 0;
+  }
+
+  .stage-form-columns__media > .studio-form-grid {
+    margin-top: 0;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .stage-form-columns__media .category-limit-editor {
+    margin-top: 0;
+  }
+
+  .studio-modal--wide .studio-form-actions {
+    position: sticky;
+    bottom: -28px;
+    z-index: 1;
+    margin-inline: -28px;
+    margin-bottom: -28px;
+    padding: 16px 28px 20px;
+    border-top: 1px solid var(--border);
+    background: var(--card);
+  }
+}
+
+/* ---- Workspace pages: use wide screens without stretching lines --------- */
+@media (min-width: 1600px) {
+  .studio-layout {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+  .studio-main {
+    max-width: 1640px;
+  }
+}

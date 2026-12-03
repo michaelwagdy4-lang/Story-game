@@ -499,7 +499,8 @@ function StageForm({
           <p>{tr("كل مرحلة هي محطة في الرحلة التعليمية.")}</p>
         </div>
       </div>
-      <div className="studio-form-grid">
+      <div className="stage-form-columns">
+      <div className="studio-form-grid stage-form-columns__text">
         <Field label={tr("رقم المرحلة *")}>
           <TextInput
             type="number"
@@ -558,6 +559,10 @@ function StageForm({
             placeholder={tr("ما الفكرة التي نريد تثبيتها؟")}
           />
         </Field>
+      </div>
+
+      <div className="stage-form-columns__media">
+      <div className="studio-form-grid">
         <ImageUploadField
           label={tr("الصورة الأصلية")}
           value={draft.imageUrl}
@@ -629,6 +634,8 @@ function StageForm({
           {totalRequired === 0 && <span className="category-limit-summary__warn">{tr("أضف عددًا مطلوبًا أكبر من صفر.")}</span>}
         </div>
       </section>
+      </div>
+      </div>
 
       <div className="studio-form-actions">
         <Button type="submit" className="button-gold" disabled={submitting}>
@@ -935,9 +942,12 @@ function CardForm({
 function Modal({
   children,
   onClose,
+  wide = false,
 }: {
   children: React.ReactNode;
   onClose: () => void;
+  /** Two-column editors use the extra width on desktop. */
+  wide?: boolean;
 }) {
   return (
     <div
@@ -947,7 +957,7 @@ function Modal({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="studio-modal">
+      <div className={`studio-modal${wide ? " studio-modal--wide" : ""}`}>
         <button
           className="studio-modal__close"
           type="button"
@@ -1942,7 +1952,7 @@ export default function ContentStudio() {
         </Modal>
       )}
       {modal === "stage" && selectedId && (
-        <Modal onClose={() => setModal(null)}>
+        <Modal wide onClose={() => setModal(null)}>
           <StageForm
             initial={stageInitial}
             onSubmit={submitStage}

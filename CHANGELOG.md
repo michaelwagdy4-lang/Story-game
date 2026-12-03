@@ -6,6 +6,23 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — desktop layouts for play and content editing
+
+- **Changed — the game board on desktop (≥1280 px)** is a three-column table:
+  the team's hand and stage progress, the picture, and the live standings.
+  Players no longer scroll away from the board to see scores; the hand and
+  standings stay in view (sticky) and scroll on their own when long. The
+  picture is sized so the whole image fits on the first screen. Phones and
+  tablets are unchanged.
+- **Changed — the stage editor on desktop (≥1100 px)** is a wide two-column
+  window: the stage text on one side, the pictures and the stage's card rules
+  on the other, so the author sees the image while writing about it. The save
+  bar stays at the bottom of the window.
+- **Tests:** browser acceptance checks at 1440×900 and 1920×1080 that the hand,
+  the draw button (visible and unclipped), the whole picture and the standings
+  share the first screen with no horizontal scrolling, and that the stage
+  editor shows the uploaded picture beside the text without scrolling.
+
 ### ELIORA — team assignment modes
 
 - **Added — three ways to form teams**, chosen when the room is created:
