@@ -425,6 +425,20 @@ export const UI_TEXT_EN: Record<string, string> = {
     "The piece grid is generated and saved together with the stage setup.",
   "يُحسب تلقائيًا: الصفوف × الأعمدة.": "Calculated automatically: rows × columns.",
   "∞ معنى": "∞ meaning",
+  // Parameterised strings. Keeping the value next to its number inside one
+  // entry is what stops "Maximum5" / "RoomNKH0YR" style glued copy.
+  "أحسنتم يا {name}!": "Well done, {name}!",
+  "الغرفة {code}": "Room {code}",
+  "الفريق #{id}": "Team #{id}",
+  "الأقصى {count}": "Max {count}",
+  "المرحلة {n}": "Stage {n}",
+  "الإصدار {n}": "Version {n}",
+  "لاعب واحد": "player",
+  "صحيح {correct} · أخطاء {wrong} · {points} نقطة":
+    "Correct {correct} · wrong {wrong} · {points} points",
+  "{stages} مراحل · {cards} كروت": "{stages} stages · {cards} cards",
+  "تبدأ الرحلة خلال {n}…": "The journey starts in {n}…",
+  "زمن الاستجابة {ms}ms": "Latency {ms}ms",
   // Story/room/card label tables that store Arabic source values.
   "منشورة": "Published",
   "قيد المراجعة": "Under review",

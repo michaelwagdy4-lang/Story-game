@@ -57,6 +57,29 @@ describe("UI copy catalog", () => {
     expect(mismatched).toEqual([]);
   });
 
+  // The bug this guards: `tr("الأقصى")` followed by `{limit.maxCount}` renders
+  // "Maximum5" in English, because concatenating a translated word and a number
+  // in JSX has no separator. Numbers must travel inside the catalogue entry as a
+  // placeholder, so a placeholder string always needs its variables.
+  it("always passes variables for a string that has placeholders", () => {
+    const stateless = sourceFiles(CLIENT_ROOT).flatMap(file => {
+      if (file.endsWith(path.join("lib", "uiTextEn.ts"))) return [];
+      const source = fs.readFileSync(file, "utf8");
+      return [...source.matchAll(/\btr\(\s*"((?:[^"\\]|\\.)*)"\s*\)/g)]
+        .map(match => ({ key: JSON.parse(`"${match[1]}"`) as string, file }))
+        .filter(({ key }) => /\{\w+\}/.test(key))
+        .map(({ key, file }) => `${path.relative(CLIENT_ROOT, file)}: ${key}`);
+    });
+    expect(stateless).toEqual([]);
+  });
+
+  it("has no English entry with stray edge whitespace", () => {
+    const padded = Object.entries(UI_TEXT_EN)
+      .filter(([, value]) => value !== value.trim())
+      .map(([arabic]) => arabic);
+    expect(padded).toEqual([]);
+  });
+
   it("falls back to Arabic outside English and interpolates", () => {
     setUiLanguage("ar");
     expect(uiLanguage()).toBe("ar");
@@ -68,6 +91,13 @@ describe("UI copy catalog", () => {
     expect(tr("تم سحب: {title}", { title: "Nehemiah" })).toBe("Drew: Nehemiah");
     // Unknown keys stay readable rather than rendering a key name.
     expect(tr("نص غير مترجم")).toBe("نص غير مترجم");
+
+    // Values travel through the catalogue so a number can never glue onto a word.
+    expect(tr("الأقصى {count}", { count: 5 })).toBe("Max 5");
+    expect(tr("الغرفة {code}", { code: "NKH0YR" })).toBe("Room NKH0YR");
+    expect(tr("الفريق #{id}", { id: 3 })).toBe("Team #3");
+    expect(tr("المرحلة {n}", { n: 2 })).toBe("Stage 2");
+    expect(tr("أحسنتم يا {name}!", { name: "Sara" })).toBe("Well done, Sara!");
     setUiLanguage("ar");
   });
 });

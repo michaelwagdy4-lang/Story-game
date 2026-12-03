@@ -142,7 +142,7 @@ export default function GameBoard() {
           <div className="game-complete">
             <Trophy size={48} />
             <span className="studio-kicker">JOURNEY COMPLETE / {data.room.code}</span>
-            <h1>{tr("أحسنتم يا")}{data.player.displayName}!</h1>
+            <h1>{tr("أحسنتم يا {name}!", { name: data.player.displayName })}</h1>
             <p>{tr("اكتملت القصة. نتيجتك الفردية")}<strong>{data.player.individualScore}</strong> {tr("نقطة.")}</p>
             <Button className="button-gold" onClick={() => navigate(`/join/${code}`)}>{tr("العودة إلى اللوبي")}</Button>
           </div>
@@ -167,7 +167,7 @@ export default function GameBoard() {
             {live ? tr("مباشر") : channel.status === "reconnecting" ? tr("جارٍ إعادة الاتصال") : tr("غير متصل")}
           </span>
           <Badge>{tr("جاري اللعب")}</Badge>
-          <span>{tr("الغرفة")}{data.room.code}</span>
+          <span>{tr("الغرفة {code}", { code: data.room.code })}</span>
         </div>
       </header>
       {!live && channel.status !== "idle" && (
@@ -221,7 +221,7 @@ export default function GameBoard() {
           </div>
         </section>
         <aside className="game-side-card">
-          <div className="game-team-head"><div className="team-dot" style={{ background: teamColor }} /><div><span>{tr("فريقك")}</span><strong>{tr("الفريق #")}{data.player.teamId ?? "—"}</strong></div><div className="game-individual-score"><strong>{data.player.individualScore}</strong><small>{tr("نقاطي")}</small></div></div>
+          <div className="game-team-head"><div className="team-dot" style={{ background: teamColor }} /><div><span>{tr("فريقك")}</span><strong>{tr("الفريق #{id}", { id: data.player.teamId ?? "—" })}</strong></div><div className="game-individual-score"><strong>{data.player.individualScore}</strong><small>{tr("نقاطي")}</small></div></div>
           <div className="deck-card"><div className="deck-card__icon"><Layers3 size={30} /></div><div><strong>{data.deckCount}</strong><span>{tr("كارت متاح في الـ deck")}</span></div><Button className="button-gold" onClick={() => draw.mutate({ code, playerId, guestSession })} disabled={Boolean(activeClaim) || draw.isPending || !progress}>{draw.isPending ? <Loader2 className="animate-spin" size={17} /> : <Layers3 size={17} />} {tr("سحب كارت")}</Button></div>
           {categoryLimits.length > 0 && (
             <div className="category-panel" aria-label={tr("تقدم الفئات")}>
@@ -246,7 +246,7 @@ export default function GameBoard() {
                       </span>
                       <span className="category-counter__value">
                         {accepted} / {limit.requiredCount}
-                        <small>{tr("الأقصى")}{limit.maxCount}</small>
+                        <small>{tr("الأقصى {count}", { count: limit.maxCount })}</small>
                       </span>
                     </div>
                     <div className="category-counter__bar" role="progressbar" aria-valuemin={0} aria-valuemax={capacity} aria-valuenow={accepted}>
@@ -301,7 +301,7 @@ function CategoryResults({
         return (
           <div className="category-results__stage" key={stage.id}>
             <h3>
-              {tr("المرحلة")}{stage.stageNumber} — {stage.title}
+              {tr("المرحلة {n}", { n: stage.stageNumber })} — {stage.title}
             </h3>
             <div className="category-results__grid">
               {stageLimits.map(limit => {
@@ -337,5 +337,5 @@ function CategoryResults({
 }
 
 function Leaderboard({ data, final = false }: { data: { teams: Array<{ rank: number; id: number; name: string; color: string; score: number; completedStages: number; totalStages: number; completionSeconds: number | null; players: number }>; players: Array<{ rank: number; id: number; displayName: string; teamId: number | null; score: number }>; stages: Array<{ stageId: number; stageNumber: number; title: string; correct: number; wrong: number; points: number }>; eventCount?: number }; final?: boolean }) {
-  return <section className={`leaderboard-card ${final ? "leaderboard-card--final" : ""}`}><div className="leaderboard-heading"><div><span className="studio-kicker">{final ? "FINAL RESULTS" : "LIVE RANKING"}</span><h2><Medal size={20} /> {tr("لوحة المتصدرين")}</h2></div><small>{data.eventCount ?? 0} {tr("أحداث نقاط موثقة")}</small></div><div className="leaderboard-grid"><div><h3>{tr("ترتيب الفرق")}</h3><div className="leaderboard-list">{data.teams.map(team => <div className={`leaderboard-row ${team.rank === 1 ? "leaderboard-row--winner" : ""}`} key={team.id}><b>{team.rank}</b><span className="team-dot" style={{ background: team.color }} /><div><strong>{team.name}</strong><small>{team.completedStages}/{team.totalStages} {tr("مراحل ·")}{team.players} {tr("لاعبين")}{team.completionSeconds !== null ? ` · ${tr("{m}د {s}ث", { m: Math.floor(team.completionSeconds / 60), s: team.completionSeconds % 60 })}` : ""}</small></div><em>{team.score}</em></div>)}</div></div><div><h3>{tr("ترتيب اللاعبين")}</h3><div className="leaderboard-list">{data.players.slice(0, 8).map(player => <div className="leaderboard-row" key={player.id}><b>{player.rank}</b><div><strong>{player.displayName}</strong><small>{tr("الفريق #")}{player.teamId ?? "—"}</small></div><em>{player.score}</em></div>)}</div></div></div>{final && <div className="stage-results"><h3>{tr("إحصائيات المراحل")}</h3><div className="stage-results-grid">{data.stages.map(stage => <div key={stage.stageId}><span>{tr("المرحلة")}{stage.stageNumber}</span><strong>{stage.title}</strong><small>{tr("صحيح")}{stage.correct} {tr("· أخطاء")}{stage.wrong} · {stage.points} {tr("نقطة")}</small></div>)}</div></div>}</section>;
+  return <section className={`leaderboard-card ${final ? "leaderboard-card--final" : ""}`}><div className="leaderboard-heading"><div><span className="studio-kicker">{final ? "FINAL RESULTS" : "LIVE RANKING"}</span><h2><Medal size={20} /> {tr("لوحة المتصدرين")}</h2></div><small>{data.eventCount ?? 0} {tr("أحداث نقاط موثقة")}</small></div><div className="leaderboard-grid"><div><h3>{tr("ترتيب الفرق")}</h3><div className="leaderboard-list">{data.teams.map(team => <div className={`leaderboard-row ${team.rank === 1 ? "leaderboard-row--winner" : ""}`} key={team.id}><b>{team.rank}</b><span className="team-dot" style={{ background: team.color }} /><div><strong>{team.name}</strong><small>{team.completedStages}/{team.totalStages} {tr("مراحل ·")} {team.players} {team.players === 1 ? tr("لاعب واحد") : tr("لاعبين")}{team.completionSeconds !== null ? ` · ${tr("{m}د {s}ث", { m: Math.floor(team.completionSeconds / 60), s: team.completionSeconds % 60 })}` : ""}</small></div><em>{team.score}</em></div>)}</div></div><div><h3>{tr("ترتيب اللاعبين")}</h3><div className="leaderboard-list">{data.players.slice(0, 8).map(player => <div className="leaderboard-row" key={player.id}><b>{player.rank}</b><div><strong>{player.displayName}</strong><small>{tr("الفريق #{id}", { id: player.teamId ?? "—" })}</small></div><em>{player.score}</em></div>)}</div></div></div>{final && <div className="stage-results"><h3>{tr("إحصائيات المراحل")}</h3><div className="stage-results-grid">{data.stages.map(stage => <div key={stage.stageId}><span>{tr("المرحلة {n}", { n: stage.stageNumber })}</span><strong>{stage.title}</strong><small>{tr("صحيح {correct} · أخطاء {wrong} · {points} نقطة", { correct: stage.correct, wrong: stage.wrong, points: stage.points })}</small></div>)}</div></div>}</section>;
 }

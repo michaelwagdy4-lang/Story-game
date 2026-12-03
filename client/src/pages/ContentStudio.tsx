@@ -811,7 +811,7 @@ function CardForm({
             <option value="">{tr("كارت عام للقصة")}</option>
             {stages.map(stage => (
               <option key={stage.id} value={stage.id}>
-                {tr("المرحلة")}{stage.stageNumber} — {stage.title}
+                {tr("المرحلة {n}", { n: stage.stageNumber })} — {stage.title}
               </option>
             ))}
           </select>
@@ -1446,8 +1446,7 @@ export default function ContentStudio() {
                       <span className="studio-story-item__body">
                         <strong>{item.title}</strong>
                         <small>
-                          {item.category || tr("بدون تصنيف")} · {item.stageCount}{" "}
-                          {tr("مراحل ·")}{item.cardCount} {tr("كروت")}</small>
+                          {item.category || tr("بدون تصنيف")} · {tr("{stages} مراحل · {cards} كروت", { stages: item.stageCount, cards: item.cardCount })}</small>
                       </span>
                       <StatusBadge status={item.status} />
                     </button>
@@ -1494,7 +1493,7 @@ export default function ContentStudio() {
                       <h3>{story.title}</h3>
                       <div className="studio-editor__meta">
                         <StatusBadge status={story.status} />
-                        <span>{tr("الإصدار")}{story.version}</span>
+                        <span>{tr("الإصدار {n}", { n: story.version })}</span>
                         <span>
                           {tr("آخر تعديل")}{" "}
                           {new Date(story.updatedAt).toLocaleDateString(

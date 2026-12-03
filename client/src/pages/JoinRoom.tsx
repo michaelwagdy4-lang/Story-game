@@ -266,7 +266,7 @@ export default function JoinRoom() {
           <div>
             <span className="studio-kicker">STARTING / {code}</span>
             <h1>
-              <Timer size={26} /> {tr("تبدأ الرحلة خلال")}{channel.secondsLeft}…
+              <Timer size={26} /> {tr("تبدأ الرحلة خلال {n}…", { n: channel.secondsLeft })}
             </h1>
             <p>{tr("العد التنازلي يدار من الخادم؛ كل اللاعبين يرون نفس الوقت.")}</p>
           </div>
@@ -297,7 +297,7 @@ export default function JoinRoom() {
                 <Wifi size={16} /> {connectedCount} {tr("متصل")}</span>
               <span>
                 <Check size={16} /> {readyCount} {tr("مستعد")}</span>
-              {channel.latencyMs !== null && <span>{tr("زمن الاستجابة")}{channel.latencyMs}ms</span>}
+              {channel.latencyMs !== null && <span>{tr("زمن الاستجابة {ms}ms", { ms: channel.latencyMs })}</span>}
             </div>
           </div>
           <div className="join-ready-card">
