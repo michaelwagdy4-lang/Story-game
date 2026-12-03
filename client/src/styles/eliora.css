@@ -786,3 +786,16 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
   width: 100%;
   margin-top: 10px;
 }
+.team-mode-picker__switch {
+  justify-content: flex-start;
+  cursor: pointer;
+}
+.team-mode-picker__switch input[type="checkbox"] {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: #d6a64a;
+}
