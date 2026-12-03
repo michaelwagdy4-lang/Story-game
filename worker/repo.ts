@@ -663,7 +663,12 @@ export async function getLobby(db: Db, roomId: number) {
     room: roomDto(room, room.stories?.title ?? null),
     storyTitle: room.stories?.title ?? null,
     teams: teams.map(teamDto),
-    players: players.map(playerDto),
+    // isHost lets the host console hide "remove" on its own entry without
+    // exposing profile ids in this public payload.
+    players: players.map(player => ({
+      ...playerDto(player),
+      isHost: Boolean(player.profile_id && player.profile_id === room.host_id),
+    })),
   };
 }
 
@@ -731,6 +736,16 @@ export async function createRoom(
 
 export async function updateRoom(db: Db, roomId: number, patch: Record<string, unknown>) {
   await unwrap(db.from("game_rooms").update(patch).eq("id", roomId).select("id"));
+}
+
+/** Records the signed-in account behind a player row, only if none is set. */
+export async function linkPlayerProfile(db: Db, playerId: number, profileId: string) {
+  const { error } = await db
+    .from("room_players")
+    .update({ profile_id: profileId })
+    .eq("id", playerId)
+    .is("profile_id", null);
+  if (error) throw error;
 }
 
 export async function getPlayer(db: Db, playerId: number) {
@@ -917,6 +932,158 @@ export async function buildLeaderboard(db: Db, roomId: number, sessionId: number
     }));
 
   return { teams, players, stages, eventCount: ledger.length };
+}
+
+// ---------------------------------------------------------------------------
+// Room controls: status transitions, removing players, results report
+// ---------------------------------------------------------------------------
+
+/**
+ * The status changes a host may make by hand. Everything else (lobby ->
+ * countdown -> active, and active -> completed when the last team finishes)
+ * is driven by the game itself.
+ */
+export const HOST_ROOM_TRANSITIONS: Record<string, readonly string[]> = {
+  draft: ["open", "closed"],
+  open: ["closed"],
+  lobby: ["closed"],
+  active: ["paused", "completed"],
+  paused: ["active", "completed"],
+  completed: ["closed"],
+};
+
+export function canHostTransition(from: string, to: string) {
+  return HOST_ROOM_TRANSITIONS[from]?.includes(to) ?? false;
+}
+
+/**
+ * Moves a room from `from` to `to` only if it is still in `from`, so a host
+ * action cannot overwrite a change the game made in the meantime (for
+ * example the last team finishing while the host presses "pause").
+ */
+export async function transitionRoom(db: Db, roomId: number, from: string, to: string) {
+  const rows = await unwrap<{ id: number }[]>(
+    db.from("game_rooms").update({ status: to }).eq("id", roomId).eq("status", from).select("id")
+  );
+  return rows.length > 0;
+}
+
+export async function completeSession(db: Db, roomId: number) {
+  await unwrap(
+    db
+      .from("game_sessions")
+      .update({ status: "completed", completed_at: new Date().toISOString() })
+      .eq("room_id", roomId)
+      .eq("status", "active")
+      .select("id")
+  );
+}
+
+/**
+ * Removes a player and puts any card they were holding back in the deck, so
+ * their team is not left waiting on a card nobody can play. Returns false
+ * when the player was already removed.
+ */
+export async function removeRoomPlayer(db: Db, roomId: number, playerId: number) {
+  const removed = await unwrap<{ id: number }[]>(
+    db
+      .from("room_players")
+      .update({ status: "removed" })
+      .eq("id", playerId)
+      .eq("room_id", roomId)
+      .neq("status", "removed")
+      .select("id")
+  );
+  if (!removed.length) return { removed: false, returnedCards: 0 };
+  const returned = await unwrap<{ id: number }[]>(
+    db
+      .from("card_claims")
+      .update({
+        status: "returned",
+        active_card_key: null,
+        active_team_key: null,
+        resolved_at: new Date().toISOString(),
+      })
+      .eq("player_id", playerId)
+      .eq("status", "claimed")
+      .select("id")
+  );
+  return { removed: true, returnedCards: returned.length };
+}
+
+export async function buildRoomReport(db: Db, roomId: number) {
+  const room = await unwrap<(RoomRow & { stories: { title: string } | null }) | null>(
+    db.from("game_rooms").select("*, stories(title)").eq("id", roomId).maybeSingle()
+  );
+  if (!room) return null;
+  const [teams, players, session] = await Promise.all([
+    unwrap<TeamRow[]>(db.from("room_teams").select("*").eq("room_id", roomId).order("id")),
+    unwrap<PlayerRow[]>(db.from("room_players").select("*").eq("room_id", roomId).order("joined_at")),
+    getSessionByRoom(db, roomId),
+  ]);
+  const [leaderboard, ledger] = session
+    ? await Promise.all([buildLeaderboard(db, roomId, session.id), listScoreLedger(db, session.id)])
+    : [null, [] as LedgerRow[]];
+
+  const stats = new Map<number, { points: number; correct: number; wrong: number }>();
+  for (const entry of ledger) {
+    if (!entry.player_id) continue;
+    const current = stats.get(entry.player_id) ?? { points: 0, correct: 0, wrong: 0 };
+    current.points += entry.points_delta;
+    if (entry.event_type === "correct_card") current.correct += 1;
+    if (entry.event_type === "wrong_card") current.wrong += 1;
+    stats.set(entry.player_id, current);
+  }
+  const teamName = new Map(teams.map(team => [Number(team.id), team.name]));
+  const teamRank = new Map((leaderboard?.teams ?? []).map(team => [team.id, team.rank]));
+
+  return {
+    room: {
+      id: Number(room.id),
+      code: room.code,
+      name: room.name,
+      status: room.status,
+      storyTitle: room.stories?.title ?? null,
+      createdAt: room.created_at,
+    },
+    session: session
+      ? { status: session.status, startedAt: session.started_at, completedAt: session.completed_at }
+      : null,
+    teams:
+      leaderboard?.teams ??
+      teams.map((team, index) => ({
+        id: Number(team.id),
+        rank: index + 1,
+        name: team.name,
+        color: team.color,
+        score: 0,
+        completedStages: 0,
+        totalStages: 0,
+        completedAt: null,
+        completionSeconds: null,
+        players: players.filter(player => player.team_id === team.id && player.status !== "removed").length,
+      })),
+    players: players
+      .map(player => {
+        const playerStats = stats.get(Number(player.id)) ?? { points: 0, correct: 0, wrong: 0 };
+        return {
+          id: Number(player.id),
+          displayName: player.display_name,
+          teamId: player.team_id === null ? null : Number(player.team_id),
+          teamName: player.team_id === null ? null : teamName.get(Number(player.team_id)) ?? null,
+          teamRank: player.team_id === null ? null : teamRank.get(Number(player.team_id)) ?? null,
+          status: player.status,
+          removed: player.status === "removed",
+          score: ledger.length ? playerStats.points : player.individual_score,
+          correctCards: playerStats.correct,
+          wrongCards: playerStats.wrong,
+          joinedAt: player.joined_at,
+        };
+      })
+      .sort((a, b) => Number(a.removed) - Number(b.removed) || b.score - a.score || a.id - b.id),
+    stages: leaderboard?.stages ?? [],
+    generatedAt: new Date().toISOString(),
+  };
 }
 
 // ---------------------------------------------------------------------------

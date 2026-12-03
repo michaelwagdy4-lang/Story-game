@@ -61,6 +61,7 @@ export const gameUpdateSchema = z.object({
     "room:activate",
     "room:status",
     "player:join",
+    "player:remove",
   ]),
   playerId: z.number().int().positive().optional(),
   claimId: z.number().int().positive().optional(),

@@ -84,6 +84,12 @@ class Builder {
     return this;
   }
 
+  /** PostgREST `is` (null checks): a missing column counts as null. */
+  is(column: string, value: null) {
+    this.filters.push({ column, value, negate: false });
+    return this;
+  }
+
   in(column: string, values: unknown[]) {
     this.inFilters.push({ column, values });
     return this;
@@ -171,7 +177,8 @@ class Builder {
     return this.rows.filter(
       row =>
         this.filters.every(filter => {
-          const matches = row[filter.column] === filter.value;
+          const actual = row[filter.column];
+          const matches = filter.value === null ? actual === null || actual === undefined : actual === filter.value;
           return filter.negate ? !matches : matches;
         }) &&
         this.inFilters.every(filter =>

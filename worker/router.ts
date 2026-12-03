@@ -52,6 +52,12 @@ import {
   countUsersByRole,
   getProfileRole,
   updateProfileRole,
+  canHostTransition,
+  transitionRoom,
+  completeSession,
+  removeRoomPlayer,
+  buildRoomReport,
+  linkPlayerProfile,
   savePuzzleConfig,
   updateCardRow,
   updatePlayer,
@@ -132,6 +138,7 @@ const FORBIDDEN_CODES = new Set([
   "INVALID_PLAYER_SESSION",
   "ROOM_FORBIDDEN",
   "P0001_FORBIDDEN",
+  "PLAYER_REMOVED",
 ]);
 const CONFLICT_CODES = new Set([
   "ROOM_FULL",
@@ -295,6 +302,26 @@ async function assertStoryExists(db: Db, storyId: number) {
 
 function canManageRoom(user: AuthUser, roomHostId: string) {
   return can(user, "manageAllRooms") || (can(user, "hostRooms") && user.id === roomHostId);
+}
+
+/**
+ * Draws are refused by sq_draw_card unless the room is active, but resolving
+ * a card already in hand is not. The Worker is the only caller of those
+ * functions, so it enforces a host's pause for every gameplay action here.
+ */
+async function assertPlayerRoomActive(db: Db, playerId: number) {
+  const player = await getPlayer(db, playerId);
+  if (!player) throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
+  if (player.status === "removed") {
+    throw new TRPCError({ code: "FORBIDDEN", message: "PLAYER_REMOVED: The host removed you from this room" });
+  }
+  const room = await getRoomById(db, Number(player.room_id));
+  if (room?.status === "paused") {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "GAME_PAUSED: The host paused the game" });
+  }
+  if (room && room.status !== "active") {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "GAME_NOT_ACTIVE: The game is not active" });
+  }
 }
 
 async function sha256(value: string) {
@@ -1124,14 +1151,79 @@ export const appRouter = router({
           if (!canManageRoom(ctx.user, room.host_id)) {
             throw new TRPCError({ code: "FORBIDDEN", message: "You do not own this room" });
           }
-          await updateRoom(ctx.db, input.roomId, { status: input.status });
+          if (room.status === input.status) return { success: true, status: room.status, changed: false } as const;
+          if (!canHostTransition(room.status, input.status)) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: `A host cannot move a room from ${room.status} to ${input.status}`,
+            });
+          }
+          if (!(await transitionRoom(ctx.db, input.roomId, room.status, input.status))) {
+            throw new TRPCError({ code: "CONFLICT", message: "The room changed meanwhile. Reload and try again." });
+          }
+          if (input.status === "completed") await completeSession(ctx.db, input.roomId);
           await recordAuditEvent(ctx.db, {
             actorId: ctx.user.id,
             action: `room.status.${input.status}`,
             entityType: "room",
             entityId: String(input.roomId),
+            metadata: { from: room.status, to: input.status },
           });
-          return { success: true } as const;
+          await notifyRoom(ctx.env, room.code, { type: "game:update", reason: "room:status" });
+          return { success: true, status: input.status, changed: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    removePlayer: hostProcedure
+      .input(z.object({ roomId: z.number().int().positive(), playerId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const room = await getRoomById(ctx.db, input.roomId);
+          if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+          if (!canManageRoom(ctx.user, room.host_id)) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "You do not own this room" });
+          }
+          const player = await getPlayer(ctx.db, input.playerId);
+          if (!player || Number(player.room_id) !== Number(room.id)) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Player not found in this room" });
+          }
+          if (player.profile_id && player.profile_id === room.host_id) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "The host cannot remove themselves" });
+          }
+          if (["completed", "closed"].includes(room.status)) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: "The session has ended" });
+          }
+          const result = await removeRoomPlayer(ctx.db, room.id, player.id);
+          if (result.removed) {
+            await recordAuditEvent(ctx.db, {
+              actorId: ctx.user.id,
+              action: "room.player_removed",
+              entityType: "room",
+              entityId: String(room.id),
+              metadata: { playerId: player.id, teamId: player.team_id, returnedCards: result.returnedCards },
+            });
+            await notifyRoom(ctx.env, room.code, { type: "game:update", reason: "player:remove", playerId: player.id });
+          }
+          return { success: true as const, ...result };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    report: hostProcedure
+      .input(z.object({ roomId: z.number().int().positive() }))
+      .query(async ({ ctx, input }) => {
+        try {
+          const room = await getRoomById(ctx.db, input.roomId);
+          if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+          if (!canManageRoom(ctx.user, room.host_id)) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "You do not own this room" });
+          }
+          const report = await buildRoomReport(ctx.db, room.id);
+          if (!report) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+          return report;
         } catch (error) {
           return fail(error);
         }
@@ -1201,6 +1293,20 @@ export const appRouter = router({
                 continue;
               }
               throw error;
+            }
+
+            if (result.rejoined) {
+              const existing = await getPlayer(ctx.db, Number(result.playerId));
+              if (existing?.status === "removed") {
+                throw new TRPCError({ code: "FORBIDDEN", message: "The host removed this player from the room" });
+              }
+            }
+
+            // A signed-in user (the host joining their own room, for example) is
+            // linked to the player row so the host console can recognise them.
+            // Best effort: a failure here must not undo a completed join.
+            if (ctx.user) {
+              await linkPlayerProfile(ctx.db, Number(result.playerId), ctx.user.id).catch(() => undefined);
             }
 
             if (storedHash && upgradedHash) {
@@ -1353,10 +1459,12 @@ export const appRouter = router({
         if (
           !player ||
           player.room_id !== room.id ||
-          player.guest_session_hash !== (await sha256(input.guestSession)) ||
-          player.status === "removed"
+          player.guest_session_hash !== (await sha256(input.guestSession))
         ) {
           throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
+        }
+        if (player.status === "removed") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "PLAYER_REMOVED: The host removed you from this room" });
         }
         const session = await getSessionByRoom(ctx.db, room.id);
         if (!session) throw new TRPCError({ code: "BAD_REQUEST", message: "The game has not started yet" });
@@ -1466,10 +1574,12 @@ export const appRouter = router({
         if (
           !player ||
           player.room_id !== room.id ||
-          player.guest_session_hash !== (await sha256(input.guestSession)) ||
-          player.status === "removed"
+          player.guest_session_hash !== (await sha256(input.guestSession))
         ) {
           throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
+        }
+        if (player.status === "removed") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "PLAYER_REMOVED: The host removed you from this room" });
         }
         const session = await getSessionByRoom(ctx.db, room.id);
         if (!session) throw new TRPCError({ code: "BAD_REQUEST", message: "The game has not started yet" });
@@ -1509,9 +1619,10 @@ export const appRouter = router({
       .mutation(async ({ ctx, input }) => {
         try {
           const player = await getPlayer(ctx.db, input.playerId);
-          if (!player || player.guest_session_hash !== (await sha256(input.guestSession))) {
+          if (!player || player.guest_session_hash !== (await sha256(input.guestSession)) || player.status === "removed") {
             throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
           }
+          await assertPlayerRoomActive(ctx.db, input.playerId);
           const claim = await ctx.db
             .from("card_claims")
             .select("id, team_id, player_id, status")
@@ -1552,6 +1663,7 @@ export const appRouter = router({
       }))
       .mutation(async ({ ctx, input }) => {
         try {
+          await assertPlayerRoomActive(ctx.db, input.playerId);
           const result = await rpc<{
             alreadyProcessed: boolean;
             correct: boolean;
@@ -1607,6 +1719,7 @@ export const appRouter = router({
       }))
       .mutation(async ({ ctx, input }) => {
         try {
+          await assertPlayerRoomActive(ctx.db, input.playerId);
           const result = await rpc<{
             alreadyProcessed: boolean;
             correct: boolean;

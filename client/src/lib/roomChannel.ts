@@ -43,7 +43,14 @@ function realtimeOrigin(origin: string) {
   return origin;
 }
 
-export type ConnectionStatus = "idle" | "connecting" | "connected" | "reconnecting" | "disconnected" | "replaced";
+export type ConnectionStatus =
+  | "idle"
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "disconnected"
+  | "replaced"
+  | "removed";
 
 export type RoomChannel = {
   status: ConnectionStatus;
@@ -203,6 +210,11 @@ export function useRoomChannel(options: {
       if (event.code === 4001) {
         // Another tab/device took over this player's connection.
         setStatus("replaced");
+        return;
+      }
+      if (event.code === 4003) {
+        // The host removed this player from the room: do not reconnect.
+        setStatus("removed");
         return;
       }
       setStatus("reconnecting");

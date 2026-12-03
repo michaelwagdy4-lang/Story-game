@@ -421,6 +421,39 @@ try {
       String(rejoined.rows[0].result.playerId) === String(joined.rows[0].result.playerId)
   );
 
+  // ---- Removing a player is final and frees their seat ---------------------
+  const seatRoom = await db.query(
+    `insert into public.game_rooms (code, name, story_id, host_id, status, max_players, team_count, players_per_team)
+     values ('SEAT01', 'One seat', $1, $2, 'lobby', 1, 2, 1) returning id`,
+    [story.rows[0].id, hostId]
+  );
+  await db.query(
+    `insert into public.room_teams (room_id, name, color, max_players) values ($1, 'Gold', 'gold', 1)`,
+    [seatRoom.rows[0].id]
+  );
+  const seated = await db.query("select public.sq_join_room('SEAT01', 'hash-seat-1', 'First') as result");
+  const seatedId = seated.rows[0].result.playerId;
+  await expectRejected(
+    db,
+    "a full room refuses another player",
+    "select public.sq_join_room('SEAT01', 'hash-seat-2', 'Second')",
+    "ROOM_FULL"
+  );
+  await db.exec(`update public.room_players set status = 'removed' where id = ${seatedId}`);
+  await db.exec(`update public.room_players set status = 'offline' where id = ${seatedId}`);
+  check(
+    "a removed player stays removed when a presence write arrives later",
+    (await count(db, `select count(*) from public.room_players where id = ${seatedId} and status = 'removed'`)) === 1
+  );
+  await expectRejected(
+    db,
+    "a removed player cannot rejoin with the same guest session",
+    "select public.sq_join_room('SEAT01', 'hash-seat-1', 'First')",
+    "PLAYER_REMOVED"
+  );
+  const replacement = await db.query("select public.sq_join_room('SEAT01', 'hash-seat-2', 'Second') as result");
+  check("removing a player frees their seat", replacement.rows[0].result.rejoined === false);
+
   for (let piece = 0; piece < 4; piece += 1) {
     await db.query(
       `insert into public.puzzle_pieces

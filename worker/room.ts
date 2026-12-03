@@ -242,7 +242,9 @@ export class RoomCoordinator {
     await this.db
       .from("room_players")
       .update({ status: "offline", last_seen_at: new Date().toISOString() })
-      .eq("id", attachment.playerId);
+      .eq("id", attachment.playerId)
+      // A removed player stays removed (the database enforces this too).
+      .neq("status", "removed");
 
     // A countdown is only valid while the room is actually ready. If the host
     // or any player drops, cancel it instead of starting a broken game.
@@ -331,7 +333,8 @@ export class RoomCoordinator {
     await this.db
       .from("room_players")
       .update({ status: ready ? "online" : "waiting", last_seen_at: new Date().toISOString() })
-      .eq("id", attachment.playerId);
+      .eq("id", attachment.playerId)
+      .neq("status", "removed");
 
     const updated: PlayerAttachment = { ...attachment, ready };
     ws.serializeAttachment(updated);
@@ -504,6 +507,18 @@ export class RoomCoordinator {
 
     const parsed = gameUpdateSchema.safeParse(body);
     if (!parsed.success) return json({ error: "Invalid event" }, 400);
+
+    // The host removed a player: end their live connection now, so they stop
+    // receiving the room's events and drop out of everyone's presence list.
+    if (parsed.data.reason === "player:remove" && parsed.data.playerId) {
+      for (const socket of this.ctx.getWebSockets(`player:${parsed.data.playerId}`)) {
+        try {
+          socket.close(4003, "removed-by-host");
+        } catch {
+          // already closed
+        }
+      }
+    }
 
     await this.emit({
       type: "game:update",

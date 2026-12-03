@@ -79,6 +79,7 @@ export default function JoinRoom() {
   // The key this device saved, shown until the public lobby reflects it.
   const [myAvatarKey, setMyAvatarKey] = useState<string | null>(null);
   const navigatedRef = useRef(false);
+  const [removedByHost, setRemovedByHost] = useState(false);
 
   const join = trpc.rooms.join.useMutation({
     onSuccess: (result, variables) => {
@@ -88,7 +89,13 @@ export default function JoinRoom() {
       void lobby.refetch();
       toast.success(tr("انضممت إلى اللوبي"));
     },
-    onError: error => toast.error(error.message),
+    onError: error => {
+      if (/removed/i.test(error.message)) {
+        setRemovedByHost(true);
+        return;
+      }
+      toast.error(error.message);
+    },
   });
   const saveAvatar = trpc.rooms.setAvatar.useMutation({
     onSuccess: result => {
@@ -211,6 +218,18 @@ export default function JoinRoom() {
           )}
           {lobby.error?.data?.code === "NOT_FOUND" && <JoinCodeForm autoFocus compact />}
           <Link href="/" className="join-back"><BackArrow size={15} /> {tr("العودة")}</Link>
+        </div>
+      </div>
+    );
+
+  if (removedByHost || channel.status === "removed")
+    return (
+      <div className="join-shell eliora-night">
+        <div className="join-card join-card--center room-removed">
+          <LockKeyhole size={38} />
+          <h1>{tr("أخرجك قائد اللعبة من هذه الغرفة")}</h1>
+          <p>{tr("لم يعد بإمكانك اللعب في هذه الجلسة. إذا كان ذلك خطأ، تواصل مع قائد اللعبة.")}</p>
+          <Link href="/" className="join-back"><BackArrow size={15} /> {tr("الصفحة الرئيسية")}</Link>
         </div>
       </div>
     );
