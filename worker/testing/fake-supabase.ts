@@ -1,6 +1,7 @@
 // A tiny in-memory stand-in for the PostgREST client, used by the API-layer
 // regression tests. It supports exactly the query shapes `worker/repo.ts` uses:
-// select/eq/neq/order/limit/maybeSingle, insert/update/delete and rpc.
+// select (with an optional exact count)/eq/neq/lt/in/or(ilike)/order/limit/range/
+// maybeSingle, insert/update/delete and rpc.
 //
 // The point is to exercise the *router contract* — especially H1, that player
 // payloads never contain card answers — without needing a live database.
@@ -29,6 +30,10 @@ class Builder {
   private inFilters: { column: string; values: unknown[] }[] = [];
   private orderBy: { column: string; ascending: boolean } | null = null;
   private rowLimit: number | null = null;
+  private rowOffset = 0;
+  private ltFilters: { column: string; value: unknown }[] = [];
+  private orIlike: { column: string; term: string }[] | null = null;
+  private countMode: { head: boolean } | null = null;
   private deleteMode = false;
   private updatePatch: Row | null = null;
 
@@ -42,8 +47,31 @@ class Builder {
     return this.tables[this.table] ?? [];
   }
 
-  select(columns?: string) {
-    return new Builder(this.table, this.tables, embedsOf(columns)).copyFrom(this);
+  select(columns?: string, options?: { count?: "exact"; head?: boolean }) {
+    const next = new Builder(this.table, this.tables, embedsOf(columns)).copyFrom(this);
+    if (options?.count) next.countMode = { head: options.head === true };
+    return next;
+  }
+
+  lt(column: string, value: unknown) {
+    this.ltFilters.push({ column, value });
+    return this;
+  }
+
+  /** Supports the `col.ilike.*term*,col2.ilike.*term*` shape only. */
+  or(expression: string) {
+    this.orIlike = expression.split(",").map(part => {
+      const match = /^(\w+)\.ilike\.\*(.*)\*$/.exec(part);
+      if (!match) throw new Error(`fake-supabase: unsupported or() filter ${part}`);
+      return { column: match[1], term: match[2].toLowerCase() };
+    });
+    return this;
+  }
+
+  range(from: number, to: number) {
+    this.rowOffset = from;
+    this.rowLimit = to - from + 1;
+    return this;
   }
 
   eq(column: string, value: unknown) {
@@ -117,6 +145,11 @@ class Builder {
     onfulfilled?: ((value: { data: Row[]; error: null }) => TResult1 | PromiseLike<TResult1>) | null,
     onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
   ): Promise<TResult1 | TResult2> {
+    if (this.countMode && !this.updatePatch && !this.deleteMode) {
+      const count = this.matching().length;
+      const data = this.countMode.head ? [] : this.resolve();
+      return Promise.resolve({ data, error: null as null, count }).then(onfulfilled, onrejected);
+    }
     return Promise.resolve({ data: this.resolve(), error: null as null }).then(onfulfilled, onrejected);
   }
 
@@ -125,6 +158,10 @@ class Builder {
     this.inFilters = [...other.inFilters];
     this.orderBy = other.orderBy;
     this.rowLimit = other.rowLimit;
+    this.rowOffset = other.rowOffset;
+    this.ltFilters = [...other.ltFilters];
+    this.orIlike = other.orIlike;
+    this.countMode = other.countMode;
     this.deleteMode = other.deleteMode;
     this.updatePatch = other.updatePatch;
     return this;
@@ -139,7 +176,12 @@ class Builder {
         }) &&
         this.inFilters.every(filter =>
           filter.values.some(value => String(value) === String(row[filter.column]))
-        )
+        ) &&
+        this.ltFilters.every(filter => (row[filter.column] as never) < (filter.value as never)) &&
+        (!this.orIlike ||
+          this.orIlike.some(({ column, term }) =>
+            String(row[column] ?? "").toLowerCase().includes(term)
+          ))
     );
   }
 
@@ -164,7 +206,9 @@ class Builder {
         return ascending ? comparison : -comparison;
       });
     }
-    if (this.rowLimit !== null) result = result.slice(0, this.rowLimit);
+    if (this.rowOffset || this.rowLimit !== null) {
+      result = result.slice(this.rowOffset, this.rowLimit === null ? undefined : this.rowOffset + this.rowLimit);
+    }
     return result.map(row => this.hydrate(row));
   }
 

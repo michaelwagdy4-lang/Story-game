@@ -469,6 +469,98 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   // "Switch to Arabic" while the Arabic layout keeps the Arabic wording.
   await host.getByRole("button", { name: /التبديل إلى العربية|Switch to Arabic/ }).tap();
 
+  // ---- Super admin: users, roles and the activity log -----------------------
+  log("super admin: managing users, roles and the activity log");
+  await host.goto(url("/workspace/admin"), { waitUntil: "domcontentloaded" });
+  await host.getByRole("heading", { name: "المستخدمون والصلاحيات والسجل" }).waitFor({ timeout: 30000 });
+  const guestRow = host.locator(".admin-user", { hasText: "Guest Player" });
+  await guestRow.waitFor({ timeout: 30000 });
+  await auditResponsive(host, "admin users");
+  check(
+    await host.locator(".admin-user", { hasText: "Host Captain" }).locator("select").isDisabled(),
+    "a super admin cannot change their own role from the console"
+  );
+  await host.locator(".admin-search input").fill("guest");
+  await waitFor(async () => (await host.locator(".admin-user").count()) === 1, { label: "the user search to narrow the list" });
+  await guestRow.locator("select").selectOption("game_host");
+  await host.getByRole("alertdialog").waitFor({ timeout: 10000 });
+  await shot(host, "23-admin-role-confirm.png");
+  await host.getByRole("button", { name: /تأكيد التغيير/ }).click();
+  const [guestProfile] = await waitFor(
+    async () => {
+      const rows = await sql(
+        "select id, role from public.profiles where email = 'player@storyquest.test' and role = 'game_host'"
+      );
+      return rows.length ? rows : null;
+    },
+    { label: "the role change to reach the database" }
+  );
+  check(Boolean(guestProfile), "changing a role in the console updates the profile");
+  const roleAudit = await sql(
+    "select metadata from public.audit_events where action = 'user.role_changed' and entity_id = $1",
+    [guestProfile.id]
+  );
+  check(
+    roleAudit.length === 1 && roleAudit[0].metadata?.from === "player" && roleAudit[0].metadata?.to === "game_host",
+    "the role change is recorded in the audit log with before and after",
+    JSON.stringify(roleAudit)
+  );
+  await shot(host, "24-admin-users.png");
+
+  await host.getByRole("tab", { name: /الأدوار والصلاحيات/ }).click();
+  await host.locator(".admin-matrix tbody tr").first().waitFor({ timeout: 30000 });
+  check(
+    (await host.locator(".admin-matrix tbody tr").count()) === 7,
+    "the permission matrix lists every enforced capability"
+  );
+  await auditResponsive(host, "admin roles and permissions");
+  await shot(host, "25-admin-roles.png");
+
+  await host.getByRole("tab", { name: /سجل النشاط/ }).click();
+  await host.locator(".admin-event", { hasText: "غيّر دور مستخدم" }).first().waitFor({ timeout: 30000 });
+  await auditResponsive(host, "admin activity log");
+  await shot(host, "26-admin-audit.png");
+
+  // The other account is now a game host: the console and its API must refuse it.
+  const guestStaff = await openPage(browser, "guest staff", errors);
+  await guestStaff.goto(url("/login"), { waitUntil: "domcontentloaded" });
+  await guestStaff.getByLabel(/البريد الإلكتروني/).fill("player@storyquest.test");
+  await guestStaff.getByLabel(/كلمة المرور/).fill("storyquest-player-password");
+  await guestStaff.getByRole("button", { name: /تسجيل الدخول/ }).click();
+  await guestStaff.waitForURL(/\/workspace/, { timeout: 30000 });
+  await guestStaff.goto(url("/workspace/admin"), { waitUntil: "domcontentloaded" });
+  await guestStaff.getByText("هذه الصفحة للمشرف العام فقط.").waitFor({ timeout: 30000 });
+  const guestToken = await guestStaff.evaluate(() => {
+    const key = Object.keys(localStorage).find(name => name.endsWith("-auth-token"));
+    return key ? JSON.parse(localStorage.getItem(key) ?? "{}").access_token ?? null : null;
+  });
+  const authorized = { authorization: `Bearer ${guestToken}`, "content-type": "application/json" };
+  const query = procedure =>
+    guestStaff.request
+      .get(url(`/api/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify({ json: {} }))}`), { headers: authorized })
+      .then(response => response.status());
+  const refused = {
+    hasToken: Boolean(guestToken),
+    list: await query("users.list"),
+    audit: await query("admin.auditLog"),
+    setRole: await guestStaff.request
+      .post(url("/api/trpc/users.setRole"), {
+        headers: authorized,
+        data: { json: { userId: guestProfile.id, role: "super_admin" } },
+      })
+      .then(response => response.status()),
+  };
+  check(
+    refused.hasToken && refused.list === 403 && refused.audit === 403 && refused.setRole === 403,
+    "a game host is refused by the users, audit and role APIs (server-side, not just hidden)",
+    JSON.stringify(refused)
+  );
+  check(
+    (await sql("select role from public.profiles where id = $1", [guestProfile.id]))[0]?.role === "game_host",
+    "the refused self-promotion left the role unchanged"
+  );
+  await guestStaff.close();
+
   log("host: creating a two-team room");
   await host.goto(url("/workspace/rooms"), { waitUntil: "domcontentloaded" });
   await host.getByRole("heading", { name: "غرف اللعب واللوبي" }).waitFor({ timeout: 30000 });
@@ -639,7 +731,10 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   log("players: guest one changes their character in the lobby");
   await guestOne.getByRole("button", { name: /تغيير الشخصية/ }).click();
   await guestOne.getByRole("tab", { name: "إضافات" }).click();
-  await guestOne.getByRole("radio", { name: "إضافات — خيار 3" }).click();
+  // The starting look is random: choose glasses (option 3, digit 2), or the
+  // star (option 4, digit 3) when it already wears glasses, so the key changes.
+  const extraDigit = joinedAvatar.endsWith("2") ? "3" : "2";
+  await guestOne.getByRole("radio", { name: `إضافات — خيار ${Number(extraDigit) + 1}` }).click();
   await shot(guestOne, "22-avatar-dialog.png");
   await guestOne.getByRole("button", { name: /حفظ الشخصية/ }).click();
   const changedAvatar = await waitFor(
@@ -650,7 +745,11 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     },
     { label: "the avatar changed in the lobby", timeout: 15000 }
   );
-  check(/^v1\.\d{3}5\d2$/.test(changedAvatar), "changing the character in the lobby keeps the crown and adds glasses", changedAvatar);
+  check(
+    changedAvatar === `${joinedAvatar.slice(0, -1)}${extraDigit}`,
+    "changing the character in the lobby saves the new extra and keeps the crown",
+    `${joinedAvatar} -> ${changedAvatar}`
+  );
 
   log("players: guest two joins");
   const guestTwo = await openPage(browser, "guest-two", errors);

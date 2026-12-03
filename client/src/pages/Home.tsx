@@ -25,6 +25,7 @@ import {
   Menu,
   Moon,
   RadioTower,
+  History,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -364,15 +365,50 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
             </span>
           )}
           <div className="workspace-nav__label">{t("nav.system")}</div>
-          <a
-            className="workspace-nav__item"
-            href="#roles"
-            onClick={() => setSidebarOpen(false)}
-          >
-            <ShieldCheck size={18} />
-            <span>{t("nav.roles")}</span>
-            <Chevron size={15} />
-          </a>
+          {bootstrap.data.permissions.canManageUsers ? (
+            <>
+              <Link className="workspace-nav__item" href="/workspace/admin">
+                <Users size={18} />
+                <span>{t("nav.users")}</span>
+                <Chevron size={15} />
+              </Link>
+              <Link className="workspace-nav__item" href="/workspace/admin?tab=roles">
+                <ShieldCheck size={18} />
+                <span>{t("nav.roles")}</span>
+                <Chevron size={15} />
+              </Link>
+            </>
+          ) : (
+            <>
+              <span className="workspace-nav__item workspace-nav__item--muted">
+                <Users size={18} />
+                <span>{t("nav.users")}</span>
+                <small>{t("nav.superAdminOnly")}</small>
+              </span>
+              <a
+                className="workspace-nav__item"
+                href="#roles"
+                onClick={() => setSidebarOpen(false)}
+              >
+                <ShieldCheck size={18} />
+                <span>{t("nav.roles")}</span>
+                <Chevron size={15} />
+              </a>
+            </>
+          )}
+          {(bootstrap.data.permissions.canViewAuditLog ?? bootstrap.data.permissions.canManageUsers) ? (
+            <Link className="workspace-nav__item" href="/workspace/admin?tab=audit">
+              <History size={18} />
+              <span>{t("nav.audit")}</span>
+              <Chevron size={15} />
+            </Link>
+          ) : (
+            <span className="workspace-nav__item workspace-nav__item--muted">
+              <History size={18} />
+              <span>{t("nav.audit")}</span>
+              <small>{t("nav.superAdminOnly")}</small>
+            </span>
+          )}
         </nav>
         <div className="workspace-sidebar__bottom">
           <div className="sidebar-user">
