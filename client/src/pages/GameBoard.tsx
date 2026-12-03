@@ -251,6 +251,7 @@ export default function GameBoard() {
           </span>
         </div>
       )}
+      <div className="game-desktop">
       <main className="game-layout">
         <section className="game-main-card" id="board">
           <div className="game-heading">
@@ -328,6 +329,7 @@ export default function GameBoard() {
         </aside>
       </main>
       <section className="game-leaderboard-wrap" id="ranking"><Leaderboard data={data.leaderboard} teamNames={teamNames} playerId={playerId} /></section>
+      </div>
       <nav className="game-tabbar" aria-label={tr("التنقل في اللعبة")}>
         <a href="#board"><ImageIcon size={20} aria-hidden="true" /><span>{tr("الصورة")}</span></a>
         <a href="#deck" className="game-tabbar__primary"><span className="game-tabbar__fab"><Layers3 size={22} aria-hidden="true" /></span><span>{tr("الكروت")}</span></a>

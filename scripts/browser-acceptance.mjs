@@ -623,6 +623,30 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   });
   await host.locator(".studio-upload-field__success").first().waitFor({ timeout: 30000 });
   await shot(host, "18-stage-image-uploaded.png");
+  // Desktop: the picture sits beside the text, visible without scrolling.
+  {
+    const viewport = host.viewportSize();
+    await host.setViewportSize({ width: 1440, height: 900 });
+    const layout = await host.evaluate(() => {
+      const box = selector => document.querySelector(selector)?.getBoundingClientRect() ?? null;
+      const text = box(".stage-form-columns__text");
+      const media = box(".stage-form-columns__media");
+      const preview = box(".studio-upload-field__preview");
+      return { text, media, preview, innerHeight: window.innerHeight };
+    });
+    check(
+      Boolean(layout.text && layout.media) && layout.media.top < layout.text.bottom && Math.abs(layout.media.left - layout.text.left) > 200,
+      "desktop stage editor: images and stage rules sit beside the text",
+      JSON.stringify({ text: layout.text, media: layout.media })
+    );
+    check(
+      Boolean(layout.preview) && layout.preview.top < layout.innerHeight && layout.preview.bottom > 0,
+      "desktop stage editor: the uploaded picture is visible without scrolling",
+      JSON.stringify(layout.preview)
+    );
+    await shot(host, "18-stage-editor-desktop.png");
+    if (viewport) await host.setViewportSize(viewport);
+  }
   await host.getByRole("button", { name: /حفظ المرحلة/ }).click();
   const stageImageUrl = await waitFor(
     async () => (await sql("select image_path from public.story_stages where title = $1", ["السور"]))[0]?.image_path || null,
@@ -1031,6 +1055,54 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   };
   await verifyBoard(hostLobby, "puzzle");
   await shot(hostLobby, "24-puzzle-board.png");
+  // Desktop: hand, picture and standings in one screen, no scrolling needed.
+  for (const size of [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }]) {
+    const viewport = hostLobby.viewportSize();
+    await hostLobby.setViewportSize(size);
+    await hostLobby.evaluate(() => window.scrollTo(0, 0));
+    const layout = await hostLobby.evaluate(() => {
+      const box = selector => document.querySelector(selector)?.getBoundingClientRect() ?? null;
+      return {
+        board: box(".stage-art.puzzle-board"),
+        side: box(".game-side-card"),
+        ranking: box(".game-leaderboard-wrap"),
+        draw: (() => {
+          const button = [...document.querySelectorAll(".game-side-card button")].find(node =>
+            (node.textContent || "").includes("سحب كارت")
+          );
+          if (!button) return null;
+          const rect = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+          return { top: rect.top, bottom: rect.bottom, height: rect.height, visible: Boolean(hit && button.contains(hit)) };
+        })(),
+        boardBottom: document.querySelector(".stage-art.puzzle-board")?.getBoundingClientRect().bottom ?? null,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+      };
+    });
+    const inView = rect => Boolean(rect) && rect.top >= 0 && rect.top < layout.innerHeight && rect.width > 0;
+    const sideBySide =
+      inView(layout.board) && inView(layout.side) && inView(layout.ranking) &&
+      layout.ranking.top < layout.board.bottom && layout.side.top < layout.board.bottom;
+    check(sideBySide, `desktop ${size.width}x${size.height}: hand, picture and standings share the first screen`, JSON.stringify(layout));
+    check(
+      Boolean(layout.draw) && layout.draw.visible && layout.draw.height >= 40 && layout.draw.bottom <= layout.innerHeight,
+      `desktop ${size.width}x${size.height}: the draw button is visible and unclipped without scrolling`,
+      JSON.stringify(layout.draw)
+    );
+    check(
+      layout.boardBottom !== null && layout.boardBottom <= layout.innerHeight,
+      `desktop ${size.width}x${size.height}: the whole picture fits on the first screen`,
+      `${layout.boardBottom}/${layout.innerHeight}`
+    );
+    check(layout.scrollWidth <= layout.innerWidth, `desktop ${size.width}x${size.height}: no horizontal scrolling`, `${layout.scrollWidth}/${layout.innerWidth}`);
+    if (screenshots) {
+      mkdirSync(screenshots, { recursive: true });
+      await hostLobby.screenshot({ path: path.join(screenshots, `24-puzzle-board-${size.width}.png`) });
+    }
+    if (viewport) await hostLobby.setViewportSize(viewport);
+  }
   await hostLobby.reload({ waitUntil: "domcontentloaded" });
   await verifyBoard(hostLobby, "puzzle after refresh");
   await verifyBoard(guestTwo, "puzzle on another device");
