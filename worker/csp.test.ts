@@ -85,7 +85,7 @@ describe("StoryQuest CSP regression", () => {
 
     expect(workerConfig).toMatch(/"name"\s*:\s*"storyquest"/);
     expect(workerConfig).toContain('"directory": "./dist/public"');
-    expect(packageJson).toContain('"worker:deploy": "wrangler deploy --config wrangler.worker.jsonc"');
+    expect(packageJson).toMatch(/"worker:deploy": "node scripts\/prepare-worker-assets\.mjs && wrangler deploy --config wrangler\.worker\.jsonc"/);
     expect(pagesWorkflow).toContain("pages deploy dist/public");
     expect(pagesWorkflow).not.toMatch(/wrangler\s+deploy/);
   });
