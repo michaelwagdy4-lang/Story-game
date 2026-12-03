@@ -606,7 +606,7 @@ try {
   );
   await expectRejected(
     db,
-    "a second draw for the same team is rejected",
+    "a second draw by the same player is rejected",
     `select public.sq_draw_card('ABC123', ${playerRowId}, 'hash-player')`,
     "CLAIM_ACTIVE"
   );
@@ -1448,6 +1448,169 @@ try {
   check(
     "an empty group does not hold the game open",
     (await count(db, `select count(*) from public.game_rooms where id = ${groupRoom} and status = 'completed'`)) === 1
+  );
+
+  // ---- Independent player cards, shared team progress ---------------------
+  const soloStory = (
+    await db.query(`insert into public.stories (slug, title, created_by) values ('player-cards', 'Player cards', $1) returning id`, [adminId])
+  ).rows[0].id;
+  const soloStage = (
+    await db.query(`insert into public.story_stages (story_id, stage_number, title) values ($1, 1, 'Only') returning id`, [soloStory])
+  ).rows[0].id;
+  const soloCards = [];
+  for (const title of ["p1", "p2", "p3"]) {
+    soloCards.push(
+      (await db.query(`insert into public.cards (story_id, stage_id, title, body) values ($1, $2, $3, 'Body') returning id`, [soloStory, soloStage, title]))
+        .rows[0].id
+    );
+  }
+  const soloDistractors = [];
+  for (const title of ["x1", "x2", "x3", "x4"]) {
+    soloDistractors.push(
+      (
+        await db.query(
+          `insert into public.cards (story_id, stage_id, title, body, is_distractor) values ($1, $2, $3, 'Body', true) returning id`,
+          [soloStory, soloStage, title]
+        )
+      ).rows[0].id
+    );
+  }
+  const soloRoom = (
+    await db.query(
+      `insert into public.game_rooms (code, name, story_id, host_id, status) values ('SOLO01', 'Player cards', $1, $2, 'lobby') returning id`,
+      [soloStory, hostId]
+    )
+  ).rows[0].id;
+  const soloTeam = (
+    await db.query(`insert into public.room_teams (room_id, name, color, max_players) values ($1, 'Gold', 'gold', 6) returning id`, [soloRoom])
+  ).rows[0].id;
+  const soloPlayer = async name =>
+    (
+      await db.query(
+        `insert into public.room_players (room_id, team_id, display_name, guest_session_hash) values ($1, $2, $3, $4) returning id`,
+        [soloRoom, soloTeam, `Solo ${name}`, `hash-solo-${name}`]
+      )
+    ).rows[0].id;
+  const solo = {};
+  for (const name of ["A", "B", "C", "D", "E"]) solo[name] = await soloPlayer(name);
+  const soloSession = (await db.query("select public.sq_activate_room($1::bigint, $2::uuid) as result", [soloRoom, hostId])).rows[0]
+    .result.sessionId;
+  const soloDraw = async name =>
+    (await db.query("select public.sq_draw_card('SOLO01', $1::bigint, $2) as result", [solo[name], `hash-solo-${name}`])).rows[0]
+      .result;
+  const soloPlace = async (claimId, name) =>
+    (await db.query("select public.sq_place_card($1::bigint, $2::bigint, $3) as result", [claimId, solo[name], `hash-solo-${name}`]))
+      .rows[0].result;
+  const soloReturn = claimId =>
+    db.query(
+      `update public.card_claims set status = 'returned', active_card_key = null, active_team_key = null, resolved_at = now() where id = $1`,
+      [claimId]
+    );
+  // Draws until the player holds one of `wanted`, returning everything else.
+  const soloDrawOneOf = async (name, wanted) => {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const result = await soloDraw(name);
+      if (wanted.map(String).includes(String(result.card.id))) return result;
+      await soloReturn(result.claimId);
+    }
+    throw new Error(`player ${name} never drew one of ${wanted.join(",")}`);
+  };
+
+  // Three teammates draw at the same time, each their own card.
+  const heldA = await soloDraw("A");
+  const heldB = await soloDraw("B");
+  const heldC = await soloDraw("C");
+  const heldCards = [heldA, heldB, heldC].map(result => String(result.card.id));
+  check("teammates each draw their own card at the same time", new Set(heldCards).size === 3, heldCards.join(","));
+  check(
+    "each active card is reserved for the player who drew it",
+    (await count(
+      db,
+      `select count(*) from public.card_claims where session_id = ${soloSession} and status = 'claimed'
+         and active_team_key = 'session:' || session_id || ':player:' || player_id`
+    )) === 3
+  );
+  await expectRejected(
+    db,
+    "a player cannot hold two cards at once",
+    `select public.sq_draw_card('SOLO01', ${solo.A}, 'hash-solo-A')`,
+    "CLAIM_ACTIVE"
+  );
+  await expectRejected(
+    db,
+    "a teammate cannot place another player's card",
+    `select public.sq_place_card(${heldA.claimId}, ${solo.B}, 'hash-solo-B')`,
+    "CLAIM_FORBIDDEN"
+  );
+  await expectRejected(
+    db,
+    "a teammate cannot answer another player's card",
+    `select public.sq_submit_answer(${heldA.claimId}, ${solo.B}, 'hash-solo-B', 'anything')`,
+    "CLAIM_FORBIDDEN"
+  );
+  await expectRejected(
+    db,
+    "the database refuses a second active reservation of the same card",
+    `insert into public.card_claims (session_id, card_id, team_id, player_id, status, active_card_key, active_team_key)
+       values (${soloSession}, ${heldA.card.id}, ${soloTeam}, ${solo.D}, 'claimed',
+               'session:${soloSession}:card:${heldA.card.id}', 'session:${soloSession}:player:${solo.D}')`,
+    "card_claims_active_card_key_key"
+  );
+  await expectRejected(
+    db,
+    "the database refuses a second active card for the same player",
+    `insert into public.card_claims (session_id, card_id, team_id, player_id, status, active_card_key, active_team_key)
+       values (${soloSession}, ${soloDistractors[3]}, ${soloTeam}, ${solo.A}, 'claimed',
+               'probe-player-card', 'session:${soloSession}:player:${solo.A}')`,
+    "card_claims_active_team_key_key"
+  );
+  await soloReturn(heldA.claimId);
+  await soloReturn(heldB.claimId);
+  await soloReturn(heldC.claimId);
+
+  // A disconnected player's card goes back to the deck after three minutes;
+  // a removed player's card at once. A player who left a moment ago keeps it.
+  const heldByC = await soloDraw("C");
+  const heldByD = await soloDraw("D");
+  const heldByE = await soloDraw("E");
+  await db.query(`update public.room_players set status = 'offline', last_seen_at = now() - interval '10 minutes' where id = $1`, [solo.C]);
+  await db.query(`update public.room_players set status = 'removed' where id = $1`, [solo.D]);
+  await db.query(`update public.room_players set status = 'offline', last_seen_at = now() - interval '30 seconds' where id = $1`, [solo.E]);
+  const afterRelease = await soloDraw("A");
+  const claimStatus = async claimId =>
+    (await db.query("select status from public.card_claims where id = $1", [claimId])).rows[0].status;
+  check("a card held by a player disconnected for minutes returns to the deck", (await claimStatus(heldByC.claimId)) === "returned");
+  check("a removed player's card returns to the deck", (await claimStatus(heldByD.claimId)) === "returned");
+  check("a briefly disconnected player keeps their card", (await claimStatus(heldByE.claimId)) === "claimed");
+  check(
+    "releasing an abandoned card costs no points",
+    (await count(db, `select count(*) from public.score_ledger where session_id = ${soloSession}`)) === 0
+  );
+  await soloReturn(afterRelease.claimId);
+  await soloReturn(heldByE.claimId);
+  await db.query(`update public.room_players set status = 'playing', last_seen_at = now() where id = any($1::bigint[])`, [[solo.C, solo.E]]);
+
+  // Shared team progress: A's correct card moves the team's puzzle; C's last
+  // correct card completes the stage, and the card B still holds returns.
+  const progressOf = async () =>
+    (await db.query("select revealed_pieces, correct_cards, status from public.team_stage_progress where session_id = $1", [soloSession]))
+      .rows[0];
+  const placedA = await soloPlace((await soloDrawOneOf("A", [soloCards[0]])).claimId, "A");
+  check("a player's correct card scores for them", placedA.correct === true && Number(placedA.score) === 1, JSON.stringify(placedA));
+  check("a player's correct card moves the team's shared progress", Number((await progressOf()).correct_cards) === 1);
+  const placedB = await soloPlace((await soloDrawOneOf("B", [soloCards[1]])).claimId, "B");
+  check("a teammate's card adds to the same progress", placedB.correct === true && Number((await progressOf()).correct_cards) === 2);
+  const heldByB = await soloDrawOneOf("B", soloDistractors);
+  const finishC = await soloPlace((await soloDrawOneOf("C", [soloCards[2]])).claimId, "C");
+  check("the team's last correct card completes the stage", finishC.completed === true, JSON.stringify(finishC));
+  check(
+    "a completed team's other held cards return to the deck",
+    (await claimStatus(heldByB.claimId)) === "returned" &&
+      (await count(db, `select count(*) from public.card_claims where session_id = ${soloSession} and status = 'claimed'`)) === 0
+  );
+  check(
+    "the returned card is not scored",
+    (await count(db, `select count(*) from public.score_ledger where session_id = ${soloSession} and player_id = ${solo.B} and event_type = 'wrong_card'`)) === 0
   );
 
   await resetRole(db);

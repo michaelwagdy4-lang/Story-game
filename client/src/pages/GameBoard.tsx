@@ -6,6 +6,7 @@ import { LanguageToggle } from "@/components/LanguageToggle";
 import { useRoomChannel } from "@/lib/roomChannel";
 import { trpc } from "@/lib/trpc";
 import {
+  Hand,
   ArrowRight,
   Check,
   CircleHelp,
@@ -24,7 +25,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useRoute } from "wouter";
 import { toast } from "sonner";
 import { tr } from "@/lib/uiText";
@@ -56,6 +57,12 @@ export default function GameBoard() {
   const [feedback, setFeedback] = useState<"correct" | "wrong" | null>(null);
   // Bumped once per successful draw; plays the card-leaves-the-deck animation.
   const [drawToken, setDrawToken] = useState(0);
+  // The claim this device just drew: only that card is dealt with the
+  // animation; a card already held when the page opens appears face up.
+  const [dealtClaimId, setDealtClaimId] = useState<number | null>(null);
+  const [faceUpClaimId, setFaceUpClaimId] = useState<number | null>(null);
+  // A second tap before React re-renders must not send a second draw.
+  const drawLock = useRef(false);
 
   // Live channel to the room's Durable Object. It only signals *that* something
   // changed; every number below still comes from the authoritative API.
@@ -90,14 +97,24 @@ export default function GameBoard() {
   const draw = trpc.game.drawCard.useMutation({
     onSuccess: result => {
       setFeedback(null);
+      setDealtClaimId(result.claimId);
       setDrawToken(value => value + 1);
       sound.play("draw");
-      window.setTimeout(() => sound.play("flip"), 260);
+      // The card's title is announced once it is face up (see HeldCard), not
+      // before: the toast used to reveal it while the card was still turning.
       void utils.game.state.invalidate();
-      toast.success(tr("تم سحب: {title}", { title: result.card.title }));
     },
     onError: error => toast.error(playerErrorMessage(error, { stageRoom: isStageRoom })),
+    onSettled: () => {
+      drawLock.current = false;
+    },
   });
+  const startDraw = () => {
+    if (drawLock.current || draw.isPending) return;
+    drawLock.current = true;
+    sound.preload();
+    draw.mutate({ code, playerId, guestSession });
+  };
   const returnCard = trpc.game.returnCard.useMutation({
     onSuccess: () => {
       sound.play("return");
@@ -109,7 +126,13 @@ export default function GameBoard() {
   const place = trpc.game.placeCard.useMutation({
     onSuccess: result => {
       setFeedback(result.correct ? "correct" : "wrong");
-      sound.play(result.correct ? "correct" : "wrong");
+      if (result.correct) {
+        // The piece snaps into the picture, then the chime.
+        sound.play("snap");
+        window.setTimeout(() => sound.play("correct"), 140);
+      } else {
+        sound.play("wrong");
+      }
       if (result.completed) window.setTimeout(() => sound.play("reveal"), 450);
       void utils.game.state.invalidate();
       if (result.completed) toast.success(tr("اكتملت المرحلة! ننتقل إلى المرحلة التالية."));
@@ -123,7 +146,13 @@ export default function GameBoard() {
     },
   });
 
-  const activeClaim = state.data?.activeTeamClaims[0];
+  const activeClaim = state.data?.activeClaim ?? null;
+  const cardFaceUp = Boolean(activeClaim && (activeClaim.id !== dealtClaimId || faceUpClaimId === activeClaim.id));
+  // Teammates holding a card right now: names only, never the card itself.
+  const teammatesHolding = useMemo(() => {
+    const names = new Map((state.data?.leaderboard.players ?? []).map(item => [item.id, item.displayName]));
+    return (state.data?.teammateClaims ?? []).map(claim => names.get(claim.playerId ?? -1) ?? tr("زميل"));
+  }, [state.data?.leaderboard.players, state.data?.teammateClaims]);
   const progress = state.data?.progress;
   const stage = progress?.stage;
   const categories = useMemo(() => state.data?.categories ?? [], [state.data?.categories]);
@@ -351,7 +380,7 @@ export default function GameBoard() {
           </div>
         </section>
         <aside className="game-side-card" id="deck">
-          <div className="game-team-head"><div className="team-dot" style={{ background: teamColor }} /><div><span>{tr("فريقك")}</span><strong>{myTeam?.name ?? tr("جارٍ التوزيع")}</strong></div><div className="game-individual-score"><strong>{data.player.individualScore}</strong><small>{tr("نقاطي")}</small></div></div>
+          <div className="game-team-head"><div className="team-dot" style={{ background: teamColor }} /><div><span>{tr("فريقك")}</span><strong>{myTeam?.name ?? tr("جارٍ التوزيع")}</strong>{stage && <small className="game-team-head__stage">{tr("المرحلة {n}: {title}", { n: stage.stageNumber, title: stage.title })}</small>}</div><div className="game-individual-score"><strong>{data.player.individualScore}</strong><small>{tr("نقاطي")}</small></div></div>
           <DeckStack
             deckCount={data.deckCount}
             teamColor={teamColor}
@@ -359,8 +388,10 @@ export default function GameBoard() {
             drawToken={drawToken}
             canDraw={!paused && !activeClaim && Boolean(progress)}
             drawing={draw.isPending}
-            onDraw={() => draw.mutate({ code, playerId, guestSession })}
+            onDraw={startDraw}
           />
+          {activeClaim ? <HeldCard cardKey={activeClaim.id} teamColor={teamColor} teamName={myTeam?.name ?? "ELIORA"} style={categoryStyle(activeCategory?.color)} dealing={activeClaim.id === dealtClaimId} onFaceUp={() => sound.play("flip")} onReady={() => setFaceUpClaimId(activeClaim.id)}><span className="studio-kicker">{tr("كارتك")}</span>{activeCategory && (<span className="card-category-badge">{(() => { const Icon = categoryIcon(activeCategory); return <Icon size={13} aria-hidden="true" />; })()}{activeCategory ? categoryLabel(activeCategory) : null}</span>)}<h2>{activeClaim.card.title}</h2>{activeClaim.card.body !== activeClaim.card.title && <p>{activeClaim.card.body}</p>}{activeClaim.card.biblicalReference && <small>{activeClaim.card.biblicalReference}</small>}<div className="claimed-card__actions"><Button className="button-gold" onClick={() => { sound.play("place"); place.mutate({ claimId: activeClaim.id, playerId, guestSession }); }} disabled={paused || place.isPending || returnCard.isPending || !cardFaceUp}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} {tr("وضع على الصورة")}</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || returnCard.isPending || place.isPending || !cardFaceUp}><Undo2 size={16} /> {tr("إرجاع إلى المجموعة")}</Button></div></HeldCard> : <div className="empty-claim"><RotateCcw size={23} /><strong>{tr("لا يوجد كارت محجوز")}</strong><span>{tr("اسحب كارتًا ليظهر لك وحدك.")}</span></div>}
+          {teammatesHolding.length > 0 && (<p className="teammates-holding" data-testid="teammates-holding"><Hand size={15} aria-hidden="true" />{teammatesHolding.length === 1 ? tr("{name} يحمل كارتًا الآن", { name: teammatesHolding[0] }) : tr("{count} من زملائك يحملون كروتًا الآن: {names}", { count: teammatesHolding.length, names: teammatesHolding.join("، ") })}</p>)}
           {categoryLimits.length > 0 && (
             <div className="category-panel" aria-label={tr("تقدم الفئات")}>
               <div className="category-panel__head">
@@ -402,7 +433,6 @@ export default function GameBoard() {
               })}
             </div>
           )}
-          {activeClaim ? <HeldCard cardKey={activeClaim.id} teamColor={teamColor} teamName={myTeam?.name ?? "ELIORA"} style={categoryStyle(activeCategory?.color)}><span className="studio-kicker">{tr("كارت فريقك")}</span>{activeCategory && (<span className="card-category-badge">{(() => { const Icon = categoryIcon(activeCategory); return <Icon size={13} aria-hidden="true" />; })()}{activeCategory ? categoryLabel(activeCategory) : null}</span>)}<h2>{activeClaim.card.title}</h2>{activeClaim.card.body !== activeClaim.card.title && <p>{activeClaim.card.body}</p>}{activeClaim.card.biblicalReference && <small>{activeClaim.card.biblicalReference}</small>}<div className="claimed-card__actions"><Button className="button-gold" onClick={() => place.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || place.isPending}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} {tr("وضع على الصورة")}</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || returnCard.isPending}><Undo2 size={16} /> {tr("إرجاع إلى المجموعة")}</Button></div></HeldCard> : <div className="empty-claim"><RotateCcw size={23} /><strong>{tr("لا يوجد كارت محجوز")}</strong><span>{tr("اسحب كارتًا ليظهر لفريقك فقط.")}</span></div>}
           {progress && <PlacedPile count={progress.correctCards} teamColor={teamColor} />}
           {progress && <div className="game-stats"><div><span>{tr("الكروت الصحيحة")}</span><strong>{progress.correctCards}</strong></div><div><span>{tr("المحاولات الخاطئة")}</span><strong>{progress.wrongCards}</strong></div><div><span>{tr("تقدم المرحلة")}</span><strong>{progress.revealedPieces}/{progress.totalPieces}</strong></div></div>}
         </aside>
