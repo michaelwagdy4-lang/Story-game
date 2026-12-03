@@ -1079,6 +1079,7 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     "teammates hold their own cards side by side",
     `${hostCardTitle} | ${guestCardTitle}`
   );
+  await guestTwo.waitForTimeout(1500); // let the card finish turning over
   await shot(guestTwo, "23-teammates-own-cards.png");
   await returnCard(guestTwo);
   await returnCard(hostLobby);
@@ -1100,7 +1101,8 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   );
   check(feed[0] === "returned", "the team activity feed lists the newest move first", JSON.stringify(feed));
   check(
-    (await hostLobby.locator('[data-testid="team-activity"] li[data-kind="draw"]').first().textContent())?.includes("سحبتَ كارتًا"),
+    (await hostLobby.locator('[data-testid="team-activity"] li[data-kind="draw"]').filter({ hasText: "سحبتَ كارتًا" }).count()) > 0 &&
+      (await hostLobby.locator('[data-testid="team-activity"] li[data-kind="draw"]').filter({ hasText: "Gold Mate" }).count()) > 0,
     "the player's own moves are written in the second person"
   );
   const teammateFeed = await waitFor(
