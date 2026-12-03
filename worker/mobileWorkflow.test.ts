@@ -92,4 +92,12 @@ describe("StoryQuest Android release pipeline", () => {
     expect(workflow).toContain(`APP_VERSION: "${name}"`);
     expect(workflow).toContain(`VERSION_CODE: "${code}"`);
   });
+
+  it("reads the release keystore from the MicEnv environment only for manual release builds on main", async () => {
+    const workflow = await readFile(MOBILE_WORKFLOW, "utf8");
+    expect(workflow).toContain(
+      "environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_release && github.ref == 'refs/heads/main') && 'MicEnv' || '' }}",
+    );
+    expect(workflow).toContain("secrets.ANDROID_KEYSTORE_BASE64");
+  });
 });
