@@ -1595,22 +1595,75 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await shot(hostLobby, "26-story-ending.png");
 
   // Achievements: earned on the server from the game's own records.
-  const achievements = await hostLobby.locator('[data-testid="achievements"] li').evaluateAll(nodes =>
-    nodes.map(node => [node.dataset.achievement, node.dataset.earned])
-  );
-  check(achievements.length === 7, "the results screen lists every achievement", JSON.stringify(achievements));
+  const readAchievements = page =>
+    page.locator('[data-testid="achievements"] li').evaluateAll(nodes =>
+      nodes.map(node => ({
+        id: node.dataset.achievement ?? "",
+        earned: node.dataset.earned ?? "",
+        className: node.className,
+      }))
+    );
+  // Every gallery lists all seven rows, marks each row's lock state both in
+  // `data-earned` and in its class, and counts its earned rows in the header.
+  const checkAchievementGallery = async (page, label) => {
+    const items = await readAchievements(page);
+    check(items.length === 7, `${label} lists every achievement`, JSON.stringify(items));
+    const consistent = items.every(item => {
+      if (item.earned !== "true" && item.earned !== "false") return false;
+      const earnedClass = item.className.split(/\s+/).includes("is-earned");
+      const lockedClass = item.className.split(/\s+/).includes("is-locked");
+      return item.earned === "true" ? earnedClass && !lockedClass : lockedClass && !earnedClass;
+    });
+    check(consistent, `${label} marks each achievement's lock state consistently`, JSON.stringify(items));
+    const header = ((await page.locator('[data-testid="achievements"] header strong').textContent()) ?? "").trim();
+    const earnedCount = items.filter(item => item.earned === "true").length;
+    check(
+      header === `${earnedCount} من ${items.length}`,
+      `${label} shows the number of earned achievements in its header`,
+      `${header} / ${earnedCount} earned rows`
+    );
+    return items;
+  };
+
+  const hostAchievements = await checkAchievementGallery(hostLobby, "the host's results screen");
   check(
-    achievements.some(([id, earned]) => id === "journey-complete" && earned === "true"),
+    hostAchievements.some(item => item.id === "journey-complete" && item.earned === "true"),
     "a team that completed the story earns the journey achievement",
-    JSON.stringify(achievements)
-  );
-  check(
-    achievements.some(([, earned]) => earned === "false"),
-    "achievements not earned stay locked",
-    JSON.stringify(achievements)
+    JSON.stringify(hostAchievements)
   );
   await hostLobby.locator('[data-testid="achievements"]').scrollIntoViewIfNeeded();
   await shot(hostLobby, "26-achievements.png");
+
+  // A player alone on their team keeps an achievement locked for certain:
+  // "whole-team" needs more than one player on the team, so the server never
+  // awards it to a solo team. Check that guest one really is alone before
+  // relying on it; if the seating ever changes, this fails here and says so.
+  const guestTeam = await sql(
+    `select p.team_id,
+            (select count(*)::int
+               from public.room_players teammate
+              where teammate.team_id = p.team_id and teammate.status <> 'removed') as teammates
+       from public.room_players p
+       join public.game_rooms rooms on rooms.id = p.room_id
+      where rooms.code = $1 and p.display_name = $2`,
+    [code, "Teal Player"]
+  );
+  check(
+    guestTeam[0]?.teammates === 1,
+    "guest one is alone on their team, so a team achievement stays locked for them",
+    JSON.stringify(guestTeam)
+  );
+  const guestAchievements = await checkAchievementGallery(guestOne, "guest one's results screen");
+  check(
+    guestAchievements.some(item => item.id === "whole-team" && item.earned === "false"),
+    "an achievement a player cannot earn stays locked on their results screen",
+    JSON.stringify(guestAchievements)
+  );
+  check(
+    guestAchievements.some(item => item.earned === "false"),
+    "a solo team's results screen shows at least one locked achievement",
+    JSON.stringify(guestAchievements)
+  );
 
   const results = await hostLobby.evaluate(() => {
     const text = node => (node?.textContent || "").replace(/\s+/g, " ").trim();
