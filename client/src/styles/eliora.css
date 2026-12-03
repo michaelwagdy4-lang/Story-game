@@ -840,3 +840,27 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 .story-ending .studio-kicker { display: inline-flex; align-items: center; gap: 6px; }
 .story-ending ol { margin: 10px 0 0; padding-inline-start: 22px; display: grid; gap: 10px; }
 .story-ending li strong { font: 800 1.05rem/1.4 var(--eliora-display); }
+
+/* Team activity feed */
+.team-activity { display: grid; gap: 10px; padding: 16px; border-radius: 18px; border: 1px solid var(--border); background: rgba(255, 255, 255, 0.03); }
+.team-activity__title { margin: 0; font: 800 1rem/1.4 var(--eliora-display); }
+.team-activity__empty { margin: 0; color: var(--muted-foreground); font-size: 0.9rem; }
+.team-activity__list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; max-height: 260px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.team-activity__item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 12px; background: rgba(255, 255, 255, 0.04); font-size: 0.86rem; line-height: 1.5; }
+.team-activity__item.is-self { background: rgba(124, 92, 255, 0.14); }
+.team-activity__icon { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: rgba(255, 255, 255, 0.08); color: var(--muted-foreground); }
+.team-activity__item.is-correct .team-activity__icon { background: rgba(46, 204, 113, 0.18); color: #4ee08a; }
+.team-activity__item.is-wrong .team-activity__icon { background: rgba(255, 99, 99, 0.18); color: #ff7b7b; }
+.team-activity__item.is-stage { background: linear-gradient(90deg, rgba(255, 201, 77, 0.2), rgba(255, 201, 77, 0.05)); }
+.team-activity__item.is-stage .team-activity__icon { background: rgba(255, 201, 77, 0.25); color: #ffc94d; }
+.team-activity__text { min-width: 0; overflow-wrap: anywhere; }
+.team-activity__points { font-weight: 800; font-variant-numeric: tabular-nums; }
+.team-activity__item.is-correct .team-activity__points, .team-activity__item.is-stage .team-activity__points { color: #4ee08a; }
+.team-activity__item.is-wrong .team-activity__points { color: #ff7b7b; }
+.team-activity__time { color: var(--muted-foreground); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: no-preference) {
+  .team-activity__item.is-new { animation: team-activity-in 0.5s ease both; }
+}
+@keyframes team-activity-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.game-leaderboard-wrap > .team-activity { margin-bottom: 18px; }
+@media (min-width: 1280px) { .game-leaderboard-wrap .team-activity__list { max-height: 210px; } }

@@ -1017,6 +1017,32 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   check(afterReturn.count === deckBefore.count, "a returned card goes back into the deck", `${deckBefore.count} -> ${afterReturn.count}`);
   check(afterReturn.sounds.includes("return"), "returning a card plays its sound", JSON.stringify(afterReturn.sounds));
 
+  // Team activity: the draw and the return appear in the team's own feed,
+  // in the player's own words; the other team's feed stays empty.
+  const feed = await waitFor(
+    async () => {
+      const kinds = await hostLobby.locator('[data-testid="team-activity"] li').evaluateAll(nodes => nodes.map(node => node.dataset.kind));
+      return kinds.includes("returned") && kinds.includes("draw") ? kinds : null;
+    },
+    { label: "the team activity feed to show the draw and the return", timeout: 15000 }
+  );
+  check(feed[0] === "returned", "the team activity feed lists the newest move first", JSON.stringify(feed));
+  check(
+    (await hostLobby.locator('[data-testid="team-activity"] li[data-kind="draw"]').first().textContent())?.includes("سحبتَ كارتًا"),
+    "the player's own moves are written in the second person"
+  );
+  const teammateFeed = await waitFor(
+    async () => {
+      const text = (await guestTwo.locator('[data-testid="team-activity"]').textContent()) ?? "";
+      return text.includes("Host Captain") ? text : null;
+    },
+    { label: "a teammate to see the host's moves by name", timeout: 15000 }
+  );
+  check(teammateFeed.includes("Host Captain"), "teammates see each other's moves by name in the activity feed");
+  const tealFeed = await guestOne.locator('[data-testid="team-activity"] li').count();
+  check(tealFeed === 0, "another team's moves never appear in a team's activity feed", String(tealFeed));
+  await shot(hostLobby, "23-team-activity.png");
+
   // Sound settings: muting stops every cue and survives a reload.
   await hostLobby.getByRole("button", { name: "إعدادات الصوت" }).tap();
   await hostLobby.getByLabel("تشغيل أصوات اللعبة").uncheck();

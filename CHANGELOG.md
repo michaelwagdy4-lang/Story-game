@@ -6,6 +6,22 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — team activity feed
+
+- **Added — a live feed of what the team is doing**, next to the deck. It
+  lists who drew a card, who placed a card correctly (with the points), who
+  tried a wrong card (with the penalty), who returned a card, and when the
+  team completed a chapter. The newest move comes first, and new moves slide in.
+- The feed is built on the server from the records the game already keeps
+  (card claims and the score ledger), so it always matches the score. A player
+  sees only their own team's moves. A drawn card's title appears only after it
+  has been played, so the feed never reveals what a teammate is still holding.
+- No migration.
+- **Tests:** unit tests for the feed (outcomes from the ledger, other teams
+  excluded, one event per completed chapter, limit), an API test through
+  `game.state`, and browser checks (newest first, a player's own moves in the
+  second person, teammates by name, another team's feed untouched).
+
 ### ELIORA — story missions, chapters and discoveries
 
 - **Added — a mission for every story.** The admin can write a mission

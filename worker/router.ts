@@ -70,7 +70,9 @@ import {
   updateStageRow,
   updateStoryRow,
   uploadArtwork,
+  listScoreLedger,
 } from "./repo";
+import { buildTeamActivity } from "./activity";
 import { buildGridPuzzlePieces, validateStoryForPublishing } from "./validation";
 import { ROLE_CAPABILITIES, can, hasRole } from "./auth";
 import type { Env } from "./env";
@@ -1720,7 +1722,7 @@ export const appRouter = router({
         // completed, and the ending once it completed every chapter.
         const finishedStory =
           story.stages.length > 0 && story.stages.every(stage => completedStageIds.includes(stage.id));
-        const [claims, pieces, discoveries, leaderboard, lobby, categories, categoryLimits, categoryProgress, acceptedCards] =
+        const [claims, pieces, discoveries, leaderboard, lobby, categories, categoryLimits, categoryProgress, acceptedCards, ledger] =
           await Promise.all([
             listSessionClaims(ctx.db, session.id),
             progress ? listPuzzlePieces(ctx.db, progress.stageId) : Promise.resolve([]),
@@ -1735,6 +1737,7 @@ export const appRouter = router({
               ? listCategoryProgress(ctx.db, room.id, player.team_id, progress.stageId)
               : Promise.resolve([]),
             player.team_id ? listAcceptedCards(ctx.db, room.id, player.team_id) : Promise.resolve([]),
+            player.team_id ? listScoreLedger(ctx.db, session.id) : Promise.resolve([]),
           ]);
 
         // Every team draws from its own copy of the stage's cards (see
@@ -1816,6 +1819,13 @@ export const appRouter = router({
               .filter(discovery => discovery !== undefined),
             ending: finishedStory ? story.ending : null,
           },
+          teamActivity: buildTeamActivity({
+            teamId: player.team_id,
+            claims,
+            ledger,
+            players: lobby?.players ?? [],
+            stages: story.stages,
+          }),
         };
       } catch (error) {
         return fail(error);
