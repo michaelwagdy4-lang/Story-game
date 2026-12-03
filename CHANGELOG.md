@@ -6,6 +6,33 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA rebrand and production recovery
+
+- **Fixed — production React error #310.** Root cause: the Worker deploy job did
+  not declare the `MicEnv` GitHub environment (so its Cloudflare secrets were
+  empty) and did not rebuild the SPA, so production kept serving a bundle from
+  before the ContentStudio hook-order fix. `deploy-worker.yml` now runs after a
+  green CI on `main`, declares `MicEnv`, builds the SPA, and verifies that the
+  live HTML serves the freshly built bundle.
+- **Added — hook-order guard.** Custom ESLint rule `eliora/member-hooks` catches
+  conditional / after-early-return calls of member hooks such as
+  `trpc.x.useMutation()` (which `react-hooks/rules-of-hooks` does not see), plus
+  the regression test `client/src/hooksOrder.test.ts`.
+- **Changed — brand.** New ELIORA identity: SVG mark and wordmark, night/violet/
+  gold design tokens (`client/src/styles/eliora.css`), new player landing page
+  with a room-code entry (no sign-up), game-like board, lobby, results and
+  error/404 screens, favicon, PWA manifest, Android launcher icons and splash
+  screens, app names "ELIORA" / "ELIORA Admin".
+- **Fixed — text.** Untranslated English kickers, raw team IDs and technical
+  labels replaced with bilingual strings; every new string has an English entry.
+- **Fixed — dev-only plugins.** The `jsxLoc` attribute plugin and the debug
+  collector are no longer included in production builds.
+- **Changed — performance.** Admin pages are lazy-loaded and vendor code is split
+  into `react`, `supabase` and `data` chunks.
+- **Fixed — UX.** Joining with a non-existent room code no longer retries for
+  seconds; the error boundary is bilingual and shows the component stack for
+  support.
+
 ### Added
 
 - Repository documentation: audit, architecture, missing features, deployment
