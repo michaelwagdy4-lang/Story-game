@@ -196,16 +196,21 @@ jobs:
             }
           done
 
-          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          # Use the build-tools this job installed; a newer preinstalled version may
+          # behave differently. Capture the output so a failure shows why.
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           for apk in artifacts/ELIORA-Android.apk artifacts/ELIORA-Admin-Android.apk; do
-            "$APKSIGNER" verify --print-certs "$apk" | grep -E "Signer #1 certificate (DN|SHA-256)" || {
+            if ! certs=$("$APKSIGNER" verify --print-certs "$apk" 2>&1) || ! grep -qE "Signer #1 certificate DN" <<<"$certs"; then
+              echo "$certs"
               echo "::error::$apk is not signed; it cannot be installed"
               exit 1
-            }
-            "$AAPT" dump badging "$apk" | grep -q "versionCode='${VERSION_CODE}' versionName='${APP_VERSION}" || {
+            fi
+            grep -E "Signer #1 certificate (DN|SHA-256)" <<<"$certs"
+            badging=$("$AAPT" dump badging "$apk")
+            if ! grep -q "versionCode='${VERSION_CODE}' versionName='${APP_VERSION}" <<<"$badging"; then
               echo "::error::$apk does not carry version ${APP_VERSION} (${VERSION_CODE})"
               exit 1
-            }
+            fi
           done
 
           (cd artifacts && sha256sum ELIORA-Android.apk ELIORA-Admin-Android.apk | tee SHA256SUMS.txt && ls -l)
