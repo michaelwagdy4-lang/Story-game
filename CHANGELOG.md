@@ -6,6 +6,24 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — achievements
+
+- **Added — seven achievements.**
+  - Personal: first correct card ("أول نور"), three correct in a row
+    ("يد ثابتة"), five correct cards ("مستكشف").
+  - Team: every teammate placed a correct card ("روح الفريق"), a chapter with
+    no wrong card ("فصل بلا أخطاء"), the first team to finish a chapter
+    ("السبّاقون"), and the whole story ("نهاية الرحلة").
+- A newly earned achievement is announced once with a toast and the reveal
+  sound. The results screen shows every achievement, earned or locked.
+- Achievements are calculated on the server from the card claims and the score
+  ledger, never from anything the client sends, so they always match the score
+  and cannot be granted twice. A card returned without a penalty is not counted
+  as a mistake. No migration.
+- **Tests:** unit tests for every achievement and for edge cases (free returns,
+  teammates' cards, other teams, a player without a team); an API test through
+  `game.state`; browser checks of the results-screen gallery.
+
 ### ELIORA — team activity feed
 
 - **Added — a live feed of what the team is doing**, next to the deck. It

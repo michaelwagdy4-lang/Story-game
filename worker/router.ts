@@ -73,6 +73,7 @@ import {
   listScoreLedger,
 } from "./repo";
 import { buildTeamActivity } from "./activity";
+import { buildAchievements } from "./achievements";
 import { buildGridPuzzlePieces, validateStoryForPublishing } from "./validation";
 import { ROLE_CAPABILITIES, can, hasRole } from "./auth";
 import type { Env } from "./env";
@@ -1825,6 +1826,14 @@ export const appRouter = router({
             ledger,
             players: lobby?.players ?? [],
             stages: story.stages,
+          }),
+          achievements: buildAchievements({
+            playerId: player.id,
+            teamId: player.team_id,
+            teamPlayerIds: (lobby?.players ?? []).filter(item => item.teamId === player.team_id).map(item => item.id),
+            claims,
+            ledger,
+            stageCount: story.stages.length,
           }),
         };
       } catch (error) {

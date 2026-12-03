@@ -1352,6 +1352,24 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   );
   await shot(hostLobby, "26-story-ending.png");
 
+  // Achievements: earned on the server from the game's own records.
+  const achievements = await hostLobby.locator('[data-testid="achievements"] li').evaluateAll(nodes =>
+    nodes.map(node => [node.dataset.achievement, node.dataset.earned])
+  );
+  check(achievements.length === 7, "the results screen lists every achievement", JSON.stringify(achievements));
+  check(
+    achievements.some(([id, earned]) => id === "journey-complete" && earned === "true"),
+    "a team that completed the story earns the journey achievement",
+    JSON.stringify(achievements)
+  );
+  check(
+    achievements.some(([, earned]) => earned === "false"),
+    "achievements not earned stay locked",
+    JSON.stringify(achievements)
+  );
+  await hostLobby.locator('[data-testid="achievements"]').scrollIntoViewIfNeeded();
+  await shot(hostLobby, "26-achievements.png");
+
   const results = await hostLobby.evaluate(() => {
     const text = node => (node?.textContent || "").replace(/\s+/g, " ").trim();
     return {

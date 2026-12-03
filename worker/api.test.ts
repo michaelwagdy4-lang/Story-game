@@ -1146,4 +1146,13 @@ describe("team activity feed", () => {
     ]);
     expect(JSON.stringify(state.teamActivity)).not.toContain("Rival");
   });
+
+  it("reports achievements earned from the authoritative records", async () => {
+    const fake = new FakeSupabase(fixtures());
+    Object.assign(fake.tables.card_claims[0], { status: "placed", active_card_key: null, active_team_key: null, resolved_at: "2026-11-30T09:21:00.000Z" });
+    const state = await callerFor(fake).game.state(session);
+    const earned = state.achievements.filter(item => item.earned).map(item => item.id);
+    expect(earned).toEqual(["first-light"]);
+    expect(state.achievements).toHaveLength(7);
+  });
 });

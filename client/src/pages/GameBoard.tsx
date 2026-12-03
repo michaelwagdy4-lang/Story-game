@@ -35,6 +35,7 @@ import { DeckStack, HeldCard, PlacedPile, SoundControl } from "@/components/game
 import { sound } from "@/lib/sound";
 import { StoryEnding, StoryMoments } from "@/components/game/StoryMoments";
 import { TeamActivityFeed } from "@/components/game/TeamActivityFeed";
+import { AchievementGallery, AchievementToasts } from "@/components/game/Achievements";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => window.localStorage.getItem(guestKey) ?? "";
@@ -186,6 +187,7 @@ export default function GameBoard() {
   if (data.room.status === "completed")
     return (
       <div className="game-shell eliora-night">
+        <AchievementToasts scope={`${code}:${playerId}`} items={data.achievements ?? []} />
         <main className="results-shell">
           <div className="game-complete">
             <div className="results-hero-avatar">
@@ -204,6 +206,7 @@ export default function GameBoard() {
             discoveries={data.narrative?.discoveries ?? []}
             finalObjective={data.story.finalObjective ?? null}
           />
+          <AchievementGallery items={data.achievements ?? []} />
           <Leaderboard data={data.leaderboard} teamNames={teamNames} playerId={playerId} final />
           <CategoryResults
             categories={data.categories ?? []}
@@ -270,6 +273,7 @@ export default function GameBoard() {
           </span>
         </div>
       )}
+      <AchievementToasts scope={`${code}:${playerId}`} items={data.achievements ?? []} />
       {!paused && (
         <StoryMoments
           scope={`${code}:${playerId}`}
