@@ -1018,8 +1018,13 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     host.waitForEvent("download"),
     reportDialog.getByTestId("room-report-download").click(),
   ]);
-  const csvPath = path.join(screenshots, download.suggestedFilename());
-  await download.saveAs(csvPath);
+  // Kept next to the screenshots when they are saved; otherwise read from
+  // Playwright's own temporary copy (CI runs without --screenshots).
+  let csvPath = await download.path();
+  if (screenshots) {
+    csvPath = path.join(screenshots, download.suggestedFilename());
+    await download.saveAs(csvPath);
+  }
   const csvBytes = await import("node:fs/promises").then(fs => fs.readFile(csvPath));
   const csvText = csvBytes.toString("utf8");
   check(csvBytes[0] === 0xef && csvBytes[1] === 0xbb && csvBytes[2] === 0xbf, "the CSV starts with a UTF-8 byte-order mark for Excel");
