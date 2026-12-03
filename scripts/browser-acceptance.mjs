@@ -1089,6 +1089,16 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await shot(hostLobby, "23-deck-english.png");
   await hostLobby.getByTestId("language-toggle").tap();
   await hostLobby.waitForFunction(() => document.documentElement.dir === "rtl");
+  // The host console in another tab of the same browser follows both switches.
+  check(
+    await host
+      .getByText("قائد اللعبة", { exact: true })
+      .first()
+      .waitFor({ timeout: 10000 })
+      .then(() => true)
+      .catch(() => false),
+    "a language switched back in one tab repaints the other tabs in that language"
+  );
 
   // A deliberate deal: one request for a double tap, the card lands face down
   // and turns over, and its actions wait until it is face up.
