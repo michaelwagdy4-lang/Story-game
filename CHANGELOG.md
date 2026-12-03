@@ -6,6 +6,15 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — recover from a deploy in an open tab
+
+- **Fixed — "Failed to fetch dynamically imported module"** on the admin
+  screens (Room Studio, Content Studio, Login, Admin Console) when a tab
+  opened before a deploy asks for chunk files the new build replaced. The
+  page now reloads once to fetch the new build; a short marker in session
+  storage prevents a reload loop, so a chunk that is really missing still
+  reaches the error screen. Vite's `vite:preloadError` is handled the same way.
+
 ### ELIORA — the program emblem as the app icon
 
 - **Changed — app and browser icons** now use the program emblem (the golden

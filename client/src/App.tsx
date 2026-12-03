@@ -5,18 +5,20 @@ import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { LanguageProvider } from "./contexts/LanguageContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyWithReload } from "./lib/chunkReload";
 import { ElioraMark } from "./components/brand/ElioraLogo";
 import Home from "./pages/Home";
 import JoinRoom from "./pages/JoinRoom";
 import GameBoard from "./pages/GameBoard";
 
 // Admin-only screens load on demand, so players on phones never download the
-// content studio and room tooling.
-const ContentStudio = lazy(() => import("./pages/ContentStudio"));
-const RoomStudio = lazy(() => import("./pages/RoomStudio"));
-const Login = lazy(() => import("./pages/Login"));
-const AdminConsole = lazy(() => import("./pages/AdminConsole"));
+// content studio and room tooling. A tab left open across a deploy reloads
+// once to fetch the new build instead of failing (see lib/chunkReload).
+const ContentStudio = lazyWithReload(() => import("./pages/ContentStudio"));
+const RoomStudio = lazyWithReload(() => import("./pages/RoomStudio"));
+const Login = lazyWithReload(() => import("./pages/Login"));
+const AdminConsole = lazyWithReload(() => import("./pages/AdminConsole"));
 
 function ScreenLoader() {
   return (
