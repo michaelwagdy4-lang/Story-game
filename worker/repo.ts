@@ -44,6 +44,8 @@ export type RoomRow = {
   /** Added by 20261205120000; absent until that migration is applied. */
   team_assignment_mode?: string | null;
   allow_team_switch?: boolean | null;
+  /** Added by 20261209120000: 'teams' (default) or 'stages'. */
+  play_mode?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -123,6 +125,13 @@ export function normalizeTeamMode(value: string | null | undefined): TeamAssignm
   return (TEAM_ASSIGNMENT_MODES as readonly string[]).includes(value ?? "") ? (value as TeamAssignmentMode) : "auto";
 }
 
+export type PlayMode = "teams" | "stages";
+
+/** 'stages': one group per stage (room_teams.assigned_stage_id). */
+export function normalizePlayMode(value: string | null | undefined): PlayMode {
+  return value === "stages" ? "stages" : "teams";
+}
+
 export function roomDto(row: RoomRow, storyTitle?: string | null) {
   return {
     id: Number(row.id),
@@ -141,6 +150,7 @@ export function roomDto(row: RoomRow, storyTitle?: string | null) {
     requiresPassword: Boolean(row.password_hash),
     teamAssignmentMode: normalizeTeamMode(row.team_assignment_mode),
     allowTeamSwitch: row.allow_team_switch ?? true,
+    playMode: normalizePlayMode(row.play_mode),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(storyTitle ? { storyTitle } : {}),
@@ -690,21 +700,50 @@ export async function getRoomById(db: Db, roomId: number) {
 
 export async function getLobby(db: Db, roomId: number) {
   const room = await unwrap<
-    (RoomRow & { stories: { title: string; cover_image_path: string | null } | null }) | null
-  >(db.from("game_rooms").select("*, stories(title, cover_image_path)").eq("id", roomId).maybeSingle());
+    | (RoomRow & {
+        stories: {
+          title: string;
+          subtitle?: string | null;
+          description?: string | null;
+          cover_image_path: string | null;
+          auto_start?: boolean | null;
+        } | null;
+      })
+    | null
+  >(db.from("game_rooms").select("*, stories(*)").eq("id", roomId).maybeSingle());
   if (!room) return null;
+  const stageMode = normalizePlayMode(room.play_mode) === "stages";
 
-  const [teams, players] = await Promise.all([
+  const [teams, players, stages] = await Promise.all([
     unwrap<TeamRow[]>(db.from("room_teams").select("*").eq("room_id", roomId).order("id")),
     unwrap<PlayerRow[]>(
       db.from("room_players").select("*").eq("room_id", roomId).neq("status", "removed").order("joined_at")
     ),
+    // A stage room's lobby lists the stages the groups play.
+    stageMode
+      ? unwrap<StageRow[]>(db.from("story_stages").select("*").eq("story_id", room.story_id).order("stage_number"))
+      : Promise.resolve([] as StageRow[]),
   ]);
 
   return {
     room: roomDto(room, room.stories?.title ?? null),
     storyTitle: room.stories?.title ?? null,
+    storySubtitle: room.stories?.subtitle ?? null,
+    storyDescription: room.stories?.description ?? null,
     storyCoverUrl: room.stories?.cover_image_path ?? null,
+    autoStart: room.stories?.auto_start === true,
+    stages: stages.map(stage => {
+      const dto = publicStage(stage);
+      return {
+        id: dto.id,
+        stageNumber: dto.stageNumber,
+        title: dto.title,
+        subtitle: dto.subtitle,
+        description: dto.description,
+        imageUrl: dto.imageUrl,
+        blurredImageUrl: dto.blurredImageUrl,
+      };
+    }),
     teams: teams.map(teamDto),
     // isHost lets the host console hide "remove" on its own entry without
     // exposing profile ids in this public payload.
@@ -730,12 +769,13 @@ export type RoomCreateInput = {
   completionBonus: number;
   teamAssignmentMode?: TeamAssignmentMode;
   allowTeamSwitch?: boolean;
+  playMode?: PlayMode;
 };
 
 export async function createRoom(
   db: Db,
   input: RoomCreateInput,
-  teams: { name: string; color: string; maxPlayers: number }[]
+  teams: { name: string; color: string; maxPlayers: number; assignedStageId?: number | null }[]
 ) {
   let room: { id: number };
   try {
@@ -763,6 +803,8 @@ export async function createRoom(
             ? { team_assignment_mode: input.teamAssignmentMode }
             : {}),
           ...(input.allowTeamSwitch === false ? { allow_team_switch: false } : {}),
+          // Likewise 20261209120000: only a stage room writes its mode.
+          ...(input.playMode === "stages" ? { play_mode: "stages" } : {}),
         })
         .select("id")
         .single()
@@ -779,6 +821,7 @@ export async function createRoom(
       color: team.color,
       max_players: team.maxPlayers,
       status: "waiting",
+      ...(team.assignedStageId ? { assigned_stage_id: team.assignedStageId } : {}),
     }))
   );
   if (error) throw error;
@@ -934,13 +977,17 @@ export async function buildLeaderboard(db: Db, roomId: number, sessionId: number
     }
   }
 
+  const stageRoom = lobby.room.playMode === "stages";
   const teams = lobby.teams
+    // A stage nobody chose has no group: it does not rank.
+    .filter(team => !stageRoom || lobby.players.some(player => player.teamId === team.id))
     .map(team => {
       const completedAt = teamCompletion.get(team.id) ?? null;
       return {
         id: team.id,
         name: team.name,
         color: team.color,
+        assignedStageId: team.assignedStageId,
         score: teamPoints.get(team.id) ?? 0,
         completedStages: sessionProgress.filter(p => p.teamId === team.id && p.status === "completed").length,
         totalStages: sessionProgress.filter(p => p.teamId === team.id).length,

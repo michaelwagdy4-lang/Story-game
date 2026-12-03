@@ -79,7 +79,13 @@ type FormState = {
   countdownSeconds: string;
   teamAssignmentMode: TeamMode;
   allowTeamSwitch: boolean;
+  playMode: PlayMode;
 };
+type PlayMode = "teams" | "stages";
+const PLAY_MODES: { value: PlayMode; title: string; hint: string }[] = [
+  { value: "teams", title: "فرق تمر على كل المراحل", hint: "كل فريق يمر على كل المراحل بالترتيب." },
+  { value: "stages", title: "مجموعة لكل مرحلة", hint: "يختار كل لاعب مرحلة؛ لاعبو المرحلة الواحدة مجموعة واحدة." },
+];
 type TeamMode = "auto" | "choose" | "mixed";
 const TEAM_MODES: { value: TeamMode; title: string; hint: string }[] = [
   { value: "auto", title: "توزيع تلقائي", hint: "اللعبة توزّع اللاعبين بالتساوي، وأنت تنقل من تشاء." },
@@ -96,6 +102,7 @@ const initialForm: FormState = {
   countdownSeconds: "3",
   teamAssignmentMode: "auto",
   allowTeamSwitch: true,
+  playMode: "teams",
 };
 
 // Mirrors the server: players can be removed until the room is finished.
@@ -210,7 +217,10 @@ export default function RoomStudio() {
     () => (stories.data ?? []).filter(story => story.status === "published"),
     [stories.data]
   );
-  const capacity = Number(form.teamCount) * Number(form.playersPerTeam);
+  const stageRoom = form.playMode === "stages";
+  const selectedStory = publishedStories.find(story => String(story.id) === form.storyId);
+  const stageCount = selectedStory?.stageCount ?? 0;
+  const capacity = (stageRoom ? stageCount : Number(form.teamCount)) * Number(form.playersPerTeam);
 
   useEffect(() => {
     if (countdown === null) return;
@@ -256,8 +266,9 @@ export default function RoomStudio() {
       correctPoints: 1,
       wrongPenalty: 1,
       completionBonus: 10,
-      teamAssignmentMode: form.teamAssignmentMode,
-      allowTeamSwitch: form.teamAssignmentMode === "choose" ? form.allowTeamSwitch : true,
+      teamAssignmentMode: stageRoom ? "choose" : form.teamAssignmentMode,
+      allowTeamSwitch: stageRoom || form.teamAssignmentMode === "choose" ? form.allowTeamSwitch : true,
+      playMode: form.playMode,
     });
   };
   const joinUrl = selectedCode
@@ -387,9 +398,14 @@ export default function RoomStudio() {
                 </div>
                 <div className="room-team-mode" data-testid="room-team-mode">
                   <Shuffle size={14} />
-                  {tr(TEAM_MODES.find(mode => mode.value === lobby.data.room.teamAssignmentMode)?.title ?? "توزيع تلقائي")}
+                  {lobby.data.room.playMode === "stages"
+                    ? tr("مجموعة لكل مرحلة")
+                    : tr(TEAM_MODES.find(mode => mode.value === lobby.data.room.teamAssignmentMode)?.title ?? "توزيع تلقائي")}
                   {lobby.data.room.teamAssignmentMode === "choose" && !lobby.data.room.allowTeamSwitch
                     ? ` · ${tr("الاختيار نهائي")}`
+                    : ""}
+                  {lobby.data.room.playMode === "stages"
+                    ? ` · ${lobby.data.autoStart ? tr("تبدأ تلقائيًا عند اكتمال المجموعات أو إغلاقها") : tr("تبدأ بإذنك")}`
                     : ""}
                 </div>
                 {lobby.data.players.some(player => player.teamId === null) && (
@@ -718,7 +734,34 @@ export default function RoomStudio() {
                 placeholder={tr("اتركها فارغة للدخول المفتوح")}
               />
             </label>
+            <fieldset className="team-mode-picker" data-testid="play-mode">
+              <legend>{tr("شكل اللعب")}</legend>
+              <div className="team-mode-picker__options" role="radiogroup">
+                {PLAY_MODES.map(mode => (
+                  <label
+                    key={mode.value}
+                    className={`team-mode-option${form.playMode === mode.value ? " is-selected" : ""}`}
+                  >
+                    <input
+                      type="radio"
+                      name="playMode"
+                      value={mode.value}
+                      checked={form.playMode === mode.value}
+                      onChange={() => update("playMode", mode.value)}
+                    />
+                    <strong>{tr(mode.title)}</strong>
+                    <small>{tr(mode.hint)}</small>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <div className="room-form-grid">
+              {stageRoom ? (
+                <div className="room-stage-count" data-testid="stage-group-count">
+                  {tr("عدد المجموعات")}
+                  <strong>{selectedStory ? tr("{n} مرحلة", { n: stageCount }) : tr("اختر القصة")}</strong>
+                </div>
+              ) : (
               <label>
                 {tr("عدد الفرق")}<input
                   type="number"
@@ -728,8 +771,9 @@ export default function RoomStudio() {
                   onChange={event => update("teamCount", event.target.value)}
                 />
               </label>
+              )}
               <label>
-                {tr("لاعبون لكل فريق")}<input
+                {stageRoom ? tr("لاعبون لكل مرحلة") : tr("لاعبون لكل فريق")}<input
                   type="number"
                   min="1"
                   max="20"
@@ -743,6 +787,16 @@ export default function RoomStudio() {
             <div className="room-capacity">
               {tr("السعة الإجمالية:")}<strong>{capacity} {tr("لاعب")}</strong>
             </div>
+            {stageRoom ? (
+              <label className="team-mode-picker__switch">
+                <input
+                  type="checkbox"
+                  checked={form.allowTeamSwitch}
+                  onChange={event => update("allowTeamSwitch", event.target.checked)}
+                />
+                {tr("السماح للاعب بتغيير مرحلته قبل البدء")}
+              </label>
+            ) : (
             <fieldset className="team-mode-picker">
               <legend>{tr("طريقة توزيع الفرق")}</legend>
               <div className="team-mode-picker__options" role="radiogroup">
@@ -774,6 +828,7 @@ export default function RoomStudio() {
                 </label>
               )}
             </fieldset>
+            )}
             <label>
               {tr("وصف مختصر")}<textarea
                 value={form.description}

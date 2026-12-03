@@ -81,8 +81,13 @@ export function PuzzleBoard({
         aria-label={tr("قطع الصورة المكتشفة")}
       >
         <defs>
+          {/* The hidden picture is blurred and grey; found pieces show it in colour. */}
           <filter id={`${clipPrefix}-blur`} x="-5%" y="-5%" width="110%" height="110%">
             <feGaussianBlur stdDeviation={Math.max(8, width / 70)} />
+            <feColorMatrix type="saturate" values="0" />
+          </filter>
+          <filter id={`${clipPrefix}-grey`}>
+            <feColorMatrix type="saturate" values="0" />
           </filter>
           {shapes
             .filter(shape => discoveredIds.has(shape.id))
@@ -101,7 +106,7 @@ export function PuzzleBoard({
             width={width}
             height={height}
             preserveAspectRatio="none"
-            filter={blurredImageUrl ? undefined : `url(#${clipPrefix}-blur)`}
+            filter={blurredImageUrl ? `url(#${clipPrefix}-grey)` : `url(#${clipPrefix}-blur)`}
           />
         )}
         <rect className="puzzle-board__veil" x={0} y={0} width={width} height={height} />

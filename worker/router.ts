@@ -28,6 +28,7 @@ import {
   foundationStats,
   getLobby,
   autoAssignPlayers,
+  normalizePlayMode,
   setPlayerTeam,
   setTeamLocked,
   TEAM_ASSIGNMENT_MODES,
@@ -97,6 +98,44 @@ export type Context = {
   clientIp?: string;
   joinRateLimiter?: JoinRateLimiter;
 };
+
+/**
+ * A stage room whose story starts by itself (stories.auto_start): once every
+ * group is full or closed by the host, and nobody but the host waits without
+ * a stage, the countdown starts as if the host had pressed start. Best effort:
+ * a failure only leaves the start to the host.
+ */
+async function maybeAutoStart(ctx: Context, roomId: number) {
+  try {
+    const lobby = await getLobby(ctx.db, roomId);
+    if (!lobby || lobby.room.playMode !== "stages" || !lobby.autoStart) return false;
+    if (!["open", "lobby"].includes(lobby.room.status)) return false;
+    const seated = (teamId: number) => lobby.players.filter(player => player.teamId === teamId).length;
+    if (!lobby.teams.length || !lobby.players.some(player => player.teamId !== null)) return false;
+    if (lobby.players.some(player => player.teamId === null && !player.isHost)) return false;
+    if (!lobby.teams.every(team => team.locked || seated(team.id) >= team.maxPlayers)) return false;
+
+    const room = await getRoomById(ctx.db, roomId);
+    if (!room) return false;
+    const startedAt = await startRoomCountdown(ctx.env, {
+      roomCode: room.code,
+      hostProfileId: room.host_id,
+      allowUnready: true,
+    });
+    if (startedAt && startedAt.ok === false) return false;
+    if (!startedAt) await updateRoom(ctx.db, roomId, { status: "countdown" });
+    await recordAuditEvent(ctx.db, {
+      actorId: room.host_id,
+      action: "room.auto_started",
+      entityType: "room",
+      entityId: String(roomId),
+    });
+    return true;
+  } catch (error) {
+    console.warn("[rooms] auto start failed", roomId, (error as Error)?.message);
+    return false;
+  }
+}
 
 /** Room code for a player, used to address the realtime channel. */
 async function roomCodeForPlayer(db: Db, playerId: number): Promise<string | null> {
@@ -235,6 +274,8 @@ const storyInput = z.object({
   learningSummary: z.string().trim().max(10000).nullable().optional(),
   storyLanguage: z.string().trim().min(2).max(12).default("ar"),
   coverImageUrl: z.string().trim().max(1024).nullable().optional(),
+  /** A stage room starts by itself once every group is full or closed. */
+  autoStart: z.boolean().optional(),
 });
 
 const stageInput = z.object({
@@ -299,7 +340,16 @@ const roomCreateInput = z.object({
   completionBonus: z.number().int().min(0).max(500).default(10),
   teamAssignmentMode: z.enum(TEAM_ASSIGNMENT_MODES).default("auto"),
   allowTeamSwitch: z.boolean().default(true),
+  /**
+   * 'teams': every team plays every stage. 'stages': one group per stage of
+   * the story; teamCount is then the story's stage count and players choose
+   * their stage in the lobby.
+   */
+  playMode: z.enum(["teams", "stages"]).default("teams"),
 });
+
+/** A stage room has one group per stage; the database allows up to 40. */
+const MAX_STAGE_GROUPS = 40;
 
 const TEAM_COLORS = ["gold", "teal", "blue", "coral", "purple", "green", "orange", "pink", "indigo", "lime", "cyan", "rose"];
 const TEAM_NAMES = [
@@ -765,6 +815,8 @@ export const appRouter = router({
           educational_objective: nullableText(input.educationalObjective),
           story_language: input.storyLanguage,
           cover_image_path: nullableText(input.coverImageUrl),
+          // Written only when set, so a Worker ahead of 20261209120000 still saves.
+          ...(input.autoStart ? { auto_start: true } : {}),
           status: "draft",
           version: 1,
           created_by: ctx.user.id,
@@ -850,6 +902,9 @@ export const appRouter = router({
           }
           if (values.storyLanguage !== undefined) patch.story_language = values.storyLanguage;
           if (values.coverImageUrl !== undefined) patch.cover_image_path = nullableText(values.coverImageUrl);
+          if (values.autoStart !== undefined && values.autoStart !== current.story.autoStart) {
+            patch.auto_start = values.autoStart;
+          }
           addNarrative(patch, {
             mission_brief: [values.missionBrief, current.story.missionBrief],
             final_objective: [values.finalObjective, current.story.finalObjective],
@@ -1231,6 +1286,27 @@ export const appRouter = router({
         if (workspace.story.status !== "published") {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Only published stories can be used for a room" });
         }
+        const stageMode = input.playMode === "stages";
+        const stages = [...workspace.stages].sort((a, b) => a.stageNumber - b.stageNumber);
+        if (stageMode && stages.length === 0) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "The story has no stages" });
+        }
+        if (stageMode && stages.length > MAX_STAGE_GROUPS) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: `A stage room supports up to ${MAX_STAGE_GROUPS} stages` });
+        }
+        const teams = stageMode
+          ? stages.map((stage, index) => ({
+              // Unique within the room even when two stages share a title.
+              name: `${stage.stageNumber}. ${stage.title}`.slice(0, 120),
+              color: TEAM_COLORS[index % TEAM_COLORS.length],
+              maxPlayers: input.playersPerTeam,
+              assignedStageId: stage.id,
+            }))
+          : Array.from({ length: input.teamCount }, (_, index) => ({
+              name: TEAM_NAMES[index],
+              color: TEAM_COLORS[index],
+              maxPlayers: input.playersPerTeam,
+            }));
         const passwordHash = input.password ? await hashRoomPassword(input.password) : null;
         let created: { code: string; value: number };
         try {
@@ -1244,20 +1320,18 @@ export const appRouter = router({
                 storyId: input.storyId,
                 hostId: ctx.user.id,
                 passwordHash,
-                teamCount: input.teamCount,
+                teamCount: teams.length,
                 playersPerTeam: input.playersPerTeam,
                 countdownSeconds: input.countdownSeconds,
                 correctPoints: input.correctPoints,
                 wrongPenalty: input.wrongPenalty,
                 completionBonus: input.completionBonus,
-                teamAssignmentMode: input.teamAssignmentMode,
+                // Each player picks the stage they play.
+                teamAssignmentMode: stageMode ? "choose" : input.teamAssignmentMode,
                 allowTeamSwitch: input.allowTeamSwitch,
+                playMode: input.playMode,
               },
-              Array.from({ length: input.teamCount }, (_, index) => ({
-                name: TEAM_NAMES[index],
-                color: TEAM_COLORS[index],
-                maxPlayers: input.playersPerTeam,
-              }))
+              teams
             )
           );
         } catch (error) {
@@ -1271,7 +1345,7 @@ export const appRouter = router({
           action: "room.created",
           entityType: "room",
           entityId: String(created.value),
-          metadata: { storyId: input.storyId },
+          metadata: { storyId: input.storyId, playMode: input.playMode },
         });
         return { id: created.value, code: created.code };
       } catch (error) {
@@ -1467,7 +1541,14 @@ export const appRouter = router({
                 return false;
               });
             }
-            return { playerId: Number(result.playerId), roomCode: result.roomCode, teamId: result.teamId, avatarSaved };
+            const autoStarted = result.teamId ? await maybeAutoStart(ctx, room.id) : false;
+            return {
+              playerId: Number(result.playerId),
+              roomCode: result.roomCode,
+              teamId: result.teamId,
+              avatarSaved,
+              autoStarted,
+            };
           }
           throw new TRPCError({ code: "CONFLICT", message: "Room credentials changed; please retry joining" });
         } catch (error) {
@@ -1497,7 +1578,8 @@ export const appRouter = router({
               playerId: player.id,
             });
           }
-          return { teamId: result.teamId, changed: result.changed };
+          const autoStarted = result.changed ? await maybeAutoStart(ctx, Number(player.room_id)) : false;
+          return { teamId: result.teamId, changed: result.changed, autoStarted };
         } catch (error) {
           return fail(error);
         }
@@ -1564,7 +1646,8 @@ export const appRouter = router({
             metadata: { teamId: input.teamId },
           });
           await notifyRoom(ctx.env, room.code, { type: "game:update", reason: "player:team" });
-          return result;
+          const autoStarted = input.locked ? await maybeAutoStart(ctx, room.id) : false;
+          return { ...result, autoStarted };
         } catch (error) {
           return fail(error);
         }
@@ -1675,6 +1758,8 @@ export const appRouter = router({
           const startedAt = await startRoomCountdown(ctx.env, {
             roomCode: room.code,
             hostProfileId: room.host_id,
+            // Unready players were reported and the host confirmed (force).
+            allowUnready: input.force,
           });
           if (startedAt && startedAt.ok === false) {
             throw new TRPCError({ code: "CONFLICT", message: startedAt.message });
@@ -1754,8 +1839,12 @@ export const appRouter = router({
         const stageIds = story.stages.map(stage => stage.id);
         // Discoveries and the ending are earned: only chapters this team
         // completed, and the ending once it completed every chapter.
-        const finishedStory =
-          story.stages.length > 0 && story.stages.every(stage => completedStageIds.includes(stage.id));
+        // A stage room: a group plays one stage, and the story ends for all
+        // when the last group finishes (the room is then completed).
+        const stageRoom = normalizePlayMode(room.play_mode) === "stages";
+        const finishedStory = stageRoom
+          ? room.status === "completed"
+          : story.stages.length > 0 && story.stages.every(stage => completedStageIds.includes(stage.id));
         const [claims, pieces, discoveries, leaderboard, lobby, categories, categoryLimits, categoryProgress, acceptedCards, ledger] =
           await Promise.all([
             listSessionClaims(ctx.db, session.id),
@@ -1777,12 +1866,30 @@ export const appRouter = router({
         // One shared deck for the whole story (see sq_draw_card): a card held
         // by any team is out of reach, and a card this team placed is gone
         // from its deck; cards of every stage stay in it.
+        // A stage room: a placed card is gone for every group, and a category
+        // the group's stage has filled leaves its library.
         const placedCardIds = new Set(
-          claims.filter(claim => claim.teamId === player.team_id && claim.status === "placed").map(claim => claim.cardId)
+          claims
+            .filter(claim => (stageRoom || claim.teamId === player.team_id) && claim.status === "placed")
+            .map(claim => claim.cardId)
         );
         const heldCardIds = new Set(claims.filter(claim => claim.status === "claimed").map(claim => claim.cardId));
+        const filledCategoryIds = new Set<number>();
+        if (stageRoom && progress) {
+          const exact = progress.stage?.completionMode !== "maximum";
+          for (const limit of categoryLimits.filter(item => item.stageId === progress.stageId)) {
+            const accepted = categoryProgress.find(item => item.categoryId === limit.categoryId)?.acceptedCount ?? 0;
+            if (accepted >= (exact ? limit.requiredCount : limit.maxCount)) filledCategoryIds.add(limit.categoryId);
+          }
+        }
         const deckCount = progress
-          ? story.cards.filter(card => card.active && !placedCardIds.has(card.id) && !heldCardIds.has(card.id)).length
+          ? story.cards.filter(
+              card =>
+                card.active &&
+                !placedCardIds.has(card.id) &&
+                !heldCardIds.has(card.id) &&
+                !(card.categoryId !== null && filledCategoryIds.has(card.categoryId))
+            ).length
           : 0;
 
         const activeTeamClaims = claims
@@ -1810,6 +1917,7 @@ export const appRouter = router({
             correctPoints: room.correct_points,
             wrongPenalty: room.wrong_penalty,
             completionBonus: room.completion_bonus,
+            playMode: normalizePlayMode(room.play_mode),
           },
           story: story.story,
           stages: story.stages,
@@ -1846,7 +1954,8 @@ export const appRouter = router({
           acceptedCards,
           narrative: {
             completedStageIds,
-            discoveries: completedStageIds
+            // At the end of a stage room every group sees every stage.
+            discoveries: (stageRoom && finishedStory ? stageIds : completedStageIds)
               .map(stageId => story.discoveries.get(stageId))
               .filter(discovery => discovery !== undefined),
             ending: finishedStory ? story.ending : null,
@@ -1864,7 +1973,8 @@ export const appRouter = router({
             teamPlayerIds: (lobby?.players ?? []).filter(item => item.teamId === player.team_id).map(item => item.id),
             claims,
             ledger,
-            stageCount: story.stages.length,
+            // A group of a stage room plays a single stage.
+            stageCount: stageRoom ? Math.min(1, story.stages.length) : story.stages.length,
           }),
         };
       } catch (error) {

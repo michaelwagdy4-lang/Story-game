@@ -36,6 +36,7 @@ import { sound } from "@/lib/sound";
 import { StoryEnding, StoryMoments } from "@/components/game/StoryMoments";
 import { TeamActivityFeed } from "@/components/game/TeamActivityFeed";
 import { AchievementGallery, AchievementToasts } from "@/components/game/Achievements";
+import { StageGallery, StageWinners } from "@/components/game/StageResults";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => window.localStorage.getItem(guestKey) ?? "";
@@ -184,6 +185,12 @@ export default function GameBoard() {
   const puzzlePieces = data.puzzle.pieces ?? [];
   const discoveredPieceIds = new Set(data.puzzle.discoveredPieceIds ?? []);
   const paused = data.room.status === "paused";
+  // A stage room: this group plays one stage and then waits for the others.
+  const stageRoom = data.room.playMode === "stages";
+  const finishedStage =
+    stageRoom && !progress
+      ? data.stages.find(item => (data.narrative?.completedStageIds ?? []).includes(item.id))
+      : undefined;
   if (data.room.status === "completed")
     return (
       <div className="game-shell eliora-night">
@@ -201,6 +208,14 @@ export default function GameBoard() {
             <p>{tr("اكتملت القصة. نتيجتك الفردية")} <strong>{data.player.individualScore}</strong> {tr("نقطة.")}</p>
             <Button className="button-gold" onClick={() => navigate(`/join/${code}`)}>{tr("العودة إلى اللوبي")}</Button>
           </div>
+          {stageRoom && <StageWinners teams={data.leaderboard.teams} players={data.leaderboard.players} />}
+          {stageRoom && (
+            <StageGallery
+              stages={data.stages}
+              discoveries={data.narrative?.discoveries ?? []}
+              teams={data.leaderboard.teams}
+            />
+          )}
           <StoryEnding
             ending={data.narrative?.ending ?? null}
             discoveries={data.narrative?.discoveries ?? []}
@@ -214,6 +229,30 @@ export default function GameBoard() {
             accepted={data.acceptedCards ?? []}
             stages={data.stages}
           />
+        </main>
+      </div>
+    );
+
+  if (finishedStage)
+    return (
+      <div className="game-shell eliora-night">
+        <AchievementToasts scope={`${code}:${playerId}`} items={data.achievements ?? []} />
+        <main className="results-shell">
+          <section className="stage-waiting" data-testid="stage-waiting" aria-live="polite">
+            <span className="studio-kicker">{tr("المرحلة {n}", { n: finishedStage.stageNumber })}</span>
+            <h1>{finishedStage.title}</h1>
+            {finishedStage.imageUrl && (
+              <img className="stage-waiting__art" src={finishedStage.imageUrl} alt={tr("صورة المرحلة {n}: {title}", { n: finishedStage.stageNumber, title: finishedStage.title })} />
+            )}
+            {finishedStage.description && <p>{finishedStage.description}</p>}
+            <strong className="stage-waiting__done">
+              <Sparkles size={18} aria-hidden="true" /> {tr("أكملت مجموعتكم المرحلة! +{points} لكل لاعب.", { points: data.room.completionBonus })}
+            </strong>
+            <span className="stage-waiting__wait">
+              <Loader2 className="animate-spin" size={16} aria-hidden="true" /> {tr("ننتظر انتهاء باقي المجموعات…")}
+            </span>
+          </section>
+          <Leaderboard data={data.leaderboard} teamNames={teamNames} playerId={playerId} />
         </main>
       </div>
     );
@@ -307,6 +346,9 @@ export default function GameBoard() {
             progressPercent={progressPercent}
             seed={stage?.id ?? 1}
           />
+          {stageRoom && stage?.description && (
+            <p className="stage-description" data-testid="stage-description">{stage.description}</p>
+          )}
           <div className={`game-feedback ${feedback ? `game-feedback--${feedback}` : ""}`}>
             {feedback === "correct" ? <><Check size={19} /> {tr("صحيح! ظهرت قطعة جديدة من الصورة.")}</> : feedback === "wrong" ? <><X size={19} /> {wrongAnswerFeedback(data.room.wrongPenalty)}</> : <><CircleHelp size={18} /> {tr("اسحب كارتًا ثم قرر: هل يشرح هذه المرحلة؟")}</>}
           </div>
@@ -443,7 +485,7 @@ function CategoryResults({
 }
 
 type LeaderboardData = {
-  teams: Array<{ rank: number; id: number; name: string; color: string; score: number; completedStages: number; totalStages: number; completionSeconds: number | null; players: number }>;
+  teams: Array<{ rank: number; id: number; name: string; color: string; assignedStageId?: number | null; score: number; completedStages: number; totalStages: number; completionSeconds: number | null; players: number }>;
   players: Array<{ rank: number; id: number; displayName: string; teamId: number | null; score: number; avatarKey?: string | null }>;
   stages: Array<{ stageId: number; stageNumber: number; title: string; correct: number; wrong: number; points: number }>;
   eventCount?: number;

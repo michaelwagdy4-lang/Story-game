@@ -97,6 +97,7 @@ type StoryDraft = {
   learningSummary: string;
   storyLanguage: string;
   coverImageUrl: string;
+  autoStart: boolean;
 };
 
 type StageDraft = {
@@ -147,6 +148,7 @@ const emptyStory: StoryDraft = {
   learningSummary: "",
   storyLanguage: "ar",
   coverImageUrl: "",
+  autoStart: false,
 };
 const emptyStage: StageDraft = {
   stageNumber: "",
@@ -360,7 +362,7 @@ function StoryForm({
 }) {
   const [draft, setDraft] = useState(initial);
   useEffect(() => setDraft(initial), [initial]);
-  const update = (key: keyof StoryDraft, value: string) =>
+  const update = <K extends keyof StoryDraft>(key: K, value: StoryDraft[K]) =>
     setDraft(current => ({ ...current, [key]: value }));
   return (
     <form
@@ -466,6 +468,16 @@ function StoryForm({
           onChange={value => update("coverImageUrl", value)}
           onUpload={onUpload}
         />
+        <Field label={tr("بدء الجولة في غرف المراحل")} wide>
+          <label className="studio-check" data-testid="story-auto-start">
+            <input
+              type="checkbox"
+              checked={draft.autoStart}
+              onChange={event => update("autoStart", event.target.checked)}
+            />
+            {tr("تبدأ تلقائيًا عندما تكتمل كل المراحل أو يغلقها قائد اللعبة (وإلا تبدأ بإذنه)")}
+          </label>
+        </Field>
       </div>
       <div className="studio-form-actions">
         <Button type="submit" className="button-gold" disabled={submitting}>
@@ -1216,6 +1228,7 @@ export default function ContentStudio() {
             learningSummary: story.learningSummary || "",
             storyLanguage: story.storyLanguage,
             coverImageUrl: story.coverImageUrl || "",
+            autoStart: story.autoStart === true,
           }
         : emptyStory,
     [story]

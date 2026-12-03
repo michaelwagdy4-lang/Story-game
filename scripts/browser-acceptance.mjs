@@ -1780,6 +1780,176 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   check(stillLobby[0]?.status === "lobby", "choosing to wait does not start the room", JSON.stringify(stillLobby));
   for (const page of chooserPages) await page.context().close();
 
+  // ---- Stage groups: one group per stage, started by itself ---------------
+  log("stage groups: a room where every group plays one stage");
+  await sql(
+    `update public.stories set auto_start = true, description = $2 where id = $1`,
+    [Number(storyValue), "قصة بناء السور في اثنين وخمسين يومًا."]
+  );
+  await sql(`update public.story_stages set description = 'وصف المرحلة ' || stage_number where story_id = $1`, [
+    Number(storyValue),
+  ]);
+  await host.goto(url("/workspace/rooms"), { waitUntil: "domcontentloaded" });
+  await host.getByRole("button", { name: /غرفة جديدة/ }).click();
+  await host.getByLabel("اسم الغرفة").fill("مجموعات المراحل");
+  await host.getByLabel("القصة").selectOption(storyValue);
+  await host.locator(".team-mode-option", { hasText: "مجموعة لكل مرحلة" }).click();
+  await host.getByTestId("stage-group-count").waitFor({ timeout: 10000 });
+  check(
+    /2/.test((await host.getByTestId("stage-group-count").textContent()) ?? ""),
+    "the room form shows one group per stage of the chosen story",
+    (await host.getByTestId("stage-group-count").textContent()) ?? ""
+  );
+  await host.getByLabel("لاعبون لكل مرحلة").fill("1");
+  await auditResponsive(host, "room creation form with stage groups");
+  await shot(host, "29-stage-room-form.png");
+  await host.getByRole("button", { name: /إنشاء الغرفة/ }).click();
+  const stageCode = await waitFor(
+    async () => {
+      const text = await host.locator(".room-share strong").first().textContent().catch(() => null);
+      return text && ![code, pickCode].includes(text.trim()) ? text.trim() : null;
+    },
+    { label: "the stage room code" }
+  );
+  const stageGroups = await sql(
+    `select r.play_mode, r.team_assignment_mode, t.id, t.max_players, s.stage_number
+       from public.game_rooms r
+       join public.room_teams t on t.room_id = r.id
+       join public.story_stages s on s.id = t.assigned_stage_id
+      where r.code = $1
+      order by s.stage_number`,
+    [stageCode]
+  );
+  check(
+    stageGroups.length === 2 &&
+      stageGroups.every(row => row.play_mode === "stages" && row.team_assignment_mode === "choose" && row.max_players === 1) &&
+      stageGroups.map(row => row.stage_number).join(",") === "1,2",
+    "the room holds one group per stage, in story order",
+    JSON.stringify(stageGroups)
+  );
+  const groupFor = number => Number(stageGroups.find(row => Number(row.stage_number) === number)?.id);
+
+  const stagePages = [];
+  for (const [name, stageNumber] of [["Gate Builder", 2], ["Wall Builder", 1]]) {
+    const context = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
+    const page = await context.newPage();
+    page.on("pageerror", error => errors.push(`${name}: ${error.message}`));
+    await page.goto(url(`/join/${stageCode}`), { waitUntil: "domcontentloaded" });
+    await page.getByTestId("join-program-logo").waitFor({ timeout: 30000 });
+    if (!stagePages.length) {
+      check(
+        (await page.getByTestId("join-program-logo").evaluate(image => image.complete && image.naturalWidth > 0)) &&
+          /اثنين وخمسين/.test((await page.getByTestId("join-story-summary").textContent()) ?? ""),
+        "the room board shows the program logo and the story summary"
+      );
+      await auditResponsive(page, "stage room board before joining");
+      await shot(page, "29-stage-room-board.png");
+    }
+    await page.getByPlaceholder("اكتب اسمك هنا").fill(name);
+    await page.getByRole("button", { name: /اختر مرحلتك/ }).click();
+    await page.getByTestId("join-stage-2").waitFor({ timeout: 30000 });
+    if (!stagePages.length) {
+      check(
+        /البوابات/.test((await page.getByTestId("join-stage-2").textContent()) ?? "") &&
+          /وصف المرحلة 2/.test((await page.getByTestId("join-stage-2").textContent()) ?? ""),
+        "each stage card shows its number, title and description"
+      );
+      await auditResponsive(page, "stage picker");
+      await shot(page, "29-stage-picker.png");
+    }
+    stagePages.push({ page, stageNumber });
+  }
+  check(
+    (await sql(`select status from public.game_rooms where code = $1`, [stageCode]))[0]?.status === "lobby",
+    "the stage room waits while a stage is still open"
+  );
+  for (const { page, stageNumber } of stagePages) {
+    await page.getByTestId(`join-team-pick-${groupFor(stageNumber)}`).click();
+  }
+  // The story starts by itself once every group is full.
+  for (const { page } of stagePages) {
+    await page.waitForURL(/\/play\//, { timeout: 60000 });
+  }
+  check(true, "the round starts by itself once every stage group is full");
+  const groupProgress = await sql(
+    `select s.stage_number, p.status
+       from public.team_stage_progress p
+       join public.story_stages s on s.id = p.stage_id
+       join public.game_sessions g on g.id = p.session_id
+       join public.game_rooms r on r.id = g.room_id
+      where r.code = $1
+      order by s.stage_number`,
+    [stageCode]
+  );
+  check(
+    groupProgress.map(row => `${row.stage_number}:${row.status}`).join(",") === "1:playing,2:playing",
+    "each group plays its own stage only",
+    JSON.stringify(groupProgress)
+  );
+
+  const gate = stagePages.find(item => item.stageNumber === 2).page;
+  await dismissStoryMoments(gate);
+  await gate.getByTestId("stage-description").waitFor({ timeout: 20000 });
+  check(
+    /البوابات/.test((await gate.locator(".game-heading h1").textContent()) ?? "") &&
+      /وصف المرحلة 2/.test((await gate.getByTestId("stage-description").textContent()) ?? ""),
+    "the stage page shows the title above the picture and the description below it"
+  );
+  await shot(gate, "29-stage-board.png");
+  const fitsGate = async claim => {
+    const rows = await sql(
+      `select c.stage_id = p.stage_id and not c.is_distractor as fits
+         from public.card_claims cc
+         join public.cards c on c.id = cc.card_id
+         join public.team_stage_progress p
+           on p.session_id = cc.session_id and p.team_id = cc.team_id and p.status = 'playing'
+         join public.game_sessions s on s.id = cc.session_id
+         join public.game_rooms r on r.id = s.room_id
+        where r.code = $1 and cc.status = 'claimed' and c.title = $2
+        limit 1`,
+      [stageCode, claim.title]
+    );
+    return rows[0]?.fits === true;
+  };
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    if (await gate.getByTestId("stage-waiting").isVisible().catch(() => false)) break;
+    const drawn = await drawCard(gate);
+    if (await fitsGate(drawn.claim)) await placeCard(gate);
+    else await returnCard(gate);
+  }
+  await gate.getByTestId("stage-waiting").waitFor({ timeout: 20000 });
+  check(true, "a group that completes its stage waits for the others, its picture clear");
+  await auditResponsive(gate, "stage group waiting");
+  await shot(gate, "29-stage-waiting.png");
+  const finishBonus = await sql(
+    `select l.points_delta, l.player_id
+       from public.score_ledger l join public.game_rooms r on r.id = l.room_id
+      where r.code = $1 and l.event_type = 'finish_bonus'`,
+    [stageCode]
+  );
+  check(
+    finishBonus.length === 1 && finishBonus[0].points_delta === 1 && finishBonus[0].player_id === null,
+    "the first group to finish earns a point per group still playing",
+    JSON.stringify(finishBonus)
+  );
+
+  // The host ends the session: everyone sees every stage, the winners and the ranking.
+  await host.locator(".room-list-item", { hasText: stageCode }).click();
+  await host.getByRole("button", { name: "إنهاء الجلسة" }).click();
+  await host.getByRole("alertdialog").getByRole("button", { name: "إنهاء الجلسة" }).click();
+  await gate.getByTestId("stage-gallery").waitFor({ timeout: 30000 });
+  const galleryItems = await gate.locator(".stage-gallery li").count();
+  const winningTeam = (await gate.getByTestId("winning-team").first().textContent()) ?? "";
+  const winningPlayer = (await gate.getByTestId("winning-player").first().textContent()) ?? "";
+  check(
+    galleryItems === 2 && /البوابات/.test(winningTeam) && /Gate Builder/.test(winningPlayer),
+    "the results show every stage's picture in order and announce the winning group and player",
+    `${galleryItems} · ${winningTeam} · ${winningPlayer}`
+  );
+  await auditResponsive(gate, "stage room results");
+  await shot(gate, "29-stage-results.png");
+  for (const { page } of stagePages) await page.context().close();
+
   if (errors.length) {
     log(`page errors: ${errors.join(" | ")}`);
     failures.push(...errors.map(error => `page error — ${error}`));

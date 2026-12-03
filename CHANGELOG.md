@@ -6,6 +6,35 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — stage groups: one group per stage
+
+- **Added — a "one group per stage" room** (شكل اللعب ← مجموعة لكل مرحلة). The
+  room gets one group per stage of the story, in story order; each player
+  picks the stage they play in the lobby until it is full or the host closes
+  it. Classic team rooms are unchanged.
+- **Added — a room board for stage rooms**: the program logo, the story
+  summary, and a card per stage (number, title, description, its picture
+  blurred and grey).
+- **Added — per-story start setting** (`stories.auto_start`). When on, a stage
+  room starts by itself once every group is full or closed; otherwise the
+  host starts it.
+- **Changed — the library in a stage room**: a card placed on its stage leaves
+  the library for everyone; a wrong card costs a point and goes back; a
+  category the group's stage has filled leaves that group's library. The
+  available count follows the same rules.
+- **Added — finish order bonus**: a group that completes its stage earns one
+  point per group still playing (`finish_bonus` ledger rows, team level).
+  Every player of the group still earns the stage bonus (+10).
+- **Added — waiting and results**: a finished group sees its stage picture
+  clear and waits; at the end every player sees each stage's picture, title
+  and explanation in order, the winning group and the winning player.
+- **Changed — the hidden picture is grey** under the blur; found pieces show in
+  colour.
+- Migration `20261209120000_stage_groups.sql` (additive): `game_rooms.play_mode`
+  (default `teams`), `stories.auto_start` (default false), enum value
+  `finish_bonus`, `team_count` range 1–40, new `sq_draw_card` and
+  `sq_activate_room` (unchanged for team rooms), finish-order trigger.
+
 ### ELIORA — one shared deck for the whole story
 
 - **Changed — the deck holds every card of the story, from every stage**, in

@@ -191,6 +191,8 @@ export type StoryRow = {
   final_objective?: string | null;
   conclusion_text?: string | null;
   learning_summary?: string | null;
+  /** Added by 20261209120000. */
+  auto_start?: boolean | null;
   story_language: string;
   cover_image_path: string | null;
   status: string;
@@ -223,6 +225,7 @@ export function adminStory(row: StoryRow) {
     educationalObjective: row.educational_objective ?? null,
     conclusionText: row.conclusion_text ?? null,
     learningSummary: row.learning_summary ?? null,
+    autoStart: row.auto_start === true,
     createdBy: row.created_by,
     createdAt: row.created_at ?? new Date(0).toISOString(),
     updatedAt: row.updated_at ?? new Date(0).toISOString(),
