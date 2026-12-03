@@ -6,11 +6,14 @@ import { httpBatchLink, TRPCClientError } from "@trpc/client";
 import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
+import { installStaleChunkRecovery } from "./lib/chunkReload";
 import { startLogin } from "./const";
 import "./index.css";
 import "./styles/eliora.css";
 import "./styles/desktop.css";
 import "./styles/cards.css";
+
+installStaleChunkRecovery();
 
 const queryClient = new QueryClient();
 
