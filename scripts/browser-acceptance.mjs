@@ -494,13 +494,14 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await shot(host, "20-room-form.png");
 
   // ---- Players: host joins the lobby, two guests join and ready up ---------
-  const joinRoom = async (page, displayName) => {
+  const joinRoom = async (page, displayName, beforeJoin) => {
     await page.goto(url(`/join/${code}`), { waitUntil: "domcontentloaded" });
     if (displayName === "Host Captain") {
       await auditResponsive(page, "room join form");
       await shot(page, "19-join-form.png");
     }
     await page.getByPlaceholder("اكتب اسمك هنا").fill(displayName);
+    if (beforeJoin) await beforeJoin(page);
     const joinResponse = page.waitForResponse(
       response => response.url().includes("/api/trpc/rooms.join") && response.ok(),
       { timeout: 30000 }
@@ -620,8 +621,36 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
 
   log("players: guest one joins");
   const guestOne = await openPage(browser, "guest-one", errors);
-  await joinRoom(guestOne, "Teal Player");
+  await joinRoom(guestOne, "Teal Player", async page => {
+    // Choose a crown on the join screen's character editor.
+    await page.getByRole("tab", { name: "الشعر والقبعة" }).click();
+    await page.getByRole("radio", { name: "الشعر والقبعة — خيار 6" }).click();
+  });
   await shot(guestOne, "22-guest-lobby.png");
+  const joinedAvatar = await waitFor(
+    async () => {
+      const rows = await sql("select avatar_key from public.room_players where display_name = $1 order by id desc limit 1", ["Teal Player"]);
+      return rows[0]?.avatar_key ?? null;
+    },
+    { label: "the avatar chosen on the join screen", timeout: 15000 }
+  );
+  check(/^v1\.\d{3}5\d{2}$/.test(joinedAvatar), "the avatar chosen on the join screen is stored (crown headwear)", joinedAvatar);
+
+  log("players: guest one changes their character in the lobby");
+  await guestOne.getByRole("button", { name: /تغيير الشخصية/ }).click();
+  await guestOne.getByRole("tab", { name: "إضافات" }).click();
+  await guestOne.getByRole("radio", { name: "إضافات — خيار 3" }).click();
+  await shot(guestOne, "22-avatar-dialog.png");
+  await guestOne.getByRole("button", { name: /حفظ الشخصية/ }).click();
+  const changedAvatar = await waitFor(
+    async () => {
+      const rows = await sql("select avatar_key from public.room_players where display_name = $1 order by id desc limit 1", ["Teal Player"]);
+      const key = rows[0]?.avatar_key ?? null;
+      return key && key !== joinedAvatar ? key : null;
+    },
+    { label: "the avatar changed in the lobby", timeout: 15000 }
+  );
+  check(/^v1\.\d{3}5\d2$/.test(changedAvatar), "changing the character in the lobby keeps the crown and adds glasses", changedAvatar);
 
   log("players: guest two joins");
   const guestTwo = await openPage(browser, "guest-two", errors);
