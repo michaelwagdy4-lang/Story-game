@@ -27,6 +27,19 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   the last super administrator can never be demoted, even by two concurrent
   requests. The Worker also checks this, so the console is safe before the
   migration is applied.
+### ELIORA — player avatar choice
+
+- **Added — choose your character.** The join screen has a character editor
+  (hair and hat, hair colour, skin tone, eyes, extras, background, plus a
+  random button). Players can change their character from the lobby. The
+  chosen avatar shows in the lobby, the game HUD, the podium and rankings.
+- **Server-side validation.** Avatars are stored as a short key
+  (`room_players.avatar_key`), validated against the trait tables by the
+  Worker and by a database check constraint. Only the player's own session can
+  change it (`rooms.setAvatar`). Players have no direct column grant.
+- **Migration** `20261203120000_room_player_avatar.sql` (additive, nullable
+  column). Until it is applied, joins keep working with the default avatar and
+  changing the character reports that it is not available yet.
 
 ### ELIORA overhaul — Phase 1 (audit and urgent fixes)
 

@@ -1,64 +1,50 @@
 import { useId } from "react";
+import {
+  AVATAR_BACKDROP,
+  AVATAR_EXTRAS,
+  AVATAR_EYES,
+  AVATAR_HAIR,
+  AVATAR_HEADWEAR,
+  AVATAR_SKIN,
+  avatarFromSeed,
+  decodeAvatar,
+  type AvatarLook,
+} from "@shared/avatar";
 
 /**
  * ELIORA player avatars: small original cartoon characters drawn in SVG.
  *
- * The look is derived deterministically from a seed (the player's id or name),
- * so every screen and every device shows the same character for the same
- * player without storing anything. Purely presentational.
+ * A player's chosen avatar is stored as a short key (see shared/avatar.ts).
+ * Without one, the look is derived deterministically from a seed (the
+ * player's id), so every screen shows the same character for that player.
  */
 
-const SKIN = ["#f8d5b8", "#eebd94", "#d69a6c", "#a96c43", "#7a4a2a"];
-const HAIR = ["#2b1d14", "#5b3416", "#c9772d", "#f2c14e", "#7c5cff", "#e8558a"];
-const BACKDROP = [
-  ["#3b2a8f", "#7c5cff"],
-  ["#0f5f73", "#2fd3c8"],
-  ["#7a2e57", "#ff7aa8"],
-  ["#7a4a12", "#ffc94d"],
-  ["#1f3f8f", "#4fa3ff"],
-  ["#3e6b1f", "#8be36a"],
-];
-const HEADWEAR = ["short", "puffs", "spiky", "cap", "beanie", "crown", "bob", "explorer"] as const;
-const EYES = ["round", "happy", "wink"] as const;
-const EXTRAS = ["none", "cheeks", "glasses", "star", "none", "cheeks"] as const;
-
-export type AvatarLook = {
+export type ResolvedLook = {
   skin: string;
   hair: string;
-  backdrop: [string, string];
-  headwear: (typeof HEADWEAR)[number];
-  eyes: (typeof EYES)[number];
-  extra: (typeof EXTRAS)[number];
+  backdrop: readonly [string, string];
+  headwear: (typeof AVATAR_HEADWEAR)[number];
+  eyes: (typeof AVATAR_EYES)[number];
+  extra: (typeof AVATAR_EXTRAS)[number];
 };
 
-function hash(seed: string | number) {
-  const text = String(seed);
-  let value = 2166136261;
-  for (let index = 0; index < text.length; index += 1) {
-    value ^= text.charCodeAt(index);
-    value = Math.imul(value, 16777619);
-  }
-  return value >>> 0;
-}
-
-export function avatarLook(seed: string | number): AvatarLook {
-  let value = hash(seed);
-  const pick = <T,>(items: readonly T[]) => {
-    const item = items[value % items.length];
-    value = (Math.floor(value / items.length) ^ hash(value)) >>> 0;
-    return item;
-  };
+export function resolveLook(look: AvatarLook): ResolvedLook {
   return {
-    skin: pick(SKIN),
-    hair: pick(HAIR),
-    backdrop: pick(BACKDROP) as [string, string],
-    headwear: pick(HEADWEAR),
-    eyes: pick(EYES),
-    extra: pick(EXTRAS),
+    skin: AVATAR_SKIN[look.skin],
+    hair: AVATAR_HAIR[look.hair],
+    backdrop: AVATAR_BACKDROP[look.backdrop],
+    headwear: AVATAR_HEADWEAR[look.headwear],
+    eyes: AVATAR_EYES[look.eyes],
+    extra: AVATAR_EXTRAS[look.extra],
   };
 }
 
-function Headwear({ look }: { look: AvatarLook }) {
+/** The look to draw: the player's chosen avatar when valid, otherwise one derived from the seed. */
+export function avatarLook(seed: string | number, avatarKey?: string | null): ResolvedLook {
+  return resolveLook(decodeAvatar(avatarKey) ?? avatarFromSeed(seed));
+}
+
+function Headwear({ look }: { look: ResolvedLook }) {
   const hair = look.hair;
   switch (look.headwear) {
     case "puffs":
@@ -111,7 +97,7 @@ function Headwear({ look }: { look: AvatarLook }) {
   }
 }
 
-function Eyes({ look }: { look: AvatarLook }) {
+function Eyes({ look }: { look: ResolvedLook }) {
   const ink = "#1b1433";
   if (look.eyes === "happy")
     return (
@@ -140,12 +126,15 @@ function Eyes({ look }: { look: AvatarLook }) {
 
 export function PlayerAvatar({
   seed,
+  avatarKey,
   size = 44,
   ring,
   label,
   className = "",
 }: {
   seed: string | number;
+  /** The player's chosen avatar key, when they picked one. */
+  avatarKey?: string | null;
   size?: number;
   /** Ring colour, usually the player's team colour. */
   ring?: string;
@@ -153,7 +142,7 @@ export function PlayerAvatar({
   label?: string;
   className?: string;
 }) {
-  const look = avatarLook(seed);
+  const look = avatarLook(seed, avatarKey);
   const gradientId = `avatar-bg-${useId().replace(/:/g, "")}`;
   return (
     <span

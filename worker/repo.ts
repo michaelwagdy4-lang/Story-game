@@ -66,6 +66,8 @@ export type PlayerRow = {
   individual_score: number;
   joined_at: string;
   last_seen_at: string;
+  /** Added by 20261203120000; absent until that migration is applied. */
+  avatar_key?: string | null;
 };
 
 export type SessionRow = {
@@ -152,6 +154,7 @@ export function playerDto(row: PlayerRow) {
     displayName: row.display_name,
     status: row.status,
     individualScore: row.individual_score,
+    avatarKey: row.avatar_key ?? null,
   };
 }
 
@@ -734,6 +737,21 @@ export async function getPlayer(db: Db, playerId: number) {
   return unwrap<PlayerRow | null>(db.from("room_players").select("*").eq("id", playerId).maybeSingle());
 }
 
+/**
+ * Stores a player's chosen avatar. Returns false (instead of throwing) when the
+ * database does not have the avatar_key column yet, so a Worker deployed ahead
+ * of migration 20261203120000 keeps joins working.
+ */
+export async function savePlayerAvatar(db: Db, playerId: number, avatarKey: string): Promise<boolean> {
+  const { error } = await db.from("room_players").update({ avatar_key: avatarKey }).eq("id", playerId).select("id");
+  if (!error) return true;
+  const { code, message } = error as { code?: string; message?: string };
+  const missingColumn =
+    code === "PGRST204" || code === "42703" || (code !== "23514" && /avatar_key.*(column|schema cache)|column.*avatar_key/i.test(message ?? ""));
+  if (missingColumn) return false;
+  throw toDbError(error);
+}
+
 export async function updatePlayer(db: Db, playerId: number, patch: Record<string, unknown>) {
   await unwrap(db.from("room_players").update(patch).eq("id", playerId).select("id"));
 }
@@ -876,6 +894,7 @@ export async function buildLeaderboard(db: Db, roomId: number, sessionId: number
       id: player.id,
       displayName: player.displayName,
       teamId: player.teamId,
+      avatarKey: player.avatarKey,
       score: playerPoints.get(player.id) ?? 0,
     }))
     .sort((a, b) => b.score - a.score || a.id - b.id)

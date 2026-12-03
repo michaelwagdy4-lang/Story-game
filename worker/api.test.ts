@@ -242,7 +242,7 @@ describe("rooms.join password migration", () => {
 
     const result = await callerFor(fake).rooms.join({ ...joinInput, password: "old-room-password" });
     const upgradedHash = String(fake.tables.game_rooms[0].password_hash);
-    expect(result).toEqual({ playerId: 8, roomCode: "ABC123", teamId: 1 });
+    expect(result).toEqual({ playerId: 8, roomCode: "ABC123", teamId: 1, avatarSaved: false });
     expect(upgradedHash).toMatch(/^pbkdf2-sha256\$v1\$/);
     expect(await verifyRoomPassword("old-room-password", upgradedHash)).toEqual({ valid: true, needsUpgrade: false });
     expect(JSON.stringify(result)).not.toContain(upgradedHash);
@@ -547,5 +547,78 @@ describe("administration: audit log, users and roles", () => {
     const matrix = await as(new FakeSupabase(adminFixtures()), ADMIN_ID, "super_admin").admin.capabilities();
     expect(matrix).toContainEqual({ id: "manageUsers", roles: ["super_admin"] });
     expect(matrix).toContainEqual({ id: "manageContent", roles: ["content_admin", "super_admin"] });
+  });
+});
+
+describe("player avatar choice", () => {
+  const session = { playerId: 5, guestSession: GUEST_TOKEN };
+
+  it("stores a valid avatar for the player's own session and returns it in lobby and state", async () => {
+    const fake = new FakeSupabase(fixtures());
+    await expect(callerFor(fake).rooms.setAvatar({ ...session, avatarKey: "v1.214021" })).resolves.toMatchObject({
+      success: true,
+    });
+    expect(fake.tables.room_players.find(row => row.id === 5)?.avatar_key).toBe("v1.214021");
+    const lobby = await callerFor(fake).rooms.getLobby({ code: "ABC123" });
+    expect(lobby.players[0].avatarKey).toBe("v1.214021");
+    const state = await callerFor(fake).game.state({ code: "ABC123", ...session });
+    expect(state.player.avatarKey).toBe("v1.214021");
+    expect(state.leaderboard.players[0].avatarKey).toBe("v1.214021");
+  });
+
+  it("rejects unknown or malformed avatar keys before touching the database", async () => {
+    const fake = new FakeSupabase(fixtures());
+    for (const avatarKey of ["v1.999999", "javascript:alert(1)", "v2.000000", ""]) {
+      await expect(callerFor(fake).rooms.setAvatar({ ...session, avatarKey })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(fake.tables.room_players.find(row => row.id === 5)?.avatar_key).toBeUndefined();
+  });
+
+  it("refuses another player's session", async () => {
+    const fake = new FakeSupabase(fixtures());
+    await expect(
+      callerFor(fake).rooms.setAvatar({ playerId: 5, guestSession: "another-session-token-0000", avatarKey: "v1.000000" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("joins with a chosen avatar", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.rpcHandlers.sq_join_room = () => ({ playerId: 5, roomCode: "ABC123", teamId: 1, rejoined: true });
+    const result = await callerFor(fake).rooms.join({
+      code: "ABC123",
+      guestSession: GUEST_TOKEN,
+      displayName: "Player",
+      avatarKey: "v1.453723",
+    });
+    expect(result.avatarSaved).toBe(true);
+    expect(fake.tables.room_players.find(row => row.id === 5)?.avatar_key).toBe("v1.453723");
+  });
+
+  it("keeps joins working when the avatar column is not migrated yet", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.rpcHandlers.sq_join_room = () => ({ playerId: 5, roomCode: "ABC123", teamId: 1, rejoined: true });
+    const from = fake.from.bind(fake);
+    const missingColumn = { message: "Could not find the 'avatar_key' column of 'room_players' in the schema cache", code: "PGRST204" };
+    fake.from = ((table: string) => {
+      const builder = from(table);
+      if (table !== "room_players") return builder;
+      const update = builder.update.bind(builder);
+      builder.update = ((patch: Record<string, unknown>) =>
+        "avatar_key" in patch
+          ? { eq: () => ({ select: async () => ({ data: null, error: missingColumn }) }) }
+          : update(patch)) as never;
+      return builder;
+    }) as never;
+
+    const result = await callerFor(fake).rooms.join({
+      code: "ABC123",
+      guestSession: GUEST_TOKEN,
+      displayName: "Player",
+      avatarKey: "v1.453723",
+    });
+    expect(result).toMatchObject({ playerId: 5, avatarSaved: false });
+    await expect(callerFor(fake).rooms.setAvatar({ ...session, avatarKey: "v1.000000" })).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+    });
   });
 });

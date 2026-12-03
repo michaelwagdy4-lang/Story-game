@@ -8,6 +8,7 @@ import {
   Check,
   Crown,
   DoorOpen,
+  Palette,
   Loader2,
   LockKeyhole,
   Play,
@@ -27,6 +28,9 @@ import { teamSwatch } from "@/lib/teamColors";
 import { ElioraLogo } from "@/components/brand/ElioraLogo";
 import { JoinCodeForm } from "@/components/JoinCodeForm";
 import { PlayerAvatar } from "@/components/game/PlayerAvatar";
+import { AvatarPicker, initialAvatar, rememberAvatar } from "@/components/game/AvatarPicker";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { decodeAvatar, encodeAvatar, type AvatarLook } from "@shared/avatar";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => {
@@ -69,15 +73,38 @@ export default function JoinRoom() {
   const [password, setPassword] = useState("");
   const [playerId, setPlayerId] = useState<number | null>(null);
   const [selectedTeam, setSelectedTeam] = useState<number | undefined>();
+  const [avatar, setAvatar] = useState<AvatarLook>(initialAvatar);
+  const [avatarDialogOpen, setAvatarDialogOpen] = useState(false);
+  const [avatarDraft, setAvatarDraft] = useState<AvatarLook>(avatar);
+  // The key this device saved, shown until the public lobby reflects it.
+  const [myAvatarKey, setMyAvatarKey] = useState<string | null>(null);
   const navigatedRef = useRef(false);
 
   const join = trpc.rooms.join.useMutation({
-    onSuccess: result => {
+    onSuccess: (result, variables) => {
       setPlayerId(result.playerId);
       setSelectedTeam(result.teamId ?? undefined);
+      if (result.avatarSaved && variables.avatarKey) setMyAvatarKey(variables.avatarKey);
+      void lobby.refetch();
       toast.success(tr("انضممت إلى اللوبي"));
     },
     onError: error => toast.error(error.message),
+  });
+  const saveAvatar = trpc.rooms.setAvatar.useMutation({
+    onSuccess: result => {
+      setMyAvatarKey(result.avatarKey);
+      setAvatar(avatarDraft);
+      rememberAvatar(avatarDraft);
+      setAvatarDialogOpen(false);
+      void lobby.refetch();
+      toast.success(tr("تم حفظ شخصيتك"));
+    },
+    onError: error =>
+      toast.error(
+        error.data?.code === "PRECONDITION_FAILED"
+          ? tr("تغيير الشخصية غير متاح حاليًا. حاول لاحقًا.")
+          : error.message
+      ),
   });
   const ready = trpc.rooms.ready.useMutation({
     onSuccess: () => void lobby.refetch(),
@@ -118,6 +145,12 @@ export default function JoinRoom() {
   }, [channel.presence, lobby.data?.players]);
 
   const me = presence.find(item => item.id === playerId);
+  // Chosen avatars come from the public lobby, which refreshes every 2.5 s.
+  const avatarKeys = useMemo(() => {
+    const keys = new Map((lobby.data?.players ?? []).map(player => [player.id, player.avatarKey]));
+    if (playerId && myAvatarKey) keys.set(playerId, myAvatarKey);
+    return keys;
+  }, [lobby.data?.players, myAvatarKey, playerId]);
   const team = lobby.data?.teams.find(
     item => item.id === (me?.teamId ?? selectedTeam)
   );
@@ -143,11 +176,13 @@ export default function JoinRoom() {
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
+    rememberAvatar(avatar);
     join.mutate({
       code,
       displayName: name,
       password: password || undefined,
       guestSession: getGuestSession(),
+      avatarKey: encodeAvatar(avatar),
     });
   };
 
@@ -220,6 +255,10 @@ export default function JoinRoom() {
                 />
               </label>
             )}
+            <fieldset className="join-form__avatar">
+              <legend>{tr("اختر شخصيتك")}</legend>
+              <AvatarPicker value={avatar} onChange={setAvatar} />
+            </fieldset>
             <Button className="button-gold" type="submit" disabled={join.isPending}>
               {join.isPending ? <Loader2 className="animate-spin" size={17} /> : <DoorOpen size={17} />} {tr("دخول اللوبي")}</Button>
           </form>
@@ -284,8 +323,18 @@ export default function JoinRoom() {
         <section className="join-lobby__hero">
           {me && (
             <div className="join-lobby__avatar">
-              <PlayerAvatar seed={me.id} size={92} ring={teamSwatch(team?.color)} />
+              <PlayerAvatar seed={me.id} avatarKey={avatarKeys.get(me.id)} size={92} ring={teamSwatch(team?.color)} />
               {me.isHost && <Crown className="join-lobby__crown" size={22} aria-hidden="true" />}
+              <Button
+                variant="outline"
+                className="join-lobby__avatar-edit"
+                onClick={() => {
+                  setAvatarDraft(decodeAvatar(avatarKeys.get(me.id)) ?? avatar);
+                  setAvatarDialogOpen(true);
+                }}
+              >
+                <Palette size={15} aria-hidden="true" /> {tr("تغيير الشخصية")}
+              </Button>
             </div>
           )}
           <div className="join-lobby__welcome">
@@ -374,7 +423,7 @@ export default function JoinRoom() {
                         }
                         style={{ opacity: playerItem.connected ? 1 : 0.55 }}
                       >
-                        <PlayerAvatar seed={playerItem.id} size={30} ring={teamSwatch(item.color)} />
+                        <PlayerAvatar seed={playerItem.id} avatarKey={avatarKeys.get(playerItem.id)} size={30} ring={teamSwatch(item.color)} />
                         {playerItem.connected ? <Wifi size={12} /> : <WifiOff size={12} />}
                         {playerItem.displayName}
                         {playerItem.isHost ? <Crown size={12} /> : null}
@@ -390,6 +439,31 @@ export default function JoinRoom() {
           </div>
         </section>
       </main>
+
+      <Dialog open={avatarDialogOpen} onOpenChange={setAvatarDialogOpen}>
+        <DialogContent className="eliora-night avatar-dialog">
+          <DialogHeader>
+            <DialogTitle>{tr("تغيير الشخصية")}</DialogTitle>
+            <DialogDescription>{tr("يراها كل اللاعبين في اللوبي وأثناء اللعب.")}</DialogDescription>
+          </DialogHeader>
+          <AvatarPicker value={avatarDraft} onChange={setAvatarDraft} />
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAvatarDialogOpen(false)}>
+              {tr("إلغاء")}
+            </Button>
+            <Button
+              className="button-gold"
+              disabled={saveAvatar.isPending || !playerId}
+              onClick={() =>
+                playerId &&
+                saveAvatar.mutate({ playerId, guestSession: getGuestSession(), avatarKey: encodeAvatar(avatarDraft) })
+              }
+            >
+              {saveAvatar.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} {tr("حفظ الشخصية")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
