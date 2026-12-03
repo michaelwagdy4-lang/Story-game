@@ -1340,21 +1340,48 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     [pickCode]
   );
   const [firstTeam, secondTeam] = pickTeams.map(row => Number(row.id));
+  // The race is run against the server, not the UI: clicking both buttons can
+  // let the first choice reach the second screen first (its button is then
+  // disabled), which tests the UI rather than the lock. Each page sends its
+  // own player's request with its own guest session, released together.
+  const chooserIds = await sql(
+    "select p.id, p.display_name from public.room_players p join public.game_rooms r on r.id = p.room_id where r.code = $1",
+    [pickCode]
+  );
+  const idFor = name => Number(chooserIds.find(row => row.display_name === name)?.id);
   const raceResults = await Promise.all(
-    chooserPages.map(async page => {
-      const response = page.waitForResponse(r => r.url().includes("/api/trpc/rooms.chooseTeam"), { timeout: 30000 });
-      await page.getByTestId(`join-team-pick-${firstTeam}`).click();
-      return (await response).status();
-    })
+    chooserPages.map((page, index) =>
+      page.evaluate(
+        async ({ playerId, teamId, guestKey }) => {
+          const guestSession = window.localStorage.getItem(guestKey);
+          const response = await fetch("/api/trpc/rooms.chooseTeam?batch=1", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ 0: { json: { playerId, guestSession, teamId } } }),
+          });
+          return response.status;
+        },
+        {
+          playerId: idFor(index === 0 ? "Chooser One" : "Chooser Two"),
+          teamId: firstTeam,
+          guestKey: "storyquest-guest-session",
+        }
+      )
+    )
   );
   check(
-    raceResults.filter(status => status === 200).length === 1,
-    "two players racing for the last seat: exactly one gets it",
+    raceResults.filter(status => status === 200).length === 1 && raceResults.includes(409),
+    "two players racing for the last seat: exactly one gets it, the other is refused (409)",
     raceResults.join(", ")
   );
   const loser = chooserPages[raceResults.findIndex(status => status !== 200)];
   const winner = chooserPages[raceResults.findIndex(status => status === 200)];
   if (loser) {
+    await waitFor(
+      async () => ((await loser.getByTestId(`join-team-pick-${firstTeam}`).isDisabled()) ? true : null),
+      { label: "the full team's button is disabled for the other player" }
+    );
+    check(true, "the other player sees the taken team as full");
     await loser.getByTestId(`join-team-pick-${secondTeam}`).click();
   }
   const seatedRows = await waitFor(

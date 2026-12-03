@@ -799,3 +799,10 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
   margin: 0;
   accent-color: #d6a64a;
 }
+.team-mode-picker__switch {
+  min-height: 44px;
+}
+.team-mode-picker__switch input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+}
