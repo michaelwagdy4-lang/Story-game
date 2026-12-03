@@ -101,3 +101,23 @@ describe("StoryQuest Android release pipeline", () => {
     expect(workflow).toContain("secrets.ANDROID_KEYSTORE_BASE64");
   });
 });
+
+describe("ELIORA Android launcher icon", () => {
+  const res = resolve(ROOT, "android/app/src/main/res");
+
+  it.each(["ic_launcher.xml", "ic_launcher_round.xml"])("%s is an adaptive icon with gradient, foreground and themed layers", async file => {
+    const xml = await readFile(resolve(res, "mipmap-anydpi-v26", file), "utf8");
+    expect(xml).toContain('android:drawable="@drawable/ic_launcher_background_gradient"');
+    expect(xml).toContain('android:drawable="@mipmap/ic_launcher_foreground"');
+    expect(xml).toContain('<monochrome android:drawable="@mipmap/ic_launcher_monochrome"/>');
+  });
+
+  it("ships every density of the foreground and monochrome layers", async () => {
+    for (const density of ["mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"]) {
+      for (const layer of ["ic_launcher_foreground.png", "ic_launcher_monochrome.png"]) {
+        const png = await readFile(resolve(res, `mipmap-${density}`, layer));
+        expect(png.subarray(1, 4).toString("ascii")).toBe("PNG");
+      }
+    }
+  });
+});

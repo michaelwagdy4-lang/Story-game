@@ -6,6 +6,24 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA overhaul — Phase 1 (audit and urgent fixes)
+
+- **Fixed — Android image upload.** Picking a stage/story image on Android could
+  fail with “The requested file could not be read…” (`NotReadableError`). The
+  file is now read immediately on selection with one retry. Files without a MIME
+  type are accepted by extension. Failures show a bilingual message instead of
+  the raw browser text.
+- **Fixed — Content Studio mobile header.** The language, theme and
+  back-to-workspace controls had no styles and wrapped into three lines. They are
+  now 44 px controls on one row, verified down to 360 px.
+- **Fixed — dead sidebar items.** “Help center — Not available” is removed.
+  “Roles & permissions” links to the role panel.
+- **Changed — Android launcher icon.** Larger mark inside the adaptive safe zone,
+  a violet gradient background, and a monochrome layer for Android 13+ themed
+  icons (`scripts/render-android-icons.mjs`).
+- **Added — `docs/ELIORA_PRODUCT_AUDIT.md`.** Capabilities vs. the overhaul brief,
+  with a prioritized backlog.
+
 ### ELIORA rebrand and production recovery
 
 - **Fixed — Worker deploy rejected.** The Workers API now rejects the Pages

@@ -32,6 +32,7 @@ import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
 import { tr, uiLanguage } from "@/lib/uiText";
 import { ElioraMark } from "@/components/brand/ElioraLogo";
+import { bytesToBase64, ImageReadError, readImageFile, type ReadImage } from "@/lib/imageFile";
 
 const statusLabels: Record<string, string> = {
   draft: "مسودة",
@@ -192,8 +193,10 @@ function ThemeControls() {
       >
         {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
       </button>
-      <Link href="/workspace" className="studio-back">
-        <ArrowRight size={15} /> {tr("المساحة الرئيسية")}</Link>
+      <Link href="/workspace" className="studio-back" aria-label={tr("المساحة الرئيسية")}>
+        <ArrowRight size={15} aria-hidden="true" />
+        <span className="studio-back__label">{tr("المساحة الرئيسية")}</span>
+      </Link>
     </div>
   );
 }
@@ -262,6 +265,14 @@ function TextArea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
   );
 }
 
+function imageReadMessage(error: unknown) {
+  if (error instanceof ImageReadError) {
+    if (error.kind === "unsupported") return tr("اختر صورة بصيغة JPG أو PNG أو WebP أو GIF.");
+    if (error.kind === "too-large") return tr("حجم الصورة أكبر من 10 ميجابايت. اختر صورة أصغر.");
+  }
+  return tr("تعذر قراءة الصورة من الجهاز. إذا كانت محفوظة في السحابة (مثل صور Google)، نزّلها إلى الجهاز أولًا أو اختر صورة أخرى ثم حاول مرة أخرى.");
+}
+
 function ImageUploadField({
   label,
   value,
@@ -271,7 +282,7 @@ function ImageUploadField({
   label: string;
   value: string;
   onChange: (value: string) => void;
-  onUpload: (file: File) => Promise<string>;
+  onUpload: (image: ReadImage) => Promise<string>;
 }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -285,23 +296,27 @@ function ImageUploadField({
           accept="image/jpeg,image/png,image/webp,image/gif"
           className="studio-upload-field__input"
           onChange={async event => {
-            const file = event.target.files?.[0];
+            const input = event.target;
+            const file = input.files?.[0];
             if (!file) return;
             setError("");
-            const supportedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-            if (!supportedTypes.includes(file.type) || file.size > 10 * 1024 * 1024) {
-              setError(tr("اختر ملف صورة صالحًا لا يتجاوز 10 ميجابايت."));
-              event.target.value = "";
+            let image: ReadImage;
+            try {
+              // Read the bytes before any state update: Android can revoke access to a picked file.
+              image = await readImageFile(file);
+            } catch (readError) {
+              setError(imageReadMessage(readError));
+              input.value = "";
               return;
             }
             setUploading(true);
             try {
-              onChange(await onUpload(file));
+              onChange(await onUpload(image));
             } catch (uploadError) {
-              setError(uploadError instanceof Error ? uploadError.message : tr("تعذر رفع الصورة."));
+              setError(uploadError instanceof Error && uploadError.message ? uploadError.message : tr("تعذر رفع الصورة."));
             } finally {
               setUploading(false);
-              event.target.value = "";
+              input.value = "";
             }
           }}
         />
@@ -330,7 +345,7 @@ function StoryForm({
   submitting: boolean;
   onCancel?: () => void;
   isNew: boolean;
-  onUpload: (file: File) => Promise<string>;
+  onUpload: (image: ReadImage) => Promise<string>;
 }) {
   const [draft, setDraft] = useState(initial);
   useEffect(() => setDraft(initial), [initial]);
@@ -440,7 +455,7 @@ function StageForm({
   submitting: boolean;
   onCancel: () => void;
   isNew: boolean;
-  onUpload: (file: File) => Promise<string>;
+  onUpload: (image: ReadImage) => Promise<string>;
   categories: readonly CardCategory[];
   initialLimits: LimitDraft;
   initialMode: CompletionMode;
@@ -1056,17 +1071,11 @@ export default function ContentStudio() {
     onError: error => toast.error(error.message),
   });
   const uploadImageMutation = trpc.content.uploadImage.useMutation();
-  const uploadImage = async (file: File) => {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let binary = "";
-    const chunkSize = 0x8000;
-    for (let index = 0; index < bytes.length; index += chunkSize) {
-      binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
-    }
+  const uploadImage = async (image: ReadImage) => {
     const result = await uploadImageMutation.mutateAsync({
-      fileName: file.name,
-      contentType: file.type as "image/jpeg" | "image/png" | "image/webp" | "image/gif",
-      dataBase64: btoa(binary),
+      fileName: image.fileName,
+      contentType: image.contentType,
+      dataBase64: bytesToBase64(image.bytes),
     });
     return result.url;
   };
