@@ -364,16 +364,15 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
             </span>
           )}
           <div className="workspace-nav__label">{t("nav.system")}</div>
-          <span className="workspace-nav__item workspace-nav__item--muted">
+          <a
+            className="workspace-nav__item"
+            href="#roles"
+            onClick={() => setSidebarOpen(false)}
+          >
             <ShieldCheck size={18} />
             <span>{t("nav.roles")}</span>
-            <small>{t("nav.core")}</small>
-          </span>
-          <span className="workspace-nav__item workspace-nav__item--muted">
-            <CircleHelp size={18} />
-            <span>{t("nav.help")}</span>
-            <small>{t("nav.unavailable")}</small>
-          </span>
+            <Chevron size={15} />
+          </a>
         </nav>
         <div className="workspace-sidebar__bottom">
           <div className="sidebar-user">
@@ -478,7 +477,7 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
         </section>
 
         <section className="workspace-columns">
-          <div className="workspace-panel workspace-panel--role">
+          <div className="workspace-panel workspace-panel--role" id="roles">
             <div className="panel-heading">
               <div>
                 <span className="section-kicker">{tr("هويتك في الرحلة")}</span>

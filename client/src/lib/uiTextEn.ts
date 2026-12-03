@@ -556,4 +556,8 @@ export const UI_TEXT_EN: Record<string, string> = {
   "هذا الطريق لا يقود إلى أي رحلة": "This path doesn't lead to any journey",
   "ربما تغيّر الرابط أو انتهت الغرفة. ارجع للبداية أو ادخل برمز غرفة جديد.":
     "The link may have changed or the room has ended. Go back to the start or join with a new room code.",
+  "اختر صورة بصيغة JPG أو PNG أو WebP أو GIF.": "Choose a JPG, PNG, WebP or GIF image.",
+  "حجم الصورة أكبر من 10 ميجابايت. اختر صورة أصغر.": "The image is larger than 10 MB. Choose a smaller image.",
+  "تعذر قراءة الصورة من الجهاز. إذا كانت محفوظة في السحابة (مثل صور Google)، نزّلها إلى الجهاز أولًا أو اختر صورة أخرى ثم حاول مرة أخرى.":
+    "The image could not be read from the device. If it is stored in the cloud (such as Google Photos), download it to the device first or choose another image, then try again.",
 };
