@@ -80,4 +80,16 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Full two-team browser game acceptance
-        run: pnpm browser:accept
+        shell: bash
+        run: |
+          if pnpm browser:accept > /tmp/acceptance.log 2>&1; then
+            tail -5 /tmp/acceptance.log
+            exit 0
+          fi
+          cat /tmp/acceptance.log
+          # Surface the tail as annotations so the reason is readable without the
+          # (very large) raw job log.
+          tail -6 /tmp/acceptance.log | while IFS= read -r line; do
+            echo "::error title=browser acceptance::$line"
+          done
+          exit 1
