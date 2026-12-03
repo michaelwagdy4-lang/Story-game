@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 /**
- * The packaged apps are shells around the deployed StoryQuest application.
+ * The packaged apps are shells around the deployed ELIORA application.
  *
  * Loading the production origin (instead of the bundled asset origin) keeps the
  * packaged app byte-for-byte identical to the verified web release: same-origin
@@ -17,7 +17,7 @@ const PRODUCTION_APP_URL = "https://story-game-ck6.pages.dev";
 
 const config: CapacitorConfig = {
   appId: "com.storyquest.educationalpuzzle",
-  appName: "StoryQuest",
+  appName: "ELIORA",
   webDir: "dist/public",
   bundledWebRuntime: false,
   server: {

@@ -31,15 +31,15 @@ android {
         player {
             dimension "variant"
             applicationId "com.storyquest.educationalpuzzle"
-            resValue "string", "app_name", "StoryQuest"
-            resValue "string", "title_activity_main", "StoryQuest"
+            resValue "string", "app_name", "ELIORA"
+            resValue "string", "title_activity_main", "ELIORA"
             versionNameSuffix ""
         }
         admin {
             dimension "variant"
             applicationId "com.storyquest.educationalpuzzle.admin"
-            resValue "string", "app_name", "StoryQuest Admin"
-            resValue "string", "title_activity_main", "StoryQuest Admin"
+            resValue "string", "app_name", "ELIORA Admin"
+            resValue "string", "title_activity_main", "ELIORA Admin"
             versionNameSuffix "-admin"
         }
     }

@@ -1,4 +1,3 @@
-import { startLogin } from "@/const";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useTheme } from "@/contexts/ThemeContext";
@@ -7,17 +6,21 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   BookOpenCheck,
   Check,
   ChevronLeft,
+  ChevronRight,
   CircleHelp,
   Compass,
   DoorOpen,
   FileStack,
+  Gamepad2,
   KeyRound,
   Layers3,
   LayoutDashboard,
+  Lightbulb,
   LogOut,
   Menu,
   Moon,
@@ -30,6 +33,8 @@ import {
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { tr } from "@/lib/uiText";
+import { ElioraLogo, ElioraMark } from "@/components/brand/ElioraLogo";
+import { JoinCodeForm } from "@/components/JoinCodeForm";
 
 const roleInfo: Record<
   string,
@@ -62,22 +67,7 @@ const roleInfo: Record<
 };
 
 function BrandMark({ compact = false }: { compact?: boolean }) {
-  return (
-    <div
-      className={compact ? "brand-mark brand-mark--compact" : "brand-mark"}
-      aria-label="StoryQuest"
-    >
-      <span className="brand-mark__icon">
-        <Compass size={compact ? 18 : 22} strokeWidth={2.1} />
-      </span>
-      {!compact && (
-        <span className="brand-mark__text">
-          <strong>Story</strong>
-          <span>Quest</span>
-        </span>
-      )}
-    </div>
-  );
+  return <ElioraLogo size={compact ? 32 : 38} compact={compact} />;
 }
 
 function StatusDot({
@@ -126,92 +116,109 @@ function ThemeDirectionControls() {
   );
 }
 
+function LanguageToggle() {
+  const { language, toggleLanguage } = useLanguage();
+  return (
+    <button
+      className="control-button"
+      type="button"
+      onClick={toggleLanguage}
+      aria-label={language === "ar" ? "Switch to English layout" : tr("التبديل إلى العربية")}
+      title={language === "ar" ? "English" : tr("العربية")}
+      lang={language === "ar" ? "en" : "ar"}
+    >
+      {language === "ar" ? "EN" : tr("ع")}
+    </button>
+  );
+}
+
+const PREVIEW_CARDS = [
+  { tone: "violet", icon: Compass, label: "اكتشف", body: "كل كارت يحمل معلومة تنتظرك." },
+  { tone: "gold", icon: Lightbulb, label: "تعلّم", body: "اربط المعنى بالمرحلة الصحيحة." },
+  { tone: "cyan", icon: Gamepad2, label: "العب", body: "اكشف الصورة كاملة مع فريقك." },
+] as const;
+
 function LoginLanding() {
   return (
-    <main className="landing-page">
-      <div className="landing-glow landing-glow--one" />
-      <div className="landing-glow landing-glow--two" />
-      <header className="landing-header">
+    <main className="eliora-landing eliora-night">
+      <div className="eliora-sky" aria-hidden="true">
+        <span className="eliora-sky__beam eliora-sky__beam--one" />
+        <span className="eliora-sky__beam eliora-sky__beam--two" />
+        <span className="eliora-sky__beam eliora-sky__beam--three" />
+        <span className="eliora-sky__orb eliora-sky__orb--violet" />
+        <span className="eliora-sky__orb eliora-sky__orb--gold" />
+        <span className="eliora-sky__stars" />
+      </div>
+
+      <header className="eliora-landing__header">
         <BrandMark />
-        <div className="landing-header__right">
-          <ThemeDirectionControls />
-          <span className="landing-header__label">{tr("منصة ورش التعليم الكنسي")}</span>
+        <div className="eliora-landing__header-actions">
+          <LanguageToggle />
+          <Link href="/login" className="eliora-link-chip">
+            <ShieldCheck size={15} aria-hidden="true" /> {tr("دخول المشرفين")}
+          </Link>
         </div>
       </header>
 
-      <section className="landing-hero">
-        <div className="landing-hero__copy">
-          <div className="eyebrow">
-            <Sparkles size={15} /> {tr("تعلّم بالاكتشاف، وافهم بالربط")}</div>
-          <h1>
-            {tr("كل قصة تبدأ")}<br />
-            <em>{tr("بقطعة واحدة.")}</em>
+      <section className="eliora-hero">
+        <div className="eliora-hero__copy">
+          <span className="eliora-kicker">
+            <Sparkles size={15} aria-hidden="true" /> {tr("رحلة النور والمعرفة")}
+          </span>
+          <h1 className="eliora-hero__title">
+            <span className="eliora-hero__latin" lang="en">ELIORA</span>
+            <span className="eliora-hero__arabic" lang="ar">إليورا</span>
           </h1>
-          <p className="landing-hero__lead">
-            {tr("StoryQuest يحوّل ورشة التعليم إلى رحلة جماعية: يكتشف اللاعبون المعلومة، يربطون الكروت، ويكشفون الصورة الكاملة مع فريقهم.")}</p>
-          <div className="landing-hero__actions">
-            <Button
-              className="button-gold button-large"
-              onClick={() => startLogin()}
-            >
-              {tr("دخول المشرفين والقادة")}<ArrowLeft size={18} />
-            </Button>
-            <span className="landing-hero__note">
-              <ShieldCheck size={16} /> {tr("دخول آمن")}</span>
+          <p className="eliora-hero__tagline">{tr("اكتشف. تعلّم. العب.")}</p>
+          <p className="eliora-hero__lead">
+            {tr("لعبة جماعية يكتشف فيها فريقك المعرفة كارتًا بعد كارت، ويكشف الصورة المخفية قطعة بعد قطعة. ادخل برمز الغرفة واسمك فقط.")}
+          </p>
+          <div className="eliora-join-panel">
+            <h2>{tr("انضم إلى لعبة الآن")}</h2>
+            <JoinCodeForm />
           </div>
         </div>
-        <div className="landing-hero__visual" aria-label={tr("رحلة اكتشاف تفاعلية")}>
-          <div className="story-orbit story-orbit--outer" />
-          <div className="story-orbit story-orbit--inner" />
-          <div className="quest-card quest-card--main">
-            <div className="quest-card__top">
-              <span>{tr("الرحلة 01")}</span>
-              <span className="quest-card__dot" />
+
+        <div className="eliora-hero__visual" aria-hidden="true">
+          <div className="eliora-hero__halo" />
+          {PREVIEW_CARDS.map((card, index) => (
+            <div key={card.label} className={`eliora-play-card eliora-play-card--${card.tone} eliora-play-card--${index + 1}`}>
+              <span className="eliora-play-card__corner">{index + 1}</span>
+              <span className="eliora-play-card__icon">
+                <card.icon size={34} strokeWidth={1.7} />
+              </span>
+              <strong>{tr(card.label)}</strong>
+              <small>{tr(card.body)}</small>
+              <span className="eliora-play-card__corner eliora-play-card__corner--end">{index + 1}</span>
             </div>
-            <div className="quest-card__image">
-              <Layers3 size={38} strokeWidth={1.4} />
-              <span>
-                {tr("الصورة الكاملة")}<br />
-                {tr("تنتظر اكتشافك")}</span>
-            </div>
-            <div className="quest-card__bottom">
-              <span>{tr("5 مراحل")}</span>
-              <span>{tr("24 كارت")}</span>
-              <span>{tr("∞ معنى")}</span>
-            </div>
-          </div>
-          <div className="floating-token floating-token--one">
-            <BookOpenCheck size={19} />
-          </div>
-          <div className="floating-token floating-token--two">
-            <Users size={18} />
-          </div>
-          <div className="floating-token floating-token--three">
-            <Check size={18} />
-          </div>
+          ))}
         </div>
       </section>
 
-      <section className="landing-principles">
-        <div>
-          <span>01</span>
-          <strong>{tr("اكتشف")}</strong>
-          <p>{tr("المعلومة تظهر عندما تبحث عنها.")}</p>
-        </div>
-        <div>
-          <span>02</span>
-          <strong>{tr("اربط")}</strong>
-          <p>{tr("كل كارت يقربك من الصورة.")}</p>
-        </div>
-        <div>
-          <span>03</span>
-          <strong>{tr("تشارك")}</strong>
-          <p>{tr("الفهم يصبح أقوى مع الفريق.")}</p>
-        </div>
+      <section className="eliora-steps" aria-label={tr("كيف تلعب")}>
+        <h2>{tr("كيف تلعب")}</h2>
+        <ol>
+          <li>
+            <span className="eliora-steps__icon"><KeyRound size={22} aria-hidden="true" /></span>
+            <strong>{tr("خذ رمز الغرفة")}</strong>
+            <p>{tr("قائد اللعبة يشارك الرمز أو رمز QR.")}</p>
+          </li>
+          <li>
+            <span className="eliora-steps__icon"><Users size={22} aria-hidden="true" /></span>
+            <strong>{tr("اكتب اسمك وانضم لفريقك")}</strong>
+            <p>{tr("بدون تسجيل وبدون بريد إلكتروني.")}</p>
+          </li>
+          <li>
+            <span className="eliora-steps__icon"><Layers3 size={22} aria-hidden="true" /></span>
+            <strong>{tr("اسحب الكروت واكشف الصورة")}</strong>
+            <p>{tr("كل إجابة صحيحة تضيء قطعة جديدة وتمنح فريقك نقاطًا.")}</p>
+          </li>
+        </ol>
       </section>
-      <footer className="landing-footer">
-        <span>StoryQuest / foundation v1</span>
-        <span>{tr("صُممت لورش الأحد، دراسات الكتاب، وخدمة الشباب")}</span>
+
+      <footer className="eliora-landing__footer">
+        <span>ELIORA · {tr("رحلة النور والمعرفة")}</span>
+        <span lang="en" dir="ltr">Discover. Learn. Play.</span>
       </footer>
     </main>
   );
@@ -251,7 +258,11 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
     enabled: Boolean(user),
   });
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const { language, t } = useLanguage();
+  const { language, direction, t } = useLanguage();
+  // Arrows point "forward" in reading order: left in Arabic, right in English.
+  const Forward = direction === "rtl" ? ArrowLeft : ArrowRight;
+  const Back = direction === "rtl" ? ArrowRight : ArrowLeft;
+  const Chevron = direction === "rtl" ? ChevronLeft : ChevronRight;
   const role = bootstrap.data?.user.role ?? "player";
 
   // Switching language must never leave the drawer open (it would then cover
@@ -295,7 +306,7 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
             onClick={() => setSidebarOpen(false)}
             aria-label={t("menu.close")}
           >
-            <ArrowLeft size={19} />
+            <Back size={19} />
           </button>
         </div>
         <div className="workspace-sidebar__brand">
@@ -310,14 +321,14 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
           >
             <LayoutDashboard size={18} />
             <span>{t("nav.overview")}</span>
-            <ChevronLeft size={15} />
+            <Chevron size={15} />
           </a>
           <div className="workspace-nav__label">{t("nav.journey")}</div>
           {bootstrap.data.permissions.canManageContent ? (
             <Link className="workspace-nav__item" href="/workspace/content">
               <BookOpenCheck size={18} />
               <span>{t("nav.stories")}</span>
-              <ChevronLeft size={15} />
+              <Chevron size={15} />
             </Link>
           ) : (
             <span className="workspace-nav__item workspace-nav__item--muted">
@@ -343,7 +354,7 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
             <Link className="workspace-nav__item" href="/workspace/rooms">
               <RadioTower size={18} />
               <span>{t("nav.rooms")}</span>
-              <ChevronLeft size={15} />
+              <Chevron size={15} />
             </Link>
           ) : (
             <span className="workspace-nav__item workspace-nav__item--muted">
@@ -404,7 +415,7 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
         <section className="workspace-intro">
           <div>
             <span className="eyebrow eyebrow--dark">
-              <Compass size={15} /> {tr("المرحلة الخامسة")}</span>
+              <Compass size={15} /> {tr("لوحة قيادة إليورا")}</span>
             <h2>
               {tr("ندير الرحلة من الفكرة إلى")}<br />
               <em>{tr("النتيجة الكاملة.")}</em>
@@ -412,11 +423,8 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
             <p>
               {tr("من هنا تتابع القصص والمراحل والكروت، تفتح غرف اللعب، وتراجع ترتيب الفرق ونتائج الرحلات في مكان واحد.")}</p>
           </div>
-          <div className="intro-stamp">
-            <span className="intro-stamp__line" />
-            <span>CONTROL CENTER</span>
-            <strong>05</strong>
-            <small>READY TO LEAD</small>
+          <div className="intro-stamp" aria-hidden="true">
+            <ElioraMark size={96} />
           </div>
         </section>
 
@@ -477,7 +485,7 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
                 <h2>{language === "ar" ? info.label : info.labelEn}</h2>
               </div>
               <Badge className={`role-badge role-badge--${info.color}`}>
-                {info.labelEn}
+                <ShieldCheck size={12} aria-hidden="true" /> {tr("صلاحية مفعّلة")}
               </Badge>
             </div>
             <p className="panel-lead">{tr(info.description)}</p>
@@ -486,7 +494,7 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
                 <span className="permission-icon permission-icon--yes">
                   <Check size={15} />
                 </span>
-                <span>{tr("الوصول إلى مساحة StoryQuest الخاصة بك")}</span>
+                <span>{tr("الوصول إلى مساحتك في إليورا")}</span>
               </div>
               {bootstrap.data.permissions.canManageContent && (
                 <div>
@@ -531,37 +539,30 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
               </div>
               <Sparkles size={21} className="panel-sparkle" />
             </div>
-            <div className="journey-line">
+            <div className="journey-line journey-line--four">
               <div className="journey-step journey-step--complete">
                 <span>01</span>
-                <div>
-                  <strong>{tr("الأساس")}</strong>
-                  <small>{tr("مكتمل")}</small>
-                </div>
-              </div>
-              <div className="journey-step">
-                <span>02</span>
                 <div>
                   <strong>{tr("القصص")}</strong>
                   <small>{tr("المراحل والكروت")}</small>
                 </div>
               </div>
               <div className="journey-step">
-                <span>03</span>
+                <span>02</span>
                 <div>
                   <strong>{tr("الغرف")}</strong>
                   <small>{tr("QR والفرق واللوبي")}</small>
                 </div>
               </div>
               <div className="journey-step">
-                <span>04</span>
+                <span>03</span>
                 <div>
                   <strong>{tr("اللعب")}</strong>
                   <small>{tr("كشف الصورة والنقاط")}</small>
                 </div>
               </div>
               <div className="journey-step journey-step--active">
-                <span>05</span>
+                <span>04</span>
                 <div>
                   <strong>{tr("النتائج")}</strong>
                   <small>{tr("المتصدرون والإحصائيات")}</small>
@@ -576,6 +577,15 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
           </div>
         </section>
 
+        {!bootstrap.data.permissions.canManageContent && !bootstrap.data.permissions.canManageRooms && (
+          <section className="workspace-panel workspace-join">
+            <div>
+              <span className="section-kicker">{tr("العب الآن")}</span>
+              <h2>{tr("انضم إلى لعبة الآن")}</h2>
+            </div>
+            <JoinCodeForm compact />
+          </section>
+        )}
         {bootstrap.data.permissions.canManageContent && (
           <section className="next-step-banner">
             <div className="next-step-banner__icon">
@@ -588,12 +598,12 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
                 {tr("أنشئ القصة، رتّب مراحلها، واربط الكروت التعليمية بأجزاء الصورة.")}</p>
             </div>
             <Link href="/workspace/content" className="next-step-banner__link">
-              <ArrowLeft className="next-step-banner__arrow" size={22} />
+              <Forward className="next-step-banner__arrow" size={22} />
             </Link>
           </section>
         )}
         <footer className="workspace-footer">
-          <span>StoryQuest / Control Center 05</span>
+          <span>ELIORA · {tr("لوحة الإدارة")}</span>
           <span>
             {tr("آخر دخول:")}{" "}
             {user?.lastSignedIn
@@ -614,7 +624,7 @@ export default function Home() {
   const auth = useAuth();
   if (auth.loading)
     return (
-      <div className="loading-screen">
+      <div className="loading-screen eliora-night">
         <div className="loading-spinner" />
         <span>{tr("نفتح باب الرحلة…")}</span>
       </div>

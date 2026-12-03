@@ -1,0 +1,407 @@
+/* ==========================================================================
+   ELIORA design system — "A Journey of Light & Knowledge"
+   --------------------------------------------------------------------------
+   Loaded after index.css. It (1) re-tints the existing tokens so every screen
+   inherits the ELIORA palette, (2) defines the always-dark "night" scope used
+   by player-facing screens (landing, lobby, board, results, errors), and
+   (3) styles the new brand components. Layout rules in index.css are kept;
+   this file changes colour, depth, type and motion only, so RTL/LTR behaviour
+   stays identical.
+   ========================================================================== */
+
+/* ---- Brand palette ------------------------------------------------------- */
+:root {
+  --eliora-night-0: #07051a;
+  --eliora-night-1: #0d0a26;
+  --eliora-night-2: #161137;
+  --eliora-night-3: #211a4d;
+  --eliora-violet: #7c5cff;
+  --eliora-violet-soft: #a58bff;
+  --eliora-light: #ffc94d; /* the "light" of ELIORA */
+  --eliora-light-soft: #ffe39a;
+  --eliora-dawn: #ff9f43;
+  --eliora-cyan: #4fd8ff;
+  --eliora-mint: #2ad4a4;
+  --eliora-rose: #ff6b81;
+  --eliora-display: "Baloo Bhaijaan 2", "Cairo", "DM Sans", ui-sans-serif, system-ui, sans-serif;
+
+  /* Re-tinted legacy tokens (light / "dawn" theme for the admin tools). */
+  --navy: #1a1442;
+  --navy-soft: #2a2160;
+  --navy-muted: #6a6590;
+  --ivory: #f5f3ff;
+  --paper: #ffffff;
+  --gold: #f5b72e;
+  --gold-light: #ffe39a;
+  --teal: #13a985;
+  --teal-light: #d8f6ee;
+  --blue: #4a7bdc;
+  --coral: #e5485f;
+  --line: #e4e0f5;
+  --muted: #efedf9;
+  --muted-foreground: #625d85;
+  --secondary: #ecE9fb;
+  --accent: #efe8ff;
+  --radius: 0.9rem;
+}
+
+.dark {
+  --navy: #1a1442;
+  --navy-muted: #a7a2cc;
+  --ivory: var(--eliora-night-1);
+  --paper: var(--eliora-night-2);
+  --gold: var(--eliora-light);
+  --gold-light: var(--eliora-light-soft);
+  --teal: var(--eliora-mint);
+  --teal-light: color-mix(in srgb, var(--eliora-mint) 18%, var(--eliora-night-2));
+  --coral: var(--eliora-rose);
+  --blue: #6aa8ff;
+  --line: rgba(165, 139, 255, 0.18);
+  --background: var(--eliora-night-1);
+  --foreground: #f3f0ff;
+  --card: var(--eliora-night-2);
+  --card-foreground: #f3f0ff;
+  --popover: var(--eliora-night-2);
+  --popover-foreground: #f3f0ff;
+  --secondary: var(--eliora-night-3);
+  --secondary-foreground: #f3f0ff;
+  --muted: rgba(124, 92, 255, 0.1);
+  --muted-foreground: #aaa4d0;
+  --accent: rgba(124, 92, 255, 0.18);
+  --accent-foreground: #fff;
+  --border: rgba(165, 139, 255, 0.2);
+  --input: rgba(165, 139, 255, 0.26);
+  --primary: var(--eliora-light);
+  --primary-foreground: var(--navy);
+  --ring: var(--eliora-light);
+}
+
+/* ---- Night scope: player screens are always "night", whatever the theme -- */
+.eliora-night {
+  --navy-muted: #b2acd8;
+  --ivory: transparent;
+  --paper: rgba(26, 20, 66, 0.72);
+  --gold: var(--eliora-light);
+  --gold-light: var(--eliora-light-soft);
+  --teal: var(--eliora-mint);
+  --teal-light: rgba(42, 212, 164, 0.16);
+  --coral: var(--eliora-rose);
+  --line: rgba(165, 139, 255, 0.2);
+  --background: var(--eliora-night-1);
+  --foreground: #f5f2ff;
+  --card: rgba(26, 20, 66, 0.72);
+  --card-foreground: #f5f2ff;
+  --popover: var(--eliora-night-2);
+  --popover-foreground: #f5f2ff;
+  --muted: rgba(124, 92, 255, 0.12);
+  --muted-foreground: #b2acd8;
+  --border: rgba(165, 139, 255, 0.22);
+  --input: rgba(165, 139, 255, 0.3);
+  --secondary: rgba(124, 92, 255, 0.16);
+  --accent: rgba(124, 92, 255, 0.2);
+  --ring: var(--eliora-light);
+  color-scheme: dark;
+  color: var(--foreground);
+  background:
+    radial-gradient(900px 520px at 85% -10%, rgba(124, 92, 255, 0.35), transparent 60%),
+    radial-gradient(700px 460px at 0% 110%, rgba(79, 216, 255, 0.14), transparent 60%),
+    radial-gradient(520px 340px at 50% 0%, rgba(255, 201, 77, 0.1), transparent 70%),
+    linear-gradient(180deg, var(--eliora-night-1), var(--eliora-night-0));
+}
+html { background: var(--eliora-night-1); }
+html:not(.dark) { background: var(--ivory); }
+body { font-size: 15px; line-height: 1.6; }
+
+/* ---- Brand logo ---------------------------------------------------------- */
+.eliora-logo { display: inline-flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; }
+.eliora-logo svg { flex: 0 0 auto; filter: drop-shadow(0 6px 18px rgba(255, 201, 77, 0.25)); }
+.eliora-logo__text { display: grid; line-height: 1; }
+.eliora-logo__text strong { font: 800 1.25rem/1 "DM Sans", sans-serif; letter-spacing: 0.18em; background: linear-gradient(90deg, #fff6d8, var(--eliora-light) 55%, var(--eliora-dawn)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.eliora-logo__text small { margin-top: 4px; font: 600 0.72rem/1 "Cairo", sans-serif; color: var(--muted-foreground); letter-spacing: 0.02em; }
+.workspace-sidebar .eliora-logo__text small, .studio-sidebar .eliora-logo__text small { color: #b9b3e0; }
+html:not(.dark) .workspace-main .eliora-logo__text strong { background: linear-gradient(90deg, var(--eliora-violet), var(--eliora-dawn)); -webkit-background-clip: text; background-clip: text; }
+
+@keyframes eliora-pulse { 0%, 100% { transform: scale(1); filter: drop-shadow(0 0 0 rgba(255, 201, 77, 0)); } 50% { transform: scale(1.06); filter: drop-shadow(0 0 24px rgba(255, 201, 77, 0.55)); } }
+.eliora-pulse { animation: eliora-pulse 1.6s ease-in-out infinite; }
+
+/* ---- Buttons ------------------------------------------------------------- */
+.eliora-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 20px; border: 1px solid transparent; border-radius: 14px; font: 800 1rem/1 var(--eliora-display); cursor: pointer; transition: transform 0.18s ease, box-shadow 0.18s ease, background 0.18s ease; white-space: nowrap; }
+.eliora-btn:active { transform: translateY(1px) scale(0.98); }
+.eliora-btn--primary, .button-gold { color: #241500 !important; background: linear-gradient(180deg, #ffe08a, var(--eliora-light) 45%, #f59e2b) !important; box-shadow: 0 10px 28px rgba(255, 170, 40, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.55) !important; border: 0 !important; font-weight: 800 !important; }
+.eliora-btn--primary:hover, .button-gold:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 14px 34px rgba(255, 170, 40, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.6) !important; }
+.button-gold:disabled { filter: grayscale(0.55) brightness(0.8); opacity: 0.7; box-shadow: none !important; }
+.eliora-btn--ghost { color: var(--foreground); background: rgba(255, 255, 255, 0.06); border-color: var(--border); }
+.eliora-btn--ghost:hover { background: rgba(255, 255, 255, 0.12); }
+.eliora-night .control-button { border-color: var(--border); background: rgba(255, 255, 255, 0.06); color: var(--foreground); }
+.eliora-link-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted-foreground); font-size: 0.85rem; text-decoration: none; background: rgba(255, 255, 255, 0.04); transition: 0.2s ease; }
+.eliora-link-chip:hover { color: var(--foreground); border-color: rgba(255, 201, 77, 0.5); }
+
+/* ---- Landing ------------------------------------------------------------- */
+.eliora-landing { position: relative; min-height: 100vh; min-height: 100dvh; overflow: hidden; isolation: isolate; }
+.eliora-sky { position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+.eliora-sky__beam { position: absolute; top: -20%; width: 34vmax; height: 140%; background: linear-gradient(180deg, rgba(255, 225, 150, 0.22), rgba(255, 201, 77, 0.04) 55%, transparent); filter: blur(6px); transform-origin: top center; mix-blend-mode: screen; animation: eliora-beam 14s ease-in-out infinite alternate; }
+.eliora-sky__beam--one { inset-inline-end: 8%; transform: rotate(18deg); }
+.eliora-sky__beam--two { inset-inline-end: 30%; width: 14vmax; opacity: 0.7; transform: rotate(8deg); animation-delay: -5s; }
+.eliora-sky__beam--three { inset-inline-start: 4%; width: 18vmax; opacity: 0.35; transform: rotate(-14deg); background: linear-gradient(180deg, rgba(124, 92, 255, 0.35), transparent 70%); animation-delay: -9s; }
+@keyframes eliora-beam { from { opacity: 0.55; translate: 0 0; } to { opacity: 1; translate: 3vmax 0; } }
+.eliora-sky__orb { position: absolute; border-radius: 50%; filter: blur(60px); opacity: 0.55; }
+.eliora-sky__orb--violet { width: 46vmax; height: 46vmax; inset-inline-start: -14vmax; top: 30%; background: radial-gradient(circle, rgba(124, 92, 255, 0.7), transparent 65%); }
+.eliora-sky__orb--gold { width: 30vmax; height: 30vmax; inset-inline-end: 6%; top: 6%; background: radial-gradient(circle, rgba(255, 201, 77, 0.55), transparent 65%); }
+.eliora-sky__stars { position: absolute; inset: 0; opacity: 0.8; background-image:
+  radial-gradient(1.5px 1.5px at 12% 18%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 22% 64%, #d8ccff 50%, transparent 51%),
+  radial-gradient(1.2px 1.2px at 35% 30%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 48% 82%, #fff3c4 50%, transparent 51%),
+  radial-gradient(1.6px 1.6px at 61% 12%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 72% 48%, #c9f2ff 50%, transparent 51%),
+  radial-gradient(1.3px 1.3px at 86% 74%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 93% 28%, #fff3c4 50%, transparent 51%),
+  radial-gradient(1px 1px at 5% 88%, #fff 50%, transparent 51%), radial-gradient(1.2px 1.2px at 55% 52%, #e9e2ff 50%, transparent 51%);
+  animation: eliora-twinkle 6s ease-in-out infinite alternate; }
+@keyframes eliora-twinkle { from { opacity: 0.45; } to { opacity: 0.95; } }
+
+.eliora-landing__header, .eliora-hero, .eliora-steps, .eliora-landing__footer { width: min(1180px, calc(100% - 32px)); margin-inline: auto; }
+.eliora-landing__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 22px; }
+.eliora-landing__header-actions { display: flex; align-items: center; gap: 10px; }
+
+.eliora-hero { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: clamp(24px, 5vw, 64px); align-items: center; padding-block: clamp(28px, 6vw, 72px) 40px; }
+.eliora-kicker { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border: 1px solid rgba(255, 201, 77, 0.35); border-radius: 999px; color: var(--eliora-light-soft); background: rgba(255, 201, 77, 0.08); font-size: 0.85rem; font-weight: 700; }
+.eliora-hero__title { display: grid; margin: 18px 0 0; line-height: 0.95; }
+.eliora-hero__latin { font: 800 clamp(3.6rem, 11vw, 7.4rem)/0.95 "DM Sans", sans-serif; letter-spacing: 0.08em; background: linear-gradient(180deg, #fffaf0 10%, var(--eliora-light) 55%, var(--eliora-dawn)); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 0 32px rgba(255, 201, 77, 0.35)); }
+.eliora-hero__arabic { margin-top: 10px; font: 700 clamp(1.6rem, 4.6vw, 2.6rem)/1.3 var(--eliora-display); color: var(--eliora-violet-soft); }
+.eliora-hero__tagline { margin-top: 14px; font: 800 clamp(1.25rem, 3vw, 1.7rem)/1.4 var(--eliora-display); color: #fff; }
+.eliora-hero__lead { max-width: 560px; margin-top: 12px; color: var(--muted-foreground); font-size: 1.02rem; line-height: 1.9; }
+
+.eliora-join-panel { margin-top: 26px; max-width: 520px; padding: 20px; border: 1px solid rgba(255, 201, 77, 0.28); border-radius: 22px; background: linear-gradient(160deg, rgba(41, 31, 98, 0.85), rgba(20, 15, 52, 0.85)); box-shadow: 0 24px 60px rgba(5, 3, 20, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.03) inset, 0 0 60px rgba(124, 92, 255, 0.22); backdrop-filter: blur(14px); }
+.eliora-join-panel h2 { font: 800 1.2rem/1.4 var(--eliora-display); }
+
+.join-code-form { display: grid; gap: 10px; margin-top: 12px; }
+.join-code-form__label { display: inline-flex; align-items: center; gap: 7px; color: var(--muted-foreground); font-size: 0.9rem; font-weight: 700; }
+.join-code-form__row { display: flex; gap: 10px; }
+.join-code-form input { flex: 1; min-width: 0; height: 56px; padding: 0 16px; border: 2px solid rgba(165, 139, 255, 0.35); border-radius: 14px; outline: 0; color: #fff; background: rgba(7, 5, 26, 0.6); font: 800 1.5rem/1 "DM Sans", ui-monospace, monospace; letter-spacing: 0.32em; text-transform: uppercase; text-align: center; transition: border-color 0.2s ease, box-shadow 0.2s ease; }
+.join-code-form input::placeholder { color: rgba(178, 172, 216, 0.35); letter-spacing: 0.32em; }
+.join-code-form input:focus { border-color: var(--eliora-light); box-shadow: 0 0 0 4px rgba(255, 201, 77, 0.2); }
+.join-code-form input[aria-invalid="true"] { border-color: var(--eliora-rose); }
+.join-code-form .eliora-btn { height: 56px; min-width: 110px; }
+.join-code-form small { color: var(--muted-foreground); font-size: 0.82rem; line-height: 1.6; }
+.join-code-form small.is-error { color: #ffb1bd; }
+.join-code-form--compact input { height: 50px; font-size: 1.25rem; }
+.join-code-form--compact .eliora-btn { height: 50px; }
+html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); background: #fff; }
+
+/* Fanned "playing cards" hero visual */
+.eliora-hero__visual { position: relative; min-height: 440px; display: grid; place-items: center; perspective: 1200px; }
+.eliora-hero__halo { position: absolute; width: 360px; height: 360px; border-radius: 50%; background: radial-gradient(circle, rgba(255, 201, 77, 0.45), rgba(124, 92, 255, 0.2) 45%, transparent 70%); filter: blur(10px); animation: eliora-pulse 5s ease-in-out infinite; }
+.eliora-play-card { position: absolute; display: grid; justify-items: center; align-content: center; gap: 10px; width: 200px; height: 290px; padding: 22px 18px; border-radius: 22px; text-align: center; color: #fff; border: 1px solid rgba(255, 255, 255, 0.18); box-shadow: 0 28px 60px rgba(3, 2, 15, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.22); transition: transform 0.4s cubic-bezier(.2, .8, .2, 1); }
+.eliora-play-card strong { font: 800 1.6rem/1.2 var(--eliora-display); }
+.eliora-play-card small { color: rgba(255, 255, 255, 0.82); font-size: 0.88rem; line-height: 1.6; }
+.eliora-play-card__icon { display: grid; place-items: center; width: 76px; height: 76px; border-radius: 22px; background: rgba(255, 255, 255, 0.16); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25), 0 0 30px rgba(255, 255, 255, 0.18); }
+.eliora-play-card__corner { position: absolute; top: 12px; inset-inline-start: 14px; font: 800 1rem/1 "DM Sans", sans-serif; opacity: 0.8; }
+.eliora-play-card__corner--end { top: auto; bottom: 12px; inset-inline-start: auto; inset-inline-end: 14px; }
+.eliora-play-card--violet { background: linear-gradient(160deg, #8d6bff, #4a2fc4 70%, #2c1b82); }
+.eliora-play-card--gold { background: linear-gradient(160deg, #ffd36b, #f59e2b 60%, #c4600f); color: #2a1600; }
+.eliora-play-card--gold small { color: rgba(42, 22, 0, 0.8); }
+.eliora-play-card--gold .eliora-play-card__icon { background: rgba(255, 255, 255, 0.3); }
+.eliora-play-card--cyan { background: linear-gradient(160deg, #4fd8ff, #2481d8 65%, #1a4a9e); }
+.eliora-play-card--1 { transform: translateX(-62%) rotate(-12deg); }
+.eliora-play-card--2 { z-index: 2; transform: translateY(-14px); }
+.eliora-play-card--3 { transform: translateX(62%) rotate(12deg); }
+[dir="rtl"] .eliora-play-card--1 { transform: translateX(62%) rotate(12deg); }
+[dir="rtl"] .eliora-play-card--3 { transform: translateX(-62%) rotate(-12deg); }
+.eliora-hero__visual:hover .eliora-play-card--2 { transform: translateY(-28px) scale(1.03); }
+
+.eliora-steps { padding-block: 26px 10px; }
+.eliora-steps h2 { font: 800 1.4rem/1.3 var(--eliora-display); }
+.eliora-steps ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 16px 0 0; padding: 0; list-style: none; counter-reset: step; }
+.eliora-steps li { position: relative; display: grid; gap: 6px; padding: 20px; border: 1px solid var(--border); border-radius: 20px; background: rgba(26, 20, 66, 0.55); backdrop-filter: blur(10px); counter-increment: step; }
+.eliora-steps li::after { content: counter(step); position: absolute; top: 14px; inset-inline-end: 18px; font: 800 2.2rem/1 "DM Sans", sans-serif; color: rgba(255, 201, 77, 0.18); }
+.eliora-steps__icon { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; color: var(--eliora-light); background: rgba(255, 201, 77, 0.12); }
+.eliora-steps strong { font: 700 1.08rem/1.4 var(--eliora-display); }
+.eliora-steps p { color: var(--muted-foreground); font-size: 0.9rem; line-height: 1.7; }
+.eliora-landing__footer { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-block: 28px; color: var(--muted-foreground); font-size: 0.82rem; }
+
+@media (max-width: 860px) {
+  .eliora-hero { grid-template-columns: 1fr; }
+  .eliora-hero__visual { min-height: 300px; transform: scale(0.72); margin-block: -30px -40px; }
+  .eliora-steps ol { grid-template-columns: 1fr; }
+}
+@media (max-width: 460px) {
+  .eliora-landing__header .eliora-logo__text small { display: none; }
+  .eliora-link-chip { padding: 0 10px; font-size: 0.78rem; }
+  .eliora-hero__visual { transform: scale(0.6); margin-block: -50px -70px; }
+  .join-code-form__row { flex-direction: column; }
+  .join-code-form input { flex: none; }
+  .join-code-form .eliora-btn { width: 100%; }
+  .eliora-join-panel { padding: 16px; }
+}
+
+/* ---- Errors / 404 -------------------------------------------------------- */
+.eliora-error { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; color: #f5f2ff; background: radial-gradient(700px 400px at 50% 0%, rgba(124, 92, 255, 0.35), transparent 70%), linear-gradient(180deg, var(--eliora-night-1), var(--eliora-night-0)); }
+.eliora-error__card { display: grid; justify-items: center; gap: 14px; width: min(520px, 100%); padding: clamp(24px, 5vw, 40px); border: 1px solid rgba(165, 139, 255, 0.25); border-radius: 24px; background: rgba(26, 20, 66, 0.75); text-align: center; box-shadow: 0 30px 80px rgba(3, 2, 15, 0.6); }
+.eliora-error__card h1 { font: 800 1.6rem/1.35 var(--eliora-display); }
+.eliora-error__card p { color: #b2acd8; line-height: 1.8; }
+.eliora-error__code { font: 800 3.4rem/1 "DM Sans", sans-serif; letter-spacing: 0.1em; color: var(--eliora-light); }
+.eliora-error__actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 6px; }
+.eliora-error__details { width: 100%; text-align: start; color: #b2acd8; font-size: 0.8rem; }
+.eliora-error__details summary { cursor: pointer; }
+.eliora-error__details pre { max-height: 220px; overflow: auto; margin-top: 8px; padding: 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.35); white-space: pre-wrap; word-break: break-word; font-size: 0.72rem; }
+
+/* ---- Loading ------------------------------------------------------------- */
+.loading-screen.eliora-night { color: var(--muted-foreground); }
+.loading-spinner { border-color: rgba(165, 139, 255, 0.25); border-top-color: var(--eliora-light); }
+
+/* ---- Shared night surfaces (lobby / game / login) ------------------------ */
+.eliora-night .join-topbar, .eliora-night.game-shell .game-topbar, .game-shell .game-topbar { background: rgba(13, 10, 38, 0.7); border-bottom-color: var(--border); backdrop-filter: blur(16px); }
+.eliora-night .join-card, .eliora-night .join-teams, .eliora-night .join-ready-card { border-color: var(--border); background: linear-gradient(160deg, rgba(41, 31, 98, 0.82), rgba(20, 15, 52, 0.82)); box-shadow: 0 24px 60px rgba(3, 2, 15, 0.5); backdrop-filter: blur(14px); }
+.eliora-night .join-card h1, .eliora-night .join-lobby__hero h1 { font: 800 clamp(1.7rem, 4.5vw, 2.6rem)/1.3 var(--eliora-display); }
+.eliora-night .join-brand { color: var(--foreground); }
+.eliora-night .join-story { color: var(--eliora-light); font-size: 1rem; font-weight: 700; }
+.eliora-night .join-room-summary { font-size: 0.9rem; flex-wrap: wrap; }
+.eliora-night .join-form label { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 7px; row-gap: 8px; color: var(--muted-foreground); font-size: 0.9rem; font-weight: 700; }
+.eliora-night .join-form input, .eliora-night .room-modal input { min-height: 50px; padding: 12px 14px; border: 2px solid var(--input); border-radius: 14px; color: #fff; background: rgba(7, 5, 26, 0.55); font-size: 1rem; }
+.eliora-night .join-form input:focus { border-color: var(--eliora-light); }
+.eliora-night .join-form .button-gold { min-height: 52px; font-size: 1.05rem; }
+.eliora-night .join-lobby__hero p { font-size: 0.98rem; }
+.eliora-night .join-ready-card span { font-size: 0.82rem; }
+.eliora-night .join-ready-card strong { font: 800 1.4rem/1.3 var(--eliora-display); }
+.eliora-night .join-team { border-color: var(--border); background: rgba(255, 255, 255, 0.03); }
+.eliora-night .join-team--mine { border-color: var(--eliora-light); box-shadow: 0 0 0 3px rgba(255, 201, 77, 0.18), 0 0 30px rgba(255, 201, 77, 0.12); }
+.eliora-night .room-team__title strong { font-size: 1rem; }
+.eliora-night .room-team__title > span { width: 12px; height: 12px; box-shadow: 0 0 12px currentColor; }
+.eliora-night .room-team__players span, .eliora-night .room-team__players small { padding: 6px 10px; border-radius: 999px; font-size: 0.82rem; background: rgba(255, 255, 255, 0.06); color: var(--foreground); }
+.eliora-night .room-team__players span.is-ready { color: #062b20; background: var(--eliora-mint); }
+.eliora-night .ready-button--on { color: #062b20 !important; border-color: var(--eliora-mint) !important; background: var(--eliora-mint) !important; }
+.eliora-night .studio-kicker { color: var(--eliora-light-soft); font: 700 0.78rem/1.4 "Cairo", "DM Sans", sans-serif; letter-spacing: 0.04em; text-transform: none; }
+.eliora-night .status-dot { font-size: 0.8rem; }
+.eliora-night .join-back { color: var(--muted-foreground); font-size: 0.9rem; }
+.join-card--center .join-code-form { width: 100%; text-align: start; }
+
+/* ---- Game board ---------------------------------------------------------- */
+.game-shell { color: var(--foreground); }
+.game-topbar__meta { color: var(--muted-foreground); }
+.game-main-card, .game-side-card, .leaderboard-card, .category-results, .game-complete { border-color: var(--border) !important; background: linear-gradient(165deg, rgba(41, 31, 98, 0.78), rgba(20, 15, 52, 0.8)) !important; box-shadow: 0 24px 60px rgba(3, 2, 15, 0.5) !important; backdrop-filter: blur(14px); }
+.game-heading h1 { font: 800 clamp(1.7rem, 3.4vw, 2.5rem)/1.25 var(--eliora-display); }
+.game-heading p, .game-team-head span, .game-team-head small, .deck-card span, .game-stats span, .game-complete p, .leaderboard-heading > small, .leaderboard-row small, .stage-results-grid span, .stage-results-grid small, .category-counter__note, .category-panel__head small, .card-preview p, .category-results__empty, .game-score-pill small { color: var(--muted-foreground); }
+.game-score-pill { border-color: rgba(255, 201, 77, 0.45); background: rgba(255, 201, 77, 0.08); box-shadow: 0 0 30px rgba(255, 201, 77, 0.12); }
+.game-score-pill strong { font: 800 2rem/1 "DM Sans", sans-serif; color: var(--eliora-light); }
+.stage-art { border: 1px solid rgba(255, 201, 77, 0.25); background: radial-gradient(circle at 50% 40%, #2b2170, #0b0822 75%); box-shadow: inset 0 0 80px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.04); }
+.stage-art__image::after { background: linear-gradient(145deg, rgba(13, 10, 38, 0.82), rgba(13, 10, 38, 0.35) 55%, rgba(13, 10, 38, 0.7)) !important; }
+.stage-art__veil span { font: 700 1.05rem/1.4 var(--eliora-display); }
+.stage-art__progress { height: 10px; background: rgba(255, 255, 255, 0.1); }
+.stage-art__progress span { background: linear-gradient(90deg, var(--eliora-violet), var(--eliora-light)); box-shadow: 0 0 16px rgba(255, 201, 77, 0.7); }
+.game-feedback { min-height: 58px; font-size: 1rem; font-weight: 700; color: var(--muted-foreground); background: rgba(255, 255, 255, 0.05); border: 1px solid var(--border); }
+.game-feedback--correct { color: #05261c !important; background: linear-gradient(90deg, #2ad4a4, #7ff0c8) !important; border-color: transparent; animation: eliora-pop 0.45s cubic-bezier(.2, .9, .3, 1.4); box-shadow: 0 0 34px rgba(42, 212, 164, 0.45); }
+.game-feedback--wrong { color: #fff !important; background: linear-gradient(90deg, #e5485f, #ff7d8f) !important; border-color: transparent; animation: eliora-shake 0.45s ease; }
+@keyframes eliora-pop { 0% { transform: scale(0.92); } 60% { transform: scale(1.03); } 100% { transform: scale(1); } }
+@keyframes eliora-shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-8px); } 40% { transform: translateX(7px); } 60% { transform: translateX(-5px); } 80% { transform: translateX(3px); } }
+.game-team-head { border-bottom-color: var(--border); }
+.game-team-head strong { font: 800 1.15rem/1.3 var(--eliora-display); }
+.game-individual-score strong { font: 800 1.8rem/1 "DM Sans", sans-serif; color: var(--eliora-light); }
+.deck-card { border: 1px solid rgba(255, 201, 77, 0.35); background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.025) 0 10px, transparent 10px 20px), linear-gradient(160deg, rgba(124, 92, 255, 0.28), rgba(26, 20, 66, 0.4)); position: relative; overflow: hidden; }
+.deck-card__icon { width: 58px; height: 72px; border-radius: 12px; color: #2a1600 !important; background: linear-gradient(160deg, #ffe08a, #f59e2b); box-shadow: 4px 4px 0 rgba(124, 92, 255, 0.6), 8px 8px 0 rgba(79, 216, 255, 0.35); }
+.deck-card strong { font: 800 2.2rem/1 "DM Sans", sans-serif; }
+.deck-card .button-gold { min-height: 52px; font-size: 1.05rem; }
+.claimed-card { position: relative; overflow: hidden; border: 1px solid rgba(255, 255, 255, 0.16); border-inline-start: 5px solid var(--category-color, var(--eliora-light)); background: radial-gradient(400px 200px at 100% 0%, color-mix(in srgb, var(--category-color, #7c5cff) 35%, transparent), transparent 70%), linear-gradient(160deg, #2c2270, #15103a) !important; box-shadow: 0 20px 50px rgba(3, 2, 15, 0.55), 0 0 40px color-mix(in srgb, var(--category-color, #7c5cff) 25%, transparent) !important; animation: eliora-deal 0.5s cubic-bezier(.2, .85, .25, 1.2); }
+@keyframes eliora-deal { from { opacity: 0; transform: translateY(18px) rotate(-3deg) scale(0.96); } to { opacity: 1; transform: none; } }
+.claimed-card h2 { font: 800 1.5rem/1.35 var(--eliora-display); }
+.claimed-card p { color: #e4e0ff; font-size: 1rem; line-height: 1.85; }
+.claimed-card__actions .button-gold, .claimed-card__actions button { min-height: 50px; font-size: 1rem; }
+.claimed-card__actions button[class*="outline"], .claimed-card__actions .border { color: #fff; background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.25); }
+.empty-claim { border: 1px dashed var(--border); background: rgba(255, 255, 255, 0.03); color: var(--muted-foreground); }
+.empty-claim strong { color: var(--foreground); font: 700 1.05rem/1.4 var(--eliora-display); }
+.empty-claim span { font-size: 0.88rem; }
+.game-stats div { background: rgba(255, 255, 255, 0.05); border: 1px solid var(--border); }
+.game-stats span { font-size: 0.78rem; }
+.game-stats strong { font: 800 1.35rem/1.2 "DM Sans", sans-serif; }
+.category-panel { border-top-color: var(--border); }
+.category-counter__value { color: var(--foreground) !important; font-size: 0.95rem; }
+.category-counter__value small { font-size: 0.72rem; color: var(--muted-foreground); }
+.category-counter__bar { height: 9px; background: rgba(255, 255, 255, 0.08); }
+.category-counter__bar > span { box-shadow: 0 0 12px var(--category-color, #8b5cf6); }
+.category-counter__note { font-size: 0.78rem; }
+.category-counter[data-full="true"] .category-counter__note { color: var(--eliora-mint); font-weight: 700; }
+.card-category-badge { font-size: 0.8rem; padding: 4px 10px; color: color-mix(in srgb, var(--category-color, #8b5cf6) 55%, #fff); }
+.game-connection-banner { color: var(--foreground); background: rgba(229, 72, 95, 0.14); border-bottom-color: rgba(229, 72, 95, 0.35); font-size: 0.9rem; }
+
+/* ---- Leaderboard & results ----------------------------------------------- */
+.leaderboard-heading h2 { font: 800 1.45rem/1.3 var(--eliora-display); }
+.leaderboard-grid h3, .stage-results h3, .category-results__stage h3 { font: 700 1.05rem/1.4 var(--eliora-display); }
+.leaderboard-row { border-color: var(--border) !important; background: rgba(255, 255, 255, 0.04) !important; min-height: 60px; }
+.leaderboard-row strong { font-size: 0.95rem; }
+.leaderboard-row small { font-size: 0.78rem; }
+.leaderboard-row em { font: 800 1.35rem/1 "DM Sans", sans-serif; color: var(--eliora-light); }
+.leaderboard-row > b { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; font-size: 0.95rem; background: rgba(255, 255, 255, 0.07); color: var(--eliora-light); }
+.leaderboard-row--winner { border-color: rgba(255, 201, 77, 0.6) !important; background: linear-gradient(90deg, rgba(255, 201, 77, 0.2), rgba(255, 201, 77, 0.04)) !important; box-shadow: 0 0 30px rgba(255, 201, 77, 0.15); }
+.leaderboard-row--winner > b { color: #2a1600; background: linear-gradient(160deg, #ffe08a, #f59e2b); }
+.team-dot { box-shadow: 0 0 12px currentColor; }
+.stage-results { border-top-color: var(--border); }
+.stage-results-grid > div, .category-results__group { border-color: var(--border); background: rgba(255, 255, 255, 0.03); }
+.stage-results-grid strong { font-size: 0.92rem; }
+.category-results__group ul { font-size: 0.9rem; }
+.game-complete { position: relative; overflow: hidden; }
+.game-complete::before { content: ""; position: absolute; inset: -40% -10% auto; height: 120%; background: radial-gradient(circle at 50% 30%, rgba(255, 201, 77, 0.35), transparent 60%); pointer-events: none; }
+.game-complete > svg { position: relative; width: 72px; height: 72px; color: var(--eliora-light); filter: drop-shadow(0 0 22px rgba(255, 201, 77, 0.7)); animation: eliora-pulse 2.4s ease-in-out infinite; }
+.game-complete h1 { position: relative; font: 800 clamp(1.9rem, 5vw, 2.6rem)/1.3 var(--eliora-display); }
+.game-complete p strong { font-size: 1.3rem; }
+.results-shell .studio-kicker { position: relative; }
+
+/* ---- Direction-aware "back" arrows (icons are drawn for RTL) -------------- */
+[dir="ltr"] .room-back svg, [dir="ltr"] .studio-back svg, [dir="ltr"] .studio-sidebar__footer a svg { transform: scaleX(-1); }
+
+/* ---- Admin (workspace, studios, rooms): branded, readable ---------------- */
+.workspace-sidebar, .studio-sidebar { background: linear-gradient(180deg, #1c1550, #0f0b2c) !important; }
+.workspace-nav__item { font-size: 0.9rem; }
+.workspace-nav__item--active { background: rgba(255, 201, 77, 0.14); }
+.workspace-nav__label, .workspace-sidebar__tag, .sidebar-user span { font-size: 0.75rem; }
+.sidebar-user strong { font-size: 0.85rem; }
+.logout-link { font-size: 0.82rem; }
+.workspace-breadcrumb, .section-kicker, .section-caption, .stat-card__content span, .stat-card__content small, .journey-step small, .journey-footer, .next-step-banner p, .workspace-footer, .permission-list > div, .panel-lead { font-size: 0.82rem; }
+.workspace-intro p { font-size: 0.95rem; }
+.workspace-header h1, .workspace-intro h2, .section-heading h2, .panel-heading h2, .studio-page-heading h2, .room-intro h2, .room-topbar h1 { font-family: var(--eliora-display); }
+.workspace-intro { background: radial-gradient(600px 260px at 100% 0%, rgba(124, 92, 255, 0.18), transparent 70%), var(--paper); }
+.dark .workspace-intro { background: radial-gradient(600px 260px at 100% 0%, rgba(124, 92, 255, 0.28), transparent 70%), var(--card); }
+.intro-stamp { transform: rotate(-6deg); }
+.journey-line--four { grid-template-columns: repeat(4, 1fr); }
+.journey-step strong { font-size: 0.9rem; }
+.workspace-join { display: grid; gap: 10px; margin-top: 14px; min-height: 0; }
+.stat-card__content strong { font-size: 1.8rem; }
+.stat-card__icon--gold { color: #7a4b00; background: #ffe9b0; }
+.stat-card__icon--teal { color: #0d6b54; background: #c9f3e5; }
+.stat-card__icon--blue { color: #3a3a9e; background: #e2ddff; }
+.dark .stat-card__icon--gold { color: var(--eliora-light); background: rgba(255, 201, 77, 0.14); }
+.dark .stat-card__icon--teal { color: var(--eliora-mint); background: rgba(42, 212, 164, 0.14); }
+.dark .stat-card__icon--blue { color: var(--eliora-violet-soft); background: rgba(124, 92, 255, 0.18); }
+.dark .stat-card__icon--coral { color: var(--eliora-rose); background: rgba(255, 107, 129, 0.14); }
+.studio-brand { display: inline-flex; align-items: center; gap: 10px; }
+.studio-brand > span:last-child { display: grid; line-height: 1.1; }
+.studio-brand strong { font: 800 1.05rem/1 "DM Sans", sans-serif; letter-spacing: 0.16em; }
+.studio-brand small { color: var(--muted-foreground); font-size: 0.72rem; }
+.studio-kicker, .studio-breadcrumb, .studio-editor__eyebrow { font: 700 0.75rem/1.4 "Cairo", "DM Sans", sans-serif; letter-spacing: 0.03em; text-transform: none; }
+.studio-side-item, .studio-story-item__body strong, .room-list-item__body strong, .studio-stage-body strong, .studio-card-row__body strong { font-size: 0.9rem; }
+.studio-story-item__body small, .room-list-item__body small, .studio-stage-body p, .studio-card-row__body p, .studio-stage-body div, .studio-card-row__body small, .room-detail-head p, .room-intro p, .studio-page-heading p, .studio-field, .studio-field > small, .room-modal label, .room-detail-stats span, .studio-overview-grid span, .studio-empty span, .room-empty span { font-size: 0.8rem; }
+.studio-input, .room-modal input, .room-modal select, .room-modal textarea { font-size: 0.95rem; }
+.studio-tab { font-size: 0.9rem; }
+.room-team__title strong, .room-team__players span, .room-team__players small { font-size: 0.82rem; }
+
+/* ---- Toasts -------------------------------------------------------------- */
+[data-sonner-toast] { font-family: "Cairo", "DM Sans", sans-serif !important; font-size: 0.95rem !important; border-radius: 14px !important; }
+.dark [data-sonner-toast], .eliora-night ~ * [data-sonner-toast] { background: #221a55 !important; color: #f5f2ff !important; border-color: rgba(165, 139, 255, 0.3) !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .eliora-sky__beam, .eliora-sky__stars, .eliora-hero__halo, .eliora-pulse { animation: none !important; }
+}
+
+/* Labels: icon + text on one line, the field underneath. */
+.join-form label > input, .join-form label > div, .join-form label > select { grid-column: 1 / -1; }
+.join-shell .join-card { position: relative; }
+.join-shell .join-card > .control-button { position: absolute; inset-block-start: 18px; inset-inline-end: 18px; }
+
+/* Narrow phones: the top bars keep the mark, drop the wordmark, and wrap. */
+.join-topbar, .game-topbar { gap: 10px; }
+.join-topbar .game-topbar__meta, .game-topbar .game-topbar__meta { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; min-width: 0; }
+@media (max-width: 480px) {
+  .join-topbar .eliora-logo__text, .game-topbar .eliora-logo__text { display: none; }
+  .join-topbar { min-height: 60px; padding-block: 8px; }
+}
+
+/* Login / join cards: the kicker sits on its own line under the brand. */
+.eliora-night .join-card > .studio-kicker {
+  display: block;
+  margin-top: 18px;
+}
