@@ -70,6 +70,9 @@ export default function GameBoard() {
   const knownActivity = useRef<Set<string> | null>(null);
   const ownCompletionAt = useRef(0);
   const [teammateCue, setTeammateCue] = useState<{ id: string; text: string } | null>(null);
+  // On phones the held card is a popup over the board; the player can tuck it
+  // away to look at the picture, and each new card opens it again.
+  const [minimizedClaimId, setMinimizedClaimId] = useState<number | null>(null);
 
   // Live channel to the room's Durable Object. It only signals *that* something
   // changed; every number below still comes from the authoritative API.
@@ -455,7 +458,27 @@ export default function GameBoard() {
             drawing={draw.isPending}
             onDraw={startDraw}
           />
-          {activeClaim ? <HeldCard cardKey={activeClaim.id} teamColor={teamColor} teamName={myTeam?.name ?? "ELIORA"} style={categoryStyle(activeCategory?.color)} dealing={activeClaim.id === dealtClaimId} onFaceUp={() => sound.play("flip")} onReady={() => setFaceUpClaimId(activeClaim.id)}><PlayerCardFace title={activeClaim.card.title} body={activeClaim.card.body} reference={activeClaim.card.biblicalReference} category={activeCategory}><div className="claimed-card__actions"><Button className="button-gold" onClick={() => { sound.play("place"); place.mutate({ claimId: activeClaim.id, playerId, guestSession }); }} disabled={paused || place.isPending || returnCard.isPending || !cardFaceUp}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} {tr("وضع على الصورة")}</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || returnCard.isPending || place.isPending || !cardFaceUp}><Undo2 size={16} /> {tr("إرجاع إلى المجموعة")}</Button></div></PlayerCardFace></HeldCard> : <div className="empty-claim"><RotateCcw size={23} /><strong>{tr("لا يوجد كارت محجوز")}</strong><span>{tr("اسحب كارتًا ليظهر لك وحدك.")}</span></div>}
+          {activeClaim ? (
+            <div className={`card-popup${minimizedClaimId === activeClaim.id ? " is-minimized" : ""}`} data-testid="card-popup">
+              <button type="button" className="card-popup__backdrop" tabIndex={-1} aria-hidden="true" onClick={() => setMinimizedClaimId(activeClaim.id)} />
+              <div className="card-popup__sheet">
+                <button
+                  type="button"
+                  className="card-popup__toggle"
+                  aria-expanded={minimizedClaimId !== activeClaim.id}
+                  onClick={() => setMinimizedClaimId(current => (current === activeClaim.id ? null : activeClaim.id))}
+                  data-testid="card-popup-toggle"
+                >
+                  {minimizedClaimId === activeClaim.id ? (
+                    <><Layers3 size={16} aria-hidden="true" /> {tr("اعرض كارتك")}: <b>{activeClaim.card.title}</b></>
+                  ) : (
+                    <><ImageIcon size={16} aria-hidden="true" /> {tr("أخفِ الكارت لرؤية الصورة")}</>
+                  )}
+                </button>
+                <HeldCard cardKey={activeClaim.id} teamColor={teamColor} teamName={myTeam?.name ?? "ELIORA"} style={categoryStyle(activeCategory?.color)} dealing={activeClaim.id === dealtClaimId} onFaceUp={() => sound.play("flip")} onReady={() => setFaceUpClaimId(activeClaim.id)}><PlayerCardFace title={activeClaim.card.title} body={activeClaim.card.body} reference={activeClaim.card.biblicalReference} category={activeCategory}><div className="claimed-card__actions"><Button className="button-gold" onClick={() => { sound.play("place"); place.mutate({ claimId: activeClaim.id, playerId, guestSession }); }} disabled={paused || place.isPending || returnCard.isPending || !cardFaceUp}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} {tr("وضع على الصورة")}</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || returnCard.isPending || place.isPending || !cardFaceUp}><Undo2 size={16} /> {tr("إرجاع إلى المجموعة")}</Button></div></PlayerCardFace></HeldCard>
+              </div>
+            </div>
+          ) : <div className="empty-claim"><RotateCcw size={23} /><strong>{tr("لا يوجد كارت محجوز")}</strong><span>{tr("اسحب كارتًا ليظهر لك وحدك.")}</span></div>}
           {teammatesHolding.length > 0 && (<p className="teammates-holding" data-testid="teammates-holding"><Hand size={15} aria-hidden="true" />{teammatesHolding.length === 1 ? tr("{name} يحمل كارتًا الآن", { name: teammatesHolding[0] }) : tr("{count} من زملائك يحملون كروتًا الآن: {names}", { count: teammatesHolding.length, names: teammatesHolding.join("، ") })}</p>)}
           {categoryLimits.length > 0 && (
             <div className="category-panel" aria-label={tr("تقدم الفئات")}>

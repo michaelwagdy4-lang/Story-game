@@ -1188,6 +1188,60 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     "the card's actions unlock only once it has turned face up",
     JSON.stringify({ first: firstSeen, ready: readyAt, last: deal.log.at(-1) })
   );
+  // Phones: the drawn card opens as a popup over the board; the picture and
+  // the card share the first screen, and the card can be tucked away.
+  {
+    const viewport = hostLobby.viewportSize();
+    await hostLobby.setViewportSize({ width: 360, height: 800 });
+    const popup = await hostLobby.evaluate(async () => {
+      window.scrollTo({ top: 0, behavior: "instant" });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const rect = selector => {
+        const node = document.querySelector(selector);
+        if (!node || getComputedStyle(node).display === "none") return null;
+        const box = node.getBoundingClientRect();
+        return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, height: box.height };
+      };
+      const tabbar = document.querySelector(".game-tabbar");
+      return {
+        board: rect(".stage-art.puzzle-board"),
+        deck: rect(".card-deck"),
+        card: rect('[data-testid="card-popup"] .held-card'),
+        place: rect('[data-testid="card-popup"] .claimed-card__actions button'),
+        fixed: getComputedStyle(document.querySelector('[data-testid="card-popup"]')).position,
+        tabTop: tabbar ? tabbar.getBoundingClientRect().top : innerHeight,
+        width: document.documentElement.clientWidth,
+        innerHeight,
+      };
+    });
+    await shot(hostLobby, "23-card-popup-phone.png");
+    const inView = box => Boolean(box) && box.top >= 0 && box.bottom <= popup.tabTop + 1 && box.left >= 0 && box.right <= popup.width + 1;
+    check(
+      popup.fixed === "fixed" && inView(popup.card) && inView(popup.place) && Boolean(popup.board) && popup.board.top >= 0 && popup.board.top < popup.card.top,
+      "phone: the drawn card opens as a popup, with the picture above it on the same screen",
+      JSON.stringify(popup)
+    );
+    await hostLobby.getByTestId("card-popup-toggle").click();
+    const tucked = await hostLobby.evaluate(() => ({
+      cardHidden: getComputedStyle(document.querySelector('[data-testid="held-card"]')).display === "none",
+      pill: (document.querySelector('[data-testid="card-popup-toggle"]')?.textContent || "").trim(),
+    }));
+    await shot(hostLobby, "23-card-popup-tucked-phone.png");
+    check(tucked.cardHidden && tucked.pill.length > 0, "phone: the card can be tucked away to see the picture", JSON.stringify(tucked));
+    // Before the popup, the picture and the deck share the first screen.
+    const firstScreen = await hostLobby.evaluate(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const tabbar = document.querySelector(".game-tabbar");
+      return { board: box(".stage-art.puzzle-board").top, deck: box(".card-deck").bottom, tabTop: tabbar ? tabbar.getBoundingClientRect().top : innerHeight };
+    });
+    check(
+      firstScreen.board >= 0 && firstScreen.deck <= firstScreen.tabTop,
+      "phone: the picture and the deck are both on the first screen",
+      JSON.stringify(firstScreen)
+    );
+    await hostLobby.getByTestId("card-popup-toggle").click();
+    if (viewport) await hostLobby.setViewportSize(viewport);
+  }
   const drawSound = deal.sounds.lastIndexOf("draw");
   check(drawSound >= 0 && deal.sounds.indexOf("flip", drawSound) > drawSound, "the deal plays the draw, then the flip", JSON.stringify(deal.sounds));
   const recordings = await hostLobby.evaluate(() =>
