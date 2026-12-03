@@ -25,7 +25,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  APP_VERSION: "1.1.0"
+  APP_VERSION: "1.2.0"
+  VERSION_CODE: "3"
   PLAYER_PACKAGE: com.storyquest.educationalpuzzle
   ADMIN_PACKAGE: com.storyquest.educationalpuzzle.admin
 
@@ -181,11 +182,11 @@ jobs:
           for apk in "$player_apk" "$admin_apk"; do
             test -s "$apk" || { echo "::error::missing or empty APK: $apk"; exit 1; }
           done
-          cp "$player_apk" artifacts/StoryQuest-Player.apk
-          cp "$admin_apk" artifacts/StoryQuest-Admin.apk
+          cp "$player_apk" artifacts/ELIORA-Android.apk
+          cp "$admin_apk" artifacts/ELIORA-Admin-Android.apk
 
           AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
-          for pair in "artifacts/StoryQuest-Player.apk $PLAYER_PACKAGE" "artifacts/StoryQuest-Admin.apk $ADMIN_PACKAGE"; do
+          for pair in "artifacts/ELIORA-Android.apk $PLAYER_PACKAGE" "artifacts/ELIORA-Admin-Android.apk $ADMIN_PACKAGE"; do
             set -- $pair
             badging=$("$AAPT" dump badging "$1" | head -1)
             echo "$1 -> $badging"
@@ -195,15 +196,27 @@ jobs:
             }
           done
 
-          (cd artifacts && sha256sum StoryQuest-Player.apk StoryQuest-Admin.apk | tee SHA256SUMS.txt && ls -l)
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          for apk in artifacts/ELIORA-Android.apk artifacts/ELIORA-Admin-Android.apk; do
+            "$APKSIGNER" verify --print-certs "$apk" | grep -E "Signer #1 certificate (DN|SHA-256)" || {
+              echo "::error::$apk is not signed; it cannot be installed"
+              exit 1
+            }
+            "$AAPT" dump badging "$apk" | grep -q "versionCode='${VERSION_CODE}' versionName='${APP_VERSION}" || {
+              echo "::error::$apk does not carry version ${APP_VERSION} (${VERSION_CODE})"
+              exit 1
+            }
+          done
+
+          (cd artifacts && sha256sum ELIORA-Android.apk ELIORA-Admin-Android.apk | tee SHA256SUMS.txt && ls -l)
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: storyquest-apks-${{ github.sha }}
+          name: ELIORA-Android-${{ github.sha }}
           path: |
-            artifacts/StoryQuest-Player.apk
-            artifacts/StoryQuest-Admin.apk
+            artifacts/ELIORA-Android.apk
+            artifacts/ELIORA-Admin-Android.apk
             artifacts/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 90
@@ -217,18 +230,18 @@ jobs:
           set -euo pipefail
           tag="v${APP_VERSION}-test.${GITHUB_RUN_NUMBER}"
           notes=$(cat <<EOF
-          StoryQuest Android APKs for commit ${GITHUB_SHA}.
+          ELIORA Android APKs for commit ${GITHUB_SHA}.
 
-          - StoryQuest-Player.apk — package ${PLAYER_PACKAGE}
-          - StoryQuest-Admin.apk — package ${ADMIN_PACKAGE}
-          - version ${APP_VERSION} (versionCode 2)
+          - ELIORA-Android.apk — player app, package ${PLAYER_PACKAGE}
+          - ELIORA-Admin-Android.apk — admin app, package ${ADMIN_PACKAGE}
+          - version ${APP_VERSION} (versionCode ${VERSION_CODE})
 
           These artifacts are debug-signed unless the protected release keystore secrets are
           configured, so they are published as a pre-release test build.
           EOF
           )
-          gh release create "$tag" artifacts/StoryQuest-Player.apk artifacts/StoryQuest-Admin.apk artifacts/SHA256SUMS.txt \
-            --title "StoryQuest ${APP_VERSION} Android test build" \
+          gh release create "$tag" artifacts/ELIORA-Android.apk artifacts/ELIORA-Admin-Android.apk artifacts/SHA256SUMS.txt \
+            --title "ELIORA ${APP_VERSION} Android build" \
             --notes "$notes" \
             --prerelease \
             --target "$GITHUB_SHA"

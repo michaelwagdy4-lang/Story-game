@@ -19,7 +19,7 @@ describe("StoryQuest Android release pipeline", () => {
 
     expect(workflow).toContain("assemblePlayer${VARIANTS}");
     expect(workflow).toContain("assembleAdmin${VARIANTS}");
-    expect(workflow).toContain("storyquest-apks-${{ github.sha }}");
+    expect(workflow).toContain("ELIORA-Android-${{ github.sha }}");
     expect(workflow).toContain("if-no-files-found: error");
     // A missing project must not produce a green run.
     expect(workflow).toContain("android/ project is missing");
@@ -73,5 +73,23 @@ describe("StoryQuest Android release pipeline", () => {
     // Automatic deploys only follow a green CI on main.
     expect(workflow).toContain("workflows: [CI]");
     expect(workflow).toContain("github.event.workflow_run.conclusion == 'success'");
+  });
+
+  it("publishes a signed, versioned ELIORA-Android.apk", async () => {
+    const workflow = await readFile(resolve(ROOT, ".github/workflows/mobile.yml"), "utf8");
+    const gradle = await readFile(resolve(ROOT, "android/app/build.gradle"), "utf8");
+
+    expect(workflow).toContain("artifacts/ELIORA-Android.apk");
+    // A release APK without a signature cannot be installed; the job must refuse it.
+    expect(workflow).toContain("apksigner");
+    expect(workflow).toContain("is not signed");
+    // Release signing comes from the protected CI secrets, never from a committed key.
+    expect(gradle).toMatch(/signingConfig signingConfigs\.release/);
+    expect(gradle).toContain('System.getenv("ANDROID_KEYSTORE_FILE")');
+    // The workflow and Gradle agree on the version that ships.
+    const code = /versionCode (\d+)/.exec(gradle)?.[1];
+    const name = /versionName "([^"]+)"/.exec(gradle)?.[1];
+    expect(workflow).toContain(`APP_VERSION: "${name}"`);
+    expect(workflow).toContain(`VERSION_CODE: "${code}"`);
   });
 });
