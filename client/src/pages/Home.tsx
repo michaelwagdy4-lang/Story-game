@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
+import { tr } from "@/lib/uiText";
 
 const roleInfo: Record<
   string,
@@ -105,12 +106,12 @@ function ThemeDirectionControls() {
         type="button"
         onClick={toggleLanguage}
         aria-label={
-          language === "ar" ? "Switch to English layout" : "التبديل إلى العربية"
+          language === "ar" ? "Switch to English layout" : tr("التبديل إلى العربية")
         }
-        title={language === "ar" ? "English" : "العربية"}
+        title={language === "ar" ? "English" : tr("العربية")}
         lang={language === "ar" ? "en" : "ar"}
       >
-        {language === "ar" ? "EN" : "ع"}
+        {language === "ar" ? "EN" : tr("ع")}
       </button>
       <button
         className="control-button"
@@ -134,56 +135,49 @@ function LoginLanding() {
         <BrandMark />
         <div className="landing-header__right">
           <ThemeDirectionControls />
-          <span className="landing-header__label">منصة ورش التعليم الكنسي</span>
+          <span className="landing-header__label">{tr("منصة ورش التعليم الكنسي")}</span>
         </div>
       </header>
 
       <section className="landing-hero">
         <div className="landing-hero__copy">
           <div className="eyebrow">
-            <Sparkles size={15} /> تعلّم بالاكتشاف، وافهم بالربط
-          </div>
+            <Sparkles size={15} /> {tr("تعلّم بالاكتشاف، وافهم بالربط")}</div>
           <h1>
-            كل قصة تبدأ
-            <br />
-            <em>بقطعة واحدة.</em>
+            {tr("كل قصة تبدأ")}<br />
+            <em>{tr("بقطعة واحدة.")}</em>
           </h1>
           <p className="landing-hero__lead">
-            StoryQuest يحوّل ورشة التعليم إلى رحلة جماعية: يكتشف اللاعبون
-            المعلومة، يربطون الكروت، ويكشفون الصورة الكاملة مع فريقهم.
-          </p>
+            {tr("StoryQuest يحوّل ورشة التعليم إلى رحلة جماعية: يكتشف اللاعبون المعلومة، يربطون الكروت، ويكشفون الصورة الكاملة مع فريقهم.")}</p>
           <div className="landing-hero__actions">
             <Button
               className="button-gold button-large"
               onClick={() => startLogin()}
             >
-              دخول المشرفين والقادة <ArrowLeft size={18} />
+              {tr("دخول المشرفين والقادة")}<ArrowLeft size={18} />
             </Button>
             <span className="landing-hero__note">
-              <ShieldCheck size={16} /> دخول آمن
-            </span>
+              <ShieldCheck size={16} /> {tr("دخول آمن")}</span>
           </div>
         </div>
-        <div className="landing-hero__visual" aria-label="رحلة اكتشاف تفاعلية">
+        <div className="landing-hero__visual" aria-label={tr("رحلة اكتشاف تفاعلية")}>
           <div className="story-orbit story-orbit--outer" />
           <div className="story-orbit story-orbit--inner" />
           <div className="quest-card quest-card--main">
             <div className="quest-card__top">
-              <span>الرحلة 01</span>
+              <span>{tr("الرحلة 01")}</span>
               <span className="quest-card__dot" />
             </div>
             <div className="quest-card__image">
               <Layers3 size={38} strokeWidth={1.4} />
               <span>
-                الصورة الكاملة
-                <br />
-                تنتظر اكتشافك
-              </span>
+                {tr("الصورة الكاملة")}<br />
+                {tr("تنتظر اكتشافك")}</span>
             </div>
             <div className="quest-card__bottom">
-              <span>5 مراحل</span>
-              <span>24 كارت</span>
-              <span>∞ معنى</span>
+              <span>{tr("5 مراحل")}</span>
+              <span>{tr("24 كارت")}</span>
+              <span>{tr("∞ معنى")}</span>
             </div>
           </div>
           <div className="floating-token floating-token--one">
@@ -201,23 +195,23 @@ function LoginLanding() {
       <section className="landing-principles">
         <div>
           <span>01</span>
-          <strong>اكتشف</strong>
-          <p>المعلومة تظهر عندما تبحث عنها.</p>
+          <strong>{tr("اكتشف")}</strong>
+          <p>{tr("المعلومة تظهر عندما تبحث عنها.")}</p>
         </div>
         <div>
           <span>02</span>
-          <strong>اربط</strong>
-          <p>كل كارت يقربك من الصورة.</p>
+          <strong>{tr("اربط")}</strong>
+          <p>{tr("كل كارت يقربك من الصورة.")}</p>
         </div>
         <div>
           <span>03</span>
-          <strong>تشارك</strong>
-          <p>الفهم يصبح أقوى مع الفريق.</p>
+          <strong>{tr("تشارك")}</strong>
+          <p>{tr("الفهم يصبح أقوى مع الفريق.")}</p>
         </div>
       </section>
       <footer className="landing-footer">
         <span>StoryQuest / foundation v1</span>
-        <span>صُممت لورش الأحد، دراسات الكتاب، وخدمة الشباب</span>
+        <span>{tr("صُممت لورش الأحد، دراسات الكتاب، وخدمة الشباب")}</span>
       </footer>
     </main>
   );
@@ -377,7 +371,7 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
             </div>
             <div>
               <strong>{user?.name || t("user.fallback")}</strong>
-              <span>{info.label}</span>
+              <span>{language === "ar" ? info.label : info.labelEn}</span>
             </div>
           </div>
           <button className="logout-link" onClick={() => void onLogout()}>
@@ -410,17 +404,13 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
         <section className="workspace-intro">
           <div>
             <span className="eyebrow eyebrow--dark">
-              <Compass size={15} /> المرحلة الخامسة
-            </span>
+              <Compass size={15} /> {tr("المرحلة الخامسة")}</span>
             <h2>
-              ندير الرحلة من الفكرة إلى
-              <br />
-              <em>النتيجة الكاملة.</em>
+              {tr("ندير الرحلة من الفكرة إلى")}<br />
+              <em>{tr("النتيجة الكاملة.")}</em>
             </h2>
             <p>
-              من هنا تتابع القصص والمراحل والكروت، تفتح غرف اللعب، وتراجع
-              ترتيب الفرق ونتائج الرحلات في مكان واحد.
-            </p>
+              {tr("من هنا تتابع القصص والمراحل والكروت، تفتح غرف اللعب، وتراجع ترتيب الفرق ونتائج الرحلات في مكان واحد.")}</p>
           </div>
           <div className="intro-stamp">
             <span className="intro-stamp__line" />
@@ -433,46 +423,47 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
         <section className="workspace-section">
           <div className="section-heading">
             <div>
-              <span className="section-kicker">لمحة سريعة</span>
-              <h2>نبض المنصة</h2>
+              <span className="section-kicker">{tr("لمحة سريعة")}</span>
+              <h2>{tr("نبض المنصة")}</h2>
             </div>
             <span className="section-caption">
-              أرقام حقيقية من قاعدة البيانات
-            </span>
+              {tr("أرقام حقيقية من قاعدة البيانات")}</span>
           </div>
           <div className="stats-grid">
             <StatCard
-              label="المستخدمون"
+              label={tr("المستخدمون")}
               value={stats ? stats.users : "—"}
               icon={Users}
               tone="gold"
               detail={
                 stats?.databaseAvailable
-                  ? "حسابات مسجلة"
-                  : "قاعدة البيانات غير متاحة"
+                  ? tr("حسابات مسجلة")
+                  : tr("قاعدة البيانات غير متاحة")
               }
             />
             <StatCard
-              label="القصص"
+              label={tr("القصص")}
               value={stats ? stats.stories : "—"}
               icon={BookOpenCheck}
               tone="teal"
-              detail="رحلات قيد البناء"
+              detail={tr("رحلات قيد البناء")}
             />
             <StatCard
-              label="المراحل"
+              label={tr("المراحل")}
               value={stats ? stats.stages : "—"}
               icon={Layers3}
               tone="blue"
-              detail="محطات تعليمية"
+              detail={tr("محطات تعليمية")}
             />
             <StatCard
-              label="الغرف النشطة"
+              label={tr("الغرف النشطة")}
               value={stats ? stats.rooms : "—"}
               icon={RadioTower}
               tone="coral"
               detail={
-                stats ? `${stats.activePlayers} لاعب متصل` : "ستظهر هنا لاحقًا"
+                stats
+                  ? tr("{count} لاعب متصل", { count: stats.activePlayers })
+                  : tr("ستظهر هنا لاحقًا")
               }
             />
           </div>
@@ -482,27 +473,27 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
           <div className="workspace-panel workspace-panel--role">
             <div className="panel-heading">
               <div>
-                <span className="section-kicker">هويتك في الرحلة</span>
-                <h2>{info.label}</h2>
+                <span className="section-kicker">{tr("هويتك في الرحلة")}</span>
+                <h2>{language === "ar" ? info.label : info.labelEn}</h2>
               </div>
               <Badge className={`role-badge role-badge--${info.color}`}>
                 {info.labelEn}
               </Badge>
             </div>
-            <p className="panel-lead">{info.description}</p>
+            <p className="panel-lead">{tr(info.description)}</p>
             <div className="permission-list">
               <div>
                 <span className="permission-icon permission-icon--yes">
                   <Check size={15} />
                 </span>
-                <span>الوصول إلى مساحة StoryQuest الخاصة بك</span>
+                <span>{tr("الوصول إلى مساحة StoryQuest الخاصة بك")}</span>
               </div>
               {bootstrap.data.permissions.canManageContent && (
                 <div>
                   <span className="permission-icon permission-icon--yes">
                     <Check size={15} />
                   </span>
-                  <span>تجهيز القصص والمحتوى التعليمي</span>
+                  <span>{tr("تجهيز القصص والمحتوى التعليمي")}</span>
                 </div>
               )}
               {bootstrap.data.permissions.canManageRooms && (
@@ -510,7 +501,7 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
                   <span className="permission-icon permission-icon--yes">
                     <Check size={15} />
                   </span>
-                  <span>إعداد الغرف وقيادة الجلسات</span>
+                  <span>{tr("إعداد الغرف وقيادة الجلسات")}</span>
                 </div>
               )}
               {bootstrap.data.permissions.canManageUsers && (
@@ -518,7 +509,7 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
                   <span className="permission-icon permission-icon--yes">
                     <Check size={15} />
                   </span>
-                  <span>إدارة الأدوار والمستخدمين</span>
+                  <span>{tr("إدارة الأدوار والمستخدمين")}</span>
                 </div>
               )}
               {!bootstrap.data.permissions.canManageContent &&
@@ -527,7 +518,7 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
                     <span className="permission-icon permission-icon--soft">
                       <KeyRound size={15} />
                     </span>
-                    <span>ستظهر رحلاتك عند دعوتك إلى غرفة</span>
+                    <span>{tr("ستظهر رحلاتك عند دعوتك إلى غرفة")}</span>
                   </div>
                 )}
             </div>
@@ -535,8 +526,8 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
           <div className="workspace-panel workspace-panel--journey">
             <div className="panel-heading">
               <div>
-                <span className="section-kicker">خريطة البناء</span>
-                <h2>من الفكرة إلى الرحلة</h2>
+                <span className="section-kicker">{tr("خريطة البناء")}</span>
+                <h2>{tr("من الفكرة إلى الرحلة")}</h2>
               </div>
               <Sparkles size={21} className="panel-sparkle" />
             </div>
@@ -544,44 +535,43 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
               <div className="journey-step journey-step--complete">
                 <span>01</span>
                 <div>
-                  <strong>الأساس</strong>
-                  <small>مكتمل</small>
+                  <strong>{tr("الأساس")}</strong>
+                  <small>{tr("مكتمل")}</small>
                 </div>
               </div>
               <div className="journey-step">
                 <span>02</span>
                 <div>
-                  <strong>القصص</strong>
-                  <small>المراحل والكروت</small>
+                  <strong>{tr("القصص")}</strong>
+                  <small>{tr("المراحل والكروت")}</small>
                 </div>
               </div>
               <div className="journey-step">
                 <span>03</span>
                 <div>
-                  <strong>الغرف</strong>
-                  <small>QR والفرق واللوبي</small>
+                  <strong>{tr("الغرف")}</strong>
+                  <small>{tr("QR والفرق واللوبي")}</small>
                 </div>
               </div>
               <div className="journey-step">
                 <span>04</span>
                 <div>
-                  <strong>اللعب</strong>
-                  <small>كشف الصورة والنقاط</small>
+                  <strong>{tr("اللعب")}</strong>
+                  <small>{tr("كشف الصورة والنقاط")}</small>
                 </div>
               </div>
               <div className="journey-step journey-step--active">
                 <span>05</span>
                 <div>
-                  <strong>النتائج</strong>
-                  <small>المتصدرون والإحصائيات</small>
+                  <strong>{tr("النتائج")}</strong>
+                  <small>{tr("المتصدرون والإحصائيات")}</small>
                 </div>
               </div>
             </div>
             <div className="journey-footer">
               <span>
-                <Check size={14} /> بياناتك محمية بالصلاحيات
-              </span>
-              <span>كل مرحلة تقرّب الصورة الكاملة</span>
+                <Check size={14} /> {tr("بياناتك محمية بالصلاحيات")}</span>
+              <span>{tr("كل مرحلة تقرّب الصورة الكاملة")}</span>
             </div>
           </div>
         </section>
@@ -592,11 +582,10 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
               <DoorOpen size={22} />
             </div>
             <div>
-              <span className="section-kicker">الخطوة التالية</span>
-              <h2>محرر القصص جاهز لبناء الرحلة.</h2>
+              <span className="section-kicker">{tr("الخطوة التالية")}</span>
+              <h2>{tr("محرر القصص جاهز لبناء الرحلة.")}</h2>
               <p>
-                أنشئ القصة، رتّب مراحلها، واربط الكروت التعليمية بأجزاء الصورة.
-              </p>
+                {tr("أنشئ القصة، رتّب مراحلها، واربط الكروت التعليمية بأجزاء الصورة.")}</p>
             </div>
             <Link href="/workspace/content" className="next-step-banner__link">
               <ArrowLeft className="next-step-banner__arrow" size={22} />
@@ -606,10 +595,12 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
         <footer className="workspace-footer">
           <span>StoryQuest / Control Center 05</span>
           <span>
-            آخر دخول:{" "}
+            {tr("آخر دخول:")}{" "}
             {user?.lastSignedIn
-              ? new Date(user.lastSignedIn).toLocaleDateString("ar-EG")
-              : "الآن"}
+              ? new Date(user.lastSignedIn).toLocaleDateString(
+                  language === "ar" ? "ar-EG" : "en-GB"
+                )
+              : tr("الآن")}
           </span>
         </footer>
       </main>
@@ -618,12 +609,14 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
 }
 
 export default function Home() {
+  // Keeps the landing and workspace copy in sync with the language switch.
+  useLanguage();
   const auth = useAuth();
   if (auth.loading)
     return (
       <div className="loading-screen">
         <div className="loading-spinner" />
-        <span>نفتح باب الرحلة…</span>
+        <span>{tr("نفتح باب الرحلة…")}</span>
       </div>
     );
   if (!auth.isAuthenticated) return <LoginLanding />;

@@ -456,7 +456,9 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     "the actual English-layout toggle sets LTR direction and English document language"
   );
   await auditResponsive(host, "host administration dashboard (English LTR layout)");
-  await host.getByRole("button", { name: "التبديل إلى العربية" }).tap();
+  // The toggle names the language it switches to, so the English layout labels it
+  // "Switch to Arabic" while the Arabic layout keeps the Arabic wording.
+  await host.getByRole("button", { name: /التبديل إلى العربية|Switch to Arabic/ }).tap();
 
   log("host: creating a two-team room");
   await host.goto(url("/workspace/rooms"), { waitUntil: "domcontentloaded" });

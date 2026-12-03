@@ -26,10 +26,11 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { categoryIcon, categoryStyle, type CardCategory } from "@/lib/categories";
+import { categoryIcon, categoryLabel, categoryStyle, type CardCategory } from "@/lib/categories";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
+import { tr, uiLanguage } from "@/lib/uiText";
 
 const statusLabels: Record<string, string> = {
   draft: "مسودة",
@@ -176,23 +177,22 @@ function ThemeControls() {
         type="button"
         onClick={toggleLanguage}
         aria-label={
-          language === "ar" ? "Switch to English layout" : "التبديل إلى العربية"
+          language === "ar" ? "Switch to English layout" : tr("التبديل إلى العربية")
         }
         lang={language === "ar" ? "en" : "ar"}
       >
-        {language === "ar" ? "EN" : "ع"}
+        {language === "ar" ? "EN" : tr("ع")}
       </button>
       <button
         className="studio-control"
         type="button"
         onClick={toggleTheme}
-        aria-label="تبديل المظهر"
+        aria-label={tr("تبديل المظهر")}
       >
         {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
       </button>
       <Link href="/workspace" className="studio-back">
-        <ArrowRight size={15} /> المساحة الرئيسية
-      </Link>
+        <ArrowRight size={15} /> {tr("المساحة الرئيسية")}</Link>
     </div>
   );
 }
@@ -224,7 +224,7 @@ function StatusBadge({ status }: { status: string }) {
   return (
     <span className={`studio-status ${tone}`}>
       <span />
-      {statusLabels[status] || status}
+      {tr(statusLabels[status] || status)}
     </span>
   );
 }
@@ -279,7 +279,7 @@ function ImageUploadField({
   const [error, setError] = useState("");
   const inputId = `image-upload-${label}`;
   return (
-    <Field label={label} hint="اختر صورة من جهازك. الحد الأقصى 10 ميجابايت: JPG أو PNG أو WebP أو GIF.">
+    <Field label={label} hint={tr("اختر صورة من جهازك. الحد الأقصى 10 ميجابايت: JPG أو PNG أو WebP أو GIF.")}>
       <div className="studio-upload-field">
         <input
           id={inputId}
@@ -292,7 +292,7 @@ function ImageUploadField({
             setError("");
             const supportedTypes = ["image/jpeg", "image/png", "image/webp", "image/gif"];
             if (!supportedTypes.includes(file.type) || file.size > 10 * 1024 * 1024) {
-              setError("اختر ملف صورة صالحًا لا يتجاوز 10 ميجابايت.");
+              setError(tr("اختر ملف صورة صالحًا لا يتجاوز 10 ميجابايت."));
               event.target.value = "";
               return;
             }
@@ -300,7 +300,7 @@ function ImageUploadField({
             try {
               onChange(await onUpload(file));
             } catch (uploadError) {
-              setError(uploadError instanceof Error ? uploadError.message : "تعذر رفع الصورة.");
+              setError(uploadError instanceof Error ? uploadError.message : tr("تعذر رفع الصورة."));
             } finally {
               setUploading(false);
               event.target.value = "";
@@ -309,11 +309,11 @@ function ImageUploadField({
         />
         <label htmlFor={inputId} className="studio-upload-field__button">
           {uploading ? <Loader2 className="animate-spin" size={16} /> : <Upload size={16} />}
-          {uploading ? "جارٍ الرفع…" : "اختيار صورة من الجهاز"}
+          {uploading ? tr("جارٍ الرفع…") : tr("اختيار صورة من الجهاز")}
         </label>
-        {value && <img className="studio-upload-field__preview" src={value} alt="معاينة الصورة" />}
+        {value && <img className="studio-upload-field__preview" src={value} alt={tr("معاينة الصورة")} />}
       </div>
-      {value && <small className="studio-upload-field__success">تم رفع الصورة وحفظ رابطها الآمن.</small>}
+      {value && <small className="studio-upload-field__success">{tr("تم رفع الصورة وحفظ رابطها الآمن.")}</small>}
       {error && <small className="studio-upload-field__error">{error}</small>}
     </Field>
   );
@@ -347,40 +347,40 @@ function StoryForm({
       }}
     >
       <div className="studio-form-grid">
-        <Field label="عنوان القصة *">
+        <Field label={tr("عنوان القصة *")}>
           <TextInput
             required
             value={draft.title}
             onChange={event => update("title", event.target.value)}
-            placeholder="مثال: نحميا وإعادة بناء الأسوار"
+            placeholder={tr("مثال: نحميا وإعادة بناء الأسوار")}
           />
         </Field>
-        <Field label="التصنيف">
+        <Field label={tr("التصنيف")}>
           <TextInput
             value={draft.category}
             onChange={event => update("category", event.target.value)}
-            placeholder="دراسة كتاب / شخصيات / عقيدة"
+            placeholder={tr("دراسة كتاب / شخصيات / عقيدة")}
           />
         </Field>
-        <Field label="العنوان الفرعي" wide>
+        <Field label={tr("العنوان الفرعي")} wide>
           <TextInput
             value={draft.subtitle}
             onChange={event => update("subtitle", event.target.value)}
-            placeholder="جملة قصيرة تلخص الرحلة"
+            placeholder={tr("جملة قصيرة تلخص الرحلة")}
           />
         </Field>
-        <Field label="وصف القصة" wide>
+        <Field label={tr("وصف القصة")} wide>
           <TextArea
             rows={4}
             value={draft.description}
             onChange={event => update("description", event.target.value)}
-            placeholder="ما الذي سيكتشفه اللاعبون خلال الرحلة؟"
+            placeholder={tr("ما الذي سيكتشفه اللاعبون خلال الرحلة؟")}
           />
         </Field>
         <Field
-          label="الهدف التعليمي"
+          label={tr("الهدف التعليمي")}
           wide
-          hint="سيظهر لاحقًا في الملخص النهائي للقصة."
+          hint={tr("سيظهر لاحقًا في الملخص النهائي للقصة.")}
         >
           <TextArea
             rows={3}
@@ -388,21 +388,21 @@ function StoryForm({
             onChange={event =>
               update("educationalObjective", event.target.value)
             }
-            placeholder="بنهاية الرحلة، يتوقع أن يفهم اللاعب…"
+            placeholder={tr("بنهاية الرحلة، يتوقع أن يفهم اللاعب…")}
           />
         </Field>
-        <Field label="لغة المحتوى">
+        <Field label={tr("لغة المحتوى")}>
           <select
             className="studio-input"
             value={draft.storyLanguage}
             onChange={event => update("storyLanguage", event.target.value)}
           >
-            <option value="ar">العربية</option>
+            <option value="ar">{tr("العربية")}</option>
             <option value="en">English</option>
           </select>
         </Field>
         <ImageUploadField
-          label="صورة غلاف القصة (اختياري)"
+          label={tr("صورة غلاف القصة (اختياري)")}
           value={draft.coverImageUrl}
           onChange={value => update("coverImageUrl", value)}
           onUpload={onUpload}
@@ -415,12 +415,11 @@ function StoryForm({
           ) : (
             <Save size={16} />
           )}
-          {isNew ? "إنشاء القصة" : "حفظ التعديلات"}
+          {isNew ? tr("إنشاء القصة") : tr("حفظ التعديلات")}
         </Button>
         {onCancel && (
           <Button type="button" variant="outline" onClick={onCancel}>
-            إلغاء
-          </Button>
+            {tr("إلغاء")}</Button>
         )}
       </div>
     </form>
@@ -482,12 +481,12 @@ function StageForm({
           <Layers3 size={18} />
         </span>
         <div>
-          <h3>{isNew ? "إضافة مرحلة جديدة" : "تعديل المرحلة"}</h3>
-          <p>كل مرحلة هي محطة في الرحلة التعليمية.</p>
+          <h3>{isNew ? tr("إضافة مرحلة جديدة") : tr("تعديل المرحلة")}</h3>
+          <p>{tr("كل مرحلة هي محطة في الرحلة التعليمية.")}</p>
         </div>
       </div>
       <div className="studio-form-grid">
-        <Field label="رقم المرحلة *">
+        <Field label={tr("رقم المرحلة *")}>
           <TextInput
             type="number"
             min="1"
@@ -496,63 +495,63 @@ function StageForm({
             onChange={event => update("stageNumber", event.target.value)}
           />
         </Field>
-        <Field label="عنوان المرحلة *">
+        <Field label={tr("عنوان المرحلة *")}>
           <TextInput
             required
             value={draft.title}
             onChange={event => update("title", event.target.value)}
-            placeholder="مثال: الصلاة والطلب"
+            placeholder={tr("مثال: الصلاة والطلب")}
           />
         </Field>
-        <Field label="العنوان الفرعي" wide>
+        <Field label={tr("العنوان الفرعي")} wide>
           <TextInput
             value={draft.subtitle}
             onChange={event => update("subtitle", event.target.value)}
-            placeholder="وصف قصير يظهر قبل بدء اللعب"
+            placeholder={tr("وصف قصير يظهر قبل بدء اللعب")}
           />
         </Field>
-        <Field label="وصف المرحلة" wide>
+        <Field label={tr("وصف المرحلة")} wide>
           <TextArea
             rows={3}
             value={draft.description}
             onChange={event => update("description", event.target.value)}
-            placeholder="ماذا يحدث في هذه المحطة؟"
+            placeholder={tr("ماذا يحدث في هذه المحطة؟")}
           />
         </Field>
-        <Field label="التلميح" wide>
+        <Field label={tr("التلميح")} wide>
           <TextArea
             rows={2}
             value={draft.hint}
             onChange={event => update("hint", event.target.value)}
-            placeholder="تلميح يساعد اللاعب دون كشف الإجابة"
+            placeholder={tr("تلميح يساعد اللاعب دون كشف الإجابة")}
           />
         </Field>
-        <Field label="الشرح التعليمي" wide>
+        <Field label={tr("الشرح التعليمي")} wide>
           <TextArea
             rows={3}
             value={draft.educationalExplanation}
             onChange={event =>
               update("educationalExplanation", event.target.value)
             }
-            placeholder="الشرح الذي سيظهر بعد اكتمال المرحلة"
+            placeholder={tr("الشرح الذي سيظهر بعد اكتمال المرحلة")}
           />
         </Field>
-        <Field label="الهدف من المرحلة" wide>
+        <Field label={tr("الهدف من المرحلة")} wide>
           <TextArea
             rows={2}
             value={draft.learningObjective}
             onChange={event => update("learningObjective", event.target.value)}
-            placeholder="ما الفكرة التي نريد تثبيتها؟"
+            placeholder={tr("ما الفكرة التي نريد تثبيتها؟")}
           />
         </Field>
         <ImageUploadField
-          label="الصورة الأصلية"
+          label={tr("الصورة الأصلية")}
           value={draft.imageUrl}
           onChange={value => update("imageUrl", value)}
           onUpload={onUpload}
         />
         <ImageUploadField
-          label="الصورة المشوشة (اختياري)"
+          label={tr("الصورة المشوشة (اختياري)")}
           value={draft.blurredImageUrl}
           onChange={value => update("blurredImageUrl", value)}
           onUpload={onUpload}
@@ -563,23 +562,21 @@ function StageForm({
         <div className="studio-panel-heading">
           <div>
             <span className="studio-kicker">CATEGORY CARD LIMITS</span>
-            <h4>حدود كروت الفئات</h4>
+            <h4>{tr("حدود كروت الفئات")}</h4>
             <p className="category-limit-editor__hint">
-              كل مرحلة لها حدودها المستقلة. «المطلوب» هو عدد الكروت لإكمال الفئة، و«الأقصى» هو سقف القبول.
-            </p>
+              {tr("كل مرحلة لها حدودها المستقلة. «المطلوب» هو عدد الكروت لإكمال الفئة، و«الأقصى» هو سقف القبول.")}</p>
           </div>
           <label className="category-limit-editor__mode">
-            وضع الإكمال
-            <select value={mode} onChange={event => setMode(event.target.value as CompletionMode)}>
-              <option value="exact">إكمال دقيق (حتى العدد المطلوب)</option>
-              <option value="maximum">سعة قصوى (حتى الحد الأقصى)</option>
+            {tr("وضع الإكمال")}<select value={mode} onChange={event => setMode(event.target.value as CompletionMode)}>
+              <option value="exact">{tr("إكمال دقيق (حتى العدد المطلوب)")}</option>
+              <option value="maximum">{tr("سعة قصوى (حتى الحد الأقصى)")}</option>
             </select>
           </label>
         </div>
         <div className="category-limit-grid">
-          <span>الفئة</span>
-          <span>المطلوب</span>
-          <span>الأقصى</span>
+          <span>{tr("الفئة")}</span>
+          <span>{tr("المطلوب")}</span>
+          <span>{tr("الأقصى")}</span>
           {categories.map(category => {
             const Icon = categoryIcon(category);
             const value = limits[String(category.id)] ?? { required: "0", max: "0" };
@@ -588,7 +585,7 @@ function StageForm({
                 <span className="category-limit-row__name">
                   <span className="category-dot" aria-hidden="true" />
                   <Icon size={16} aria-hidden="true" />
-                  <strong>{category.nameAr}</strong>
+                  <strong>{categoryLabel(category)}</strong>
                   <small>{category.nameEn}</small>
                 </span>
                 <input
@@ -596,7 +593,7 @@ function StageForm({
                   min="0"
                   max="500"
                   step="1"
-                  aria-label={`${category.nameAr} المطلوب`}
+                  aria-label={`${categoryLabel(category)} ${tr("المطلوب")}`}
                   value={value.required}
                   onChange={event => updateLimit(category.id, "required", event.target.value)}
                 />
@@ -605,7 +602,7 @@ function StageForm({
                   min="0"
                   max="500"
                   step="1"
-                  aria-label={`${category.nameAr} الأقصى`}
+                  aria-label={`${categoryLabel(category)} ${tr("الأقصى")}`}
                   value={value.max}
                   onChange={event => updateLimit(category.id, "max", event.target.value)}
                 />
@@ -614,8 +611,8 @@ function StageForm({
           })}
         </div>
         <div className="category-limit-summary">
-          <span>إجمالي السعة المطلوبة: <strong>{totalRequired}</strong> كارت</span>
-          {totalRequired === 0 && <span className="category-limit-summary__warn">أضف عددًا مطلوبًا أكبر من صفر.</span>}
+          <span>{tr("إجمالي السعة المطلوبة:")}<strong>{totalRequired}</strong> {tr("كارت")}</span>
+          {totalRequired === 0 && <span className="category-limit-summary__warn">{tr("أضف عددًا مطلوبًا أكبر من صفر.")}</span>}
         </div>
       </section>
 
@@ -626,11 +623,10 @@ function StageForm({
           ) : (
             <Save size={16} />
           )}
-          {isNew ? "إضافة المرحلة" : "حفظ المرحلة"}
+          {isNew ? tr("إضافة المرحلة") : tr("حفظ المرحلة")}
         </Button>
         <Button type="button" variant="outline" onClick={onCancel}>
-          إلغاء
-        </Button>
+          {tr("إلغاء")}</Button>
       </div>
     </form>
   );
@@ -674,12 +670,12 @@ function PuzzleForm({
           <ListChecks size={18} />
         </span>
         <div>
-          <h3>إعداد Puzzle</h3>
-          <p>يتم توليد شبكة القطع وحفظها تلقائيًا مع إعداد المرحلة.</p>
+          <h3>{tr("إعداد Puzzle")}</h3>
+          <p>{tr("يتم توليد شبكة القطع وحفظها تلقائيًا مع إعداد المرحلة.")}</p>
         </div>
       </div>
       <div className="studio-form-grid">
-        <Field label="عدد الصفوف *" hint="من 1 إلى 20 صفًا.">
+        <Field label={tr("عدد الصفوف *")} hint={tr("من 1 إلى 20 صفًا.")}>
           <TextInput
             type="number"
             min="1"
@@ -689,7 +685,7 @@ function PuzzleForm({
             onChange={event => updateGrid("rows", event.target.value)}
           />
         </Field>
-        <Field label="عدد الأعمدة *" hint="من 1 إلى 20 عمودًا.">
+        <Field label={tr("عدد الأعمدة *")} hint={tr("من 1 إلى 20 عمودًا.")}>
           <TextInput
             type="number"
             min="1"
@@ -699,19 +695,18 @@ function PuzzleForm({
             onChange={event => updateGrid("columns", event.target.value)}
           />
         </Field>
-        <Field label="إجمالي القطع" hint="يُحسب تلقائيًا: الصفوف × الأعمدة.">
+        <Field label={tr("إجمالي القطع")} hint={tr("يُحسب تلقائيًا: الصفوف × الأعمدة.")}>
           <TextInput value={draft.totalPieces} readOnly aria-readonly="true" />
         </Field>
       </div>
       <div className="studio-empty studio-empty--inline" style={{ marginTop: 16, padding: 14, alignItems: "start", textAlign: "start" }}>
-        <strong>{pieceCount ? `تم توليد ${pieceCount} قطعة` : "لم يتم توليد قطع بعد"}</strong>
-        <span>عند الحفظ، تُستبدل القطع القديمة بالشبكة الجديدة داخل عملية واحدة.</span>
+        <strong>{pieceCount ? tr("تم توليد {count} قطعة", { count: pieceCount }) : tr("لم يتم توليد قطع بعد")}</strong>
+        <span>{tr("عند الحفظ، تُستبدل القطع القديمة بالشبكة الجديدة داخل عملية واحدة.")}</span>
       </div>
       <div className="studio-form-actions">
         <Button type="submit" className="button-gold" disabled={submitting || !draft.totalPieces}>
           {submitting ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-          حفظ وتوليد القطع
-        </Button>
+          {tr("حفظ وتوليد القطع")}</Button>
       </div>
     </form>
   );
@@ -753,20 +748,20 @@ function CardForm({
           <FileText size={18} />
         </span>
         <div>
-          <h3>{isNew ? "إضافة كارت تعليمي" : "تعديل الكارت"}</h3>
-          <p>الكارت الجيد يضيف معلومة، لا مجرد إجابة صحيحة.</p>
+          <h3>{isNew ? tr("إضافة كارت تعليمي") : tr("تعديل الكارت")}</h3>
+          <p>{tr("الكارت الجيد يضيف معلومة، لا مجرد إجابة صحيحة.")}</p>
         </div>
       </div>
       <div className="studio-form-grid">
-        <Field label="عنوان الكارت *" wide>
+        <Field label={tr("عنوان الكارت *")} wide>
           <TextInput
             required
             value={draft.title}
             onChange={event => update("title", event.target.value)}
-            placeholder="مثال: نحميا يسمع الخبر"
+            placeholder={tr("مثال: نحميا يسمع الخبر")}
           />
         </Field>
-        <Field label="نوع الكارت">
+        <Field label={tr("نوع الكارت")}>
           <select
             className="studio-input"
             value={draft.cardType}
@@ -774,12 +769,12 @@ function CardForm({
           >
             {Object.entries(cardTypeLabels).map(([value, label]) => (
               <option key={value} value={value}>
-                {label}
+                {tr(label)}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="الصعوبة">
+        <Field label={tr("الصعوبة")}>
           <select
             className="studio-input"
             value={draft.difficulty}
@@ -787,105 +782,105 @@ function CardForm({
           >
             {Object.entries(difficultyLabels).map(([value, label]) => (
               <option key={value} value={value}>
-                {label}
+                {tr(label)}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="الفئة *" hint="كل كارت ينتمي لفئة واحدة فقط.">
+        <Field label={tr("الفئة *")} hint={tr("كل كارت ينتمي لفئة واحدة فقط.")}>
           <select
             className="studio-input"
             required
             value={draft.categoryId}
             onChange={event => update("categoryId", event.target.value)}
           >
-            <option value="">اختر الفئة</option>
+            <option value="">{tr("اختر الفئة")}</option>
             {categories.map(category => (
               <option key={category.id} value={category.id}>
-                {category.nameAr} — {category.nameEn}
+                {categoryLabel(category)}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="المرحلة المرتبطة">
+        <Field label={tr("المرحلة المرتبطة")}>
           <select
             className="studio-input"
             value={draft.stageId}
             onChange={event => update("stageId", event.target.value)}
           >
-            <option value="">كارت عام للقصة</option>
+            <option value="">{tr("كارت عام للقصة")}</option>
             {stages.map(stage => (
               <option key={stage.id} value={stage.id}>
-                المرحلة {stage.stageNumber} — {stage.title}
+                {tr("المرحلة {n}", { n: stage.stageNumber })} — {stage.title}
               </option>
             ))}
           </select>
         </Field>
-        <Field label="قطعة الصورة (اختياري)" hint="اتركها فارغة لكشف القطعة التالية تلقائيًا.">
+        <Field label={tr("قطعة الصورة (اختياري)")} hint={tr("اتركها فارغة لكشف القطعة التالية تلقائيًا.")}>
           <TextInput
             type="number"
             min="1"
             value={draft.puzzlePieceId}
             onChange={event => update("puzzlePieceId", event.target.value)}
-            placeholder="رقم القطعة"
+            placeholder={tr("رقم القطعة")}
           />
         </Field>
         {selectedCategory && (
           <div className="card-preview" style={categoryStyle(selectedCategory.color)}>
             <span className="card-category-badge">
               <PreviewIcon size={14} aria-hidden="true" />
-              {selectedCategory.nameAr}
+              {categoryLabel(selectedCategory)}
             </span>
-            <strong>{draft.title || "عنوان الكارت"}</strong>
-            <p>{draft.body || "محتوى الكارت سيظهر هنا."}</p>
+            <strong>{draft.title || tr("عنوان الكارت")}</strong>
+            <p>{draft.body || tr("محتوى الكارت سيظهر هنا.")}</p>
           </div>
         )}
-        <Field label="محتوى الكارت *" wide>
+        <Field label={tr("محتوى الكارت *")} wide>
           <TextArea
             required
             rows={5}
             value={draft.body}
             onChange={event => update("body", event.target.value)}
-            placeholder="المعلومة التي سيقرأها اللاعب ويحاول ربطها بالمرحلة…"
+            placeholder={tr("المعلومة التي سيقرأها اللاعب ويحاول ربطها بالمرحلة…")}
           />
         </Field>
-        <Field label="شرح إضافي" wide>
+        <Field label={tr("شرح إضافي")} wide>
           <TextArea
             rows={3}
             value={draft.detail}
             onChange={event => update("detail", event.target.value)}
-            placeholder="تفصيل يظهر عند المراجعة أو في القصة النهائية"
+            placeholder={tr("تفصيل يظهر عند المراجعة أو في القصة النهائية")}
           />
         </Field>
-        <Field label="الشرح التعليمي" wide>
+        <Field label={tr("الشرح التعليمي")} wide>
           <TextArea
             rows={3}
             value={draft.educationalExplanation}
             onChange={event =>
               update("educationalExplanation", event.target.value)
             }
-            placeholder="لماذا هذه المعلومة مهمة؟"
+            placeholder={tr("لماذا هذه المعلومة مهمة؟")}
           />
         </Field>
-        <Field label="مرجع كتابي">
+        <Field label={tr("مرجع كتابي")}>
           <TextInput
             value={draft.biblicalReference}
             onChange={event => update("biblicalReference", event.target.value)}
-            placeholder="نحميا 1: 3"
+            placeholder={tr("نحميا 1: 3")}
           />
         </Field>
-        <Field label="السؤال المرتبط">
+        <Field label={tr("السؤال المرتبط")}>
           <TextInput
             value={draft.question}
             onChange={event => update("question", event.target.value)}
-            placeholder="سؤال للمراجعة النهائية"
+            placeholder={tr("سؤال للمراجعة النهائية")}
           />
         </Field>
-        <Field label="الإجابة">
+        <Field label={tr("الإجابة")}>
           <TextInput
             value={draft.answer}
             onChange={event => update("answer", event.target.value)}
-            placeholder="الإجابة النموذجية"
+            placeholder={tr("الإجابة النموذجية")}
           />
         </Field>
         <label className="studio-check">
@@ -895,8 +890,7 @@ function CardForm({
             onChange={event => update("isDistractor", event.target.checked)}
           />
           <span>
-            <Check size={13} /> كارت مشتت
-          </span>
+            <Check size={13} /> {tr("كارت مشتت")}</span>
         </label>
         <label className="studio-check">
           <input
@@ -905,8 +899,7 @@ function CardForm({
             onChange={event => update("active", event.target.checked)}
           />
           <span>
-            <Check size={13} /> متاح للاستخدام
-          </span>
+            <Check size={13} /> {tr("متاح للاستخدام")}</span>
         </label>
       </div>
       <div className="studio-form-actions">
@@ -916,11 +909,10 @@ function CardForm({
           ) : (
             <Save size={16} />
           )}
-          {isNew ? "إضافة الكارت" : "حفظ الكارت"}
+          {isNew ? tr("إضافة الكارت") : tr("حفظ الكارت")}
         </Button>
         <Button type="button" variant="outline" onClick={onCancel}>
-          إلغاء
-        </Button>
+          {tr("إلغاء")}</Button>
       </div>
     </form>
   );
@@ -946,7 +938,7 @@ function Modal({
           className="studio-modal__close"
           type="button"
           onClick={onClose}
-          aria-label="إغلاق"
+          aria-label={tr("إغلاق")}
         >
           <X size={18} />
         </button>
@@ -957,6 +949,8 @@ function Modal({
 }
 
 export default function ContentStudio() {
+  // Subscribes the page to language changes so every `tr()` below re-renders.
+  useLanguage();
   const auth = useAuth();
   const [, navigate] = useLocation();
   const foundation = trpc.foundation.bootstrap.useQuery(undefined, {
@@ -1033,7 +1027,7 @@ export default function ContentStudio() {
 
   const createStoryMutation = trpc.content.createStory.useMutation({
     onSuccess: async ({ id }) => {
-      toast.success("تم إنشاء القصة");
+      toast.success(tr("تم إنشاء القصة"));
       setModal(null);
       setSelectedId(id);
       await refresh();
@@ -1042,7 +1036,7 @@ export default function ContentStudio() {
   });
   const updateStoryMutation = trpc.content.updateStory.useMutation({
     onSuccess: async () => {
-      toast.success("تم حفظ بيانات القصة");
+      toast.success(tr("تم حفظ بيانات القصة"));
       setModal(null);
       await refresh();
     },
@@ -1050,14 +1044,14 @@ export default function ContentStudio() {
   });
   const archiveStoryMutation = trpc.content.archiveStory.useMutation({
     onSuccess: async () => {
-      toast.success("تمت أرشفة القصة");
+      toast.success(tr("تمت أرشفة القصة"));
       await refresh();
     },
     onError: error => toast.error(error.message),
   });
   const createStageMutation = trpc.content.createStage.useMutation({
     onSuccess: async () => {
-      toast.success("تمت إضافة المرحلة");
+      toast.success(tr("تمت إضافة المرحلة"));
       setModal(null);
       await refresh();
     },
@@ -1080,7 +1074,7 @@ export default function ContentStudio() {
   };
   const updateStageMutation = trpc.content.updateStage.useMutation({
     onSuccess: async () => {
-      toast.success("تم حفظ المرحلة");
+      toast.success(tr("تم حفظ المرحلة"));
       setModal(null);
       await refresh();
     },
@@ -1088,7 +1082,7 @@ export default function ContentStudio() {
   });
   const savePuzzleMutation = trpc.content.savePuzzleConfig.useMutation({
     onSuccess: async result => {
-      toast.success(`تم حفظ إعداد Puzzle وتوليد ${result.pieceCount} قطعة`);
+      toast.success(tr("تم حفظ إعداد Puzzle وتوليد {count} قطعة", { count: result.pieceCount }));
       if (selectedId && editingStageId) {
         await utils.content.getPuzzleConfig.invalidate({
           storyId: selectedId,
@@ -1106,7 +1100,7 @@ export default function ContentStudio() {
   });
   const createCardMutation = trpc.content.createCard.useMutation({
     onSuccess: async () => {
-      toast.success("تمت إضافة الكارت");
+      toast.success(tr("تمت إضافة الكارت"));
       setModal(null);
       await refresh();
     },
@@ -1114,7 +1108,7 @@ export default function ContentStudio() {
   });
   const updateCardMutation = trpc.content.updateCard.useMutation({
     onSuccess: async () => {
-      toast.success("تم حفظ الكارت");
+      toast.success(tr("تم حفظ الكارت"));
       setModal(null);
       await refresh();
     },
@@ -1216,7 +1210,7 @@ export default function ContentStudio() {
     return (
       <div className="loading-screen">
         <div className="loading-spinner" />
-        <span>نفتح استوديو المحتوى…</span>
+        <span>{tr("نفتح استوديو المحتوى…")}</span>
       </div>
     );
   if (!auth.isAuthenticated) {
@@ -1227,9 +1221,9 @@ export default function ContentStudio() {
     return (
       <div className="loading-screen">
         <CircleAlert size={28} />
-        <span>هذه المساحة متاحة لمسؤولي المحتوى فقط.</span>
+        <span>{tr("هذه المساحة متاحة لمسؤولي المحتوى فقط.")}</span>
         <Link href="/workspace">
-          <Button variant="outline">العودة للمساحة الرئيسية</Button>
+          <Button variant="outline">{tr("العودة للمساحة الرئيسية")}</Button>
         </Link>
       </div>
     );
@@ -1269,7 +1263,7 @@ export default function ContentStudio() {
       })
       .filter(limit => limit.requiredCount > 0 || limit.maxCount > 0);
     if (configured.some(limit => limit.maxCount < limit.requiredCount)) {
-      toast.error("الحد الأقصى يجب أن يكون أكبر من أو يساوي العدد المطلوب.");
+      toast.error(tr("الحد الأقصى يجب أن يكون أكبر من أو يساوي العدد المطلوب."));
       return;
     }
     try {
@@ -1283,7 +1277,7 @@ export default function ContentStudio() {
           completionMode: mode,
           limits: configured,
         });
-        toast.success("تم حفظ حدود الفئات للمرحلة");
+        toast.success(tr("تم حفظ حدود الفئات للمرحلة"));
       }
       setModal(null);
       await refresh();
@@ -1321,7 +1315,7 @@ export default function ContentStudio() {
       puzzlePieceId: draft.puzzlePieceId ? Number(draft.puzzlePieceId) : null,
     };
     if (!Number.isInteger(payload.categoryId) || payload.categoryId <= 0) {
-      toast.error("اختر فئة للكارت قبل الحفظ.");
+      toast.error(tr("اختر فئة للكارت قبل الحفظ."));
       return;
     }
     if (cardForEdit)
@@ -1334,19 +1328,19 @@ export default function ContentStudio() {
       <header className="studio-topbar">
         <StudioBrand />
         <div className="studio-topbar__middle">
-          <span className="studio-breadcrumb">لوحة التحكم /</span>
-          <strong>استوديو المحتوى</strong>
+          <span className="studio-breadcrumb">{tr("لوحة التحكم /")}</span>
+          <strong>{tr("استوديو المحتوى")}</strong>
         </div>
         <div className="studio-topbar__actions">
           <ThemeControls />
           <div className="studio-user">
             <span>{(auth.user?.name || "A").slice(0, 1).toUpperCase()}</span>
-            <small>{auth.user?.name || "مسؤول المحتوى"}</small>
+            <small>{auth.user?.name || tr("مسؤول المحتوى")}</small>
           </div>
           <button
             className="studio-logout"
             onClick={() => void auth.logout()}
-            aria-label="تسجيل الخروج"
+            aria-label={tr("تسجيل الخروج")}
           >
             <LogOut size={16} />
           </button>
@@ -1357,17 +1351,16 @@ export default function ContentStudio() {
           <div className="studio-sidebar__intro">
             <span className="studio-kicker">CONTENT WORKSHOP</span>
             <h1>
-              ابنِ القصة
-              <br />
-              <em>قطعةً قطعة.</em>
+              {tr("ابنِ القصة")}<br />
+              <em>{tr("قطعةً قطعة.")}</em>
             </h1>
-            <p>كل قرار هنا سيظهر لاحقًا في رحلة اللاعب.</p>
+            <p>{tr("كل قرار هنا سيظهر لاحقًا في رحلة اللاعب.")}</p>
           </div>
           <div className="studio-sidebar__section">
-            <div className="studio-sidebar__label">المحتوى</div>
+            <div className="studio-sidebar__label">{tr("المحتوى")}</div>
             <button className="studio-side-item studio-side-item--active">
               <BookOpenCheck size={17} />
-              <span>القصص والمراحل</span>
+              <span>{tr("القصص والمراحل")}</span>
               <ChevronLeft size={14} />
             </button>
             <button
@@ -1378,7 +1371,7 @@ export default function ContentStudio() {
               }}
             >
               <FileText size={17} />
-              <span>مكتبة الكروت</span>
+              <span>{tr("مكتبة الكروت")}</span>
               <small>
                 {storiesQuery.data?.reduce(
                   (sum, item) => sum + item.cardCount,
@@ -1388,32 +1381,30 @@ export default function ContentStudio() {
             </button>
           </div>
           <div className="studio-sidebar__section">
-            <div className="studio-sidebar__label">سير الاعتماد</div>
+            <div className="studio-sidebar__label">{tr("سير الاعتماد")}</div>
             <div className="studio-workflow">
-              <span className="studio-workflow__active">مسودة</span>
+              <span className="studio-workflow__active">{tr("مسودة")}</span>
               <i />
-              <span>مراجعة</span>
+              <span>{tr("مراجعة")}</span>
               <i />
-              <span>اعتماد</span>
+              <span>{tr("اعتماد")}</span>
               <i />
-              <span>نشر</span>
+              <span>{tr("نشر")}</span>
             </div>
           </div>
           <div className="studio-sidebar__footer">
             <span>
-              <Sparkles size={13} /> المرحلة الثانية
-            </span>
+              <Sparkles size={13} /> {tr("المرحلة الثانية")}</span>
             <Link href="/workspace">
-              <ArrowRight size={14} /> العودة للأساس
-            </Link>
+              <ArrowRight size={14} /> {tr("العودة للأساس")}</Link>
           </div>
         </aside>
         <main className="studio-main">
           <div className="studio-page-heading">
             <div>
               <span className="studio-kicker">STORY BUILDER / 02</span>
-              <h2>القصص والمراحل</h2>
-              <p>أنشئ المحتوى الذي سيحوّل المعلومة إلى رحلة لا تُنسى.</p>
+              <h2>{tr("القصص والمراحل")}</h2>
+              <p>{tr("أنشئ المحتوى الذي سيحوّل المعلومة إلى رحلة لا تُنسى.")}</p>
             </div>
             <Button
               className="button-gold"
@@ -1422,19 +1413,17 @@ export default function ContentStudio() {
                 setModal("story");
               }}
             >
-              <Plus size={17} /> قصة جديدة
-            </Button>
+              <Plus size={17} /> {tr("قصة جديدة")}</Button>
           </div>
           <div className="studio-content-grid">
             <section className="studio-library">
               <div className="studio-library__header">
                 <div>
                   <span className="studio-kicker">LIBRARY</span>
-                  <h3>قصصك</h3>
+                  <h3>{tr("قصصك")}</h3>
                 </div>
                 <span className="studio-count">
-                  {storiesQuery.data?.length ?? 0} قصة
-                </span>
+                  {storiesQuery.data?.length ?? 0} {tr("قصة")}</span>
               </div>
               {storiesQuery.isLoading ? (
                 <div className="studio-empty">
@@ -1457,9 +1446,7 @@ export default function ContentStudio() {
                       <span className="studio-story-item__body">
                         <strong>{item.title}</strong>
                         <small>
-                          {item.category || "بدون تصنيف"} · {item.stageCount}{" "}
-                          مراحل · {item.cardCount} كروت
-                        </small>
+                          {item.category || tr("بدون تصنيف")} · {tr("{stages} مراحل · {cards} كروت", { stages: item.stageCount, cards: item.cardCount })}</small>
                       </span>
                       <StatusBadge status={item.status} />
                     </button>
@@ -1468,15 +1455,14 @@ export default function ContentStudio() {
               ) : (
                 <div className="studio-empty">
                   <BookOpenCheck size={28} />
-                  <strong>لم تُنشئ قصة بعد</strong>
-                  <span>ابدأ برحلة صغيرة، ثم أضف مراحلها وكروتها.</span>
+                  <strong>{tr("لم تُنشئ قصة بعد")}</strong>
+                  <span>{tr("ابدأ برحلة صغيرة، ثم أضف مراحلها وكروتها.")}</span>
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => setModal("story")}
                   >
-                    <CirclePlus size={15} /> إنشاء أول قصة
-                  </Button>
+                    <CirclePlus size={15} /> {tr("إنشاء أول قصة")}</Button>
                 </div>
               )}
             </section>
@@ -1484,19 +1470,18 @@ export default function ContentStudio() {
               {storyQuery.isLoading ? (
                 <div className="studio-empty studio-empty--large">
                   <Loader2 className="animate-spin" size={24} />
-                  <span>نحمّل تفاصيل الرحلة…</span>
+                  <span>{tr("نحمّل تفاصيل الرحلة…")}</span>
                 </div>
               ) : !story ? (
                 <div className="studio-empty studio-empty--large">
                   <BookOpenCheck size={38} />
-                  <strong>اختر قصة من المكتبة</strong>
-                  <span>أو ابدأ قصة جديدة لتفتح مساحة البناء.</span>
+                  <strong>{tr("اختر قصة من المكتبة")}</strong>
+                  <span>{tr("أو ابدأ قصة جديدة لتفتح مساحة البناء.")}</span>
                   <Button
                     className="button-gold"
                     onClick={() => setModal("story")}
                   >
-                    <Plus size={16} /> قصة جديدة
-                  </Button>
+                    <Plus size={16} /> {tr("قصة جديدة")}</Button>
                 </div>
               ) : (
                 <>
@@ -1508,11 +1493,11 @@ export default function ContentStudio() {
                       <h3>{story.title}</h3>
                       <div className="studio-editor__meta">
                         <StatusBadge status={story.status} />
-                        <span>الإصدار {story.version}</span>
+                        <span>{tr("الإصدار {n}", { n: story.version })}</span>
                         <span>
-                          آخر تعديل{" "}
+                          {tr("آخر تعديل")}{" "}
                           {new Date(story.updatedAt).toLocaleDateString(
-                            "ar-EG"
+                            uiLanguage() === "ar" ? "ar-EG" : "en-GB"
                           )}
                         </span>
                       </div>
@@ -1527,8 +1512,7 @@ export default function ContentStudio() {
                           setEditingCardId(null);
                         }}
                       >
-                        <Pencil size={14} /> تعديل القصة
-                      </Button>
+                        <Pencil size={14} /> {tr("تعديل القصة")}</Button>
                       {story.status !== "published" &&
                         story.status !== "archived" &&
                         story.status !== "approved" && (
@@ -1547,8 +1531,8 @@ export default function ContentStudio() {
                           >
                             <ListChecks size={14} />{" "}
                             {story.status === "draft"
-                              ? "إرسال للمراجعة"
-                              : "اعتماد"}
+                              ? tr("إرسال للمراجعة")
+                              : tr("اعتماد")}
                           </Button>
                         )}
                       {story.status === "approved" &&
@@ -1561,8 +1545,7 @@ export default function ContentStudio() {
                           }
                           disabled={publishValidation.isLoading || publishValidation.data?.valid === false}
                         >
-                          <Check size={14} /> نشر الرحلة
-                        </Button>
+                          <Check size={14} /> {tr("نشر الرحلة")}</Button>
                       )}
                       {story.status !== "archived" &&
                         foundation.data?.permissions.canManageUsers && (
@@ -1571,12 +1554,11 @@ export default function ContentStudio() {
                             size="sm"
                             className="studio-danger-button"
                             onClick={() => {
-                              if (window.confirm("هل تريد أرشفة هذه القصة؟"))
+                              if (window.confirm(tr("هل تريد أرشفة هذه القصة؟")))
                                 archiveStoryMutation.mutate({ id: story.id });
                             }}
                           >
-                            <Trash2 size={14} /> أرشفة
-                          </Button>
+                            <Trash2 size={14} /> {tr("أرشفة")}</Button>
                         )}
                     </div>
                   </div>
@@ -1589,8 +1571,7 @@ export default function ContentStudio() {
                       }
                       onClick={() => setTab("overview")}
                     >
-                      بيانات القصة
-                    </button>
+                      {tr("بيانات القصة")}</button>
                     <button
                       className={
                         tab === "stages"
@@ -1599,7 +1580,7 @@ export default function ContentStudio() {
                       }
                       onClick={() => setTab("stages")}
                     >
-                      المراحل <b>{selected.stages.length}</b>
+                      {tr("المراحل")}<b>{selected.stages.length}</b>
                     </button>
                     <button
                       className={
@@ -1609,7 +1590,7 @@ export default function ContentStudio() {
                       }
                       onClick={() => setTab("cards")}
                     >
-                      الكروت <b>{selected.cards.length}</b>
+                      {tr("الكروت")}<b>{selected.cards.length}</b>
                     </button>
                   </div>
                   {tab === "overview" && (
@@ -1619,8 +1600,8 @@ export default function ContentStudio() {
                           <BookOpenCheck size={36} />
                           <span>
                             {story.coverImageUrl
-                              ? "صورة الغلاف مضافة"
-                              : "صورة الغلاف لم تُضف بعد"}
+                              ? tr("صورة الغلاف مضافة")
+                              : tr("صورة الغلاف لم تُضف بعد")}
                           </span>
                         </div>
                         <div>
@@ -1629,43 +1610,43 @@ export default function ContentStudio() {
                           </span>
                           <h4>
                             {story.subtitle ||
-                              "أضف عنوانًا فرعيًا يمنح الرحلة نغمتها الخاصة."}
+                              tr("أضف عنوانًا فرعيًا يمنح الرحلة نغمتها الخاصة.")}
                           </h4>
                           <p>
                             {story.description ||
-                              "لم تُكتب نبذة القصة بعد. استخدم تعديل القصة لإضافة السياق والهدف التعليمي."}
+                              tr("لم تُكتب نبذة القصة بعد. استخدم تعديل القصة لإضافة السياق والهدف التعليمي.")}
                           </p>
                         </div>
                       </div>
                       <div className="studio-overview-grid">
                         <div>
-                          <span>الهدف التعليمي</span>
+                          <span>{tr("الهدف التعليمي")}</span>
                           <strong>
-                            {story.educationalObjective || "لم يُحدد بعد"}
+                            {story.educationalObjective || tr("لم يُحدد بعد")}
                           </strong>
                         </div>
                         <div>
-                          <span>اللغة</span>
+                          <span>{tr("اللغة")}</span>
                           <strong>
                             {story.storyLanguage === "ar"
-                              ? "العربية"
+                              ? tr("العربية")
                               : "English"}
                           </strong>
                         </div>
                         <div>
-                          <span>الجاهزية</span>
+                          <span>{tr("الجاهزية")}</span>
                           <strong>
                             {publishValidation.isLoading
-                              ? "جارٍ التحقق…"
+                              ? tr("جارٍ التحقق…")
                               : publishValidation.data?.valid
-                                ? "جاهزة للنشر"
-                                : `${publishValidation.data?.issues.length ?? 0} ملاحظات قبل النشر`}
+                                ? tr("جاهزة للنشر")
+                                : tr("{count} ملاحظات قبل النشر", { count: publishValidation.data?.issues.length ?? 0 })}
                           </strong>
                         </div>
                       </div>
                       {publishValidation.data && !publishValidation.data.valid && (
                         <div className="studio-empty studio-empty--inline" style={{ marginTop: 16, padding: 18, alignItems: "start", justifyItems: "start", textAlign: "start" }}>
-                          <strong>متطلبات النشر</strong>
+                          <strong>{tr("متطلبات النشر")}</strong>
                           {publishValidation.data.issues.slice(0, 6).map(issue => (
                             <span key={`${issue.code}-${issue.stageId ?? "story"}`}>{issue.message}</span>
                           ))}
@@ -1678,7 +1659,7 @@ export default function ContentStudio() {
                       <div className="studio-panel-heading">
                         <div>
                           <span className="studio-kicker">STORY STAGES</span>
-                          <h4>محطات الرحلة</h4>
+                          <h4>{tr("محطات الرحلة")}</h4>
                         </div>
                         <Button
                           size="sm"
@@ -1688,8 +1669,7 @@ export default function ContentStudio() {
                             setModal("stage");
                           }}
                         >
-                          <Plus size={15} /> إضافة مرحلة
-                        </Button>
+                          <Plus size={15} /> {tr("إضافة مرحلة")}</Button>
                       </div>
                       {selected.stages.length ? (
                         <div className="studio-stage-list">
@@ -1703,13 +1683,13 @@ export default function ContentStudio() {
                                 <p>
                                   {stage.subtitle ||
                                     stage.description ||
-                                    "أضف وصفًا أو تلميحًا لهذه المرحلة."}
+                                    tr("أضف وصفًا أو تلميحًا لهذه المرحلة.")}
                                 </p>
                                 <div>
                                   <span>
                                     {stage.imageUrl
-                                      ? "صورة أصلية"
-                                      : "بدون صورة"}
+                                      ? tr("صورة أصلية")
+                                      : tr("بدون صورة")}
                                   </span>
                                   <span>
                                     {
@@ -1717,16 +1697,14 @@ export default function ContentStudio() {
                                         limit => limit.stageId === stage.id
                                       ).length
                                     }{" "}
-                                    فئات مهيّأة
-                                  </span>
+                                    {tr("فئات مهيّأة")}</span>
                                   <span>
                                     {
                                       selected.cards.filter(
                                         card => card.stageId === stage.id
                                       ).length
                                     }{" "}
-                                    كروت مرتبطة
-                                  </span>
+                                    {tr("كروت مرتبطة")}</span>
                                   {(selected.categoryLimits ?? [])
                                     .filter(limit => limit.stageId === stage.id)
                                     .map(limit => {
@@ -1738,7 +1716,7 @@ export default function ContentStudio() {
                                           style={categoryStyle(category?.color)}
                                         >
                                           <Icon size={12} aria-hidden="true" />{" "}
-                                          {category?.nameAr ?? limit.categoryId}{" "}
+                                          {category ? categoryLabel(category) : limit.categoryId}{" "}
                                           {limit.requiredCount}/{limit.maxCount}
                                         </span>
                                       );
@@ -1751,7 +1729,7 @@ export default function ContentStudio() {
                                     setEditingStageId(stage.id);
                                     setModal("stage");
                                   }}
-                                  aria-label="تعديل"
+                                  aria-label={tr("تعديل")}
                                 >
                                   <Pencil size={15} />
                                 </button>
@@ -1760,7 +1738,7 @@ export default function ContentStudio() {
                                   onClick={() => {
                                     if (
                                       window.confirm(
-                                        "حذف هذه المرحلة؟ الكروت المرتبطة ستصبح عامة."
+                                        tr("حذف هذه المرحلة؟ الكروت المرتبطة ستصبح عامة.")
                                       )
                                     )
                                       deleteStageMutation.mutate({
@@ -1768,7 +1746,7 @@ export default function ContentStudio() {
                                         id: stage.id,
                                       });
                                   }}
-                                  aria-label="حذف"
+                                  aria-label={tr("حذف")}
                                 >
                                   <Trash2 size={15} />
                                 </button>
@@ -1779,15 +1757,14 @@ export default function ContentStudio() {
                       ) : (
                         <div className="studio-empty studio-empty--inline">
                           <Layers3 size={28} />
-                          <strong>هذه القصة بلا مراحل</strong>
-                          <span>أضف أول محطة لتبدأ رحلة اللاعب.</span>
+                          <strong>{tr("هذه القصة بلا مراحل")}</strong>
+                          <span>{tr("أضف أول محطة لتبدأ رحلة اللاعب.")}</span>
                           <Button
                             size="sm"
                             className="button-gold"
                             onClick={() => setModal("stage")}
                           >
-                            <Plus size={15} /> إضافة المرحلة الأولى
-                          </Button>
+                            <Plus size={15} /> {tr("إضافة المرحلة الأولى")}</Button>
                         </div>
                       )}
                     </div>
@@ -1797,7 +1774,7 @@ export default function ContentStudio() {
                       <div className="studio-panel-heading">
                         <div>
                           <span className="studio-kicker">LEARNING CARDS</span>
-                          <h4>الكروت التعليمية</h4>
+                          <h4>{tr("الكروت التعليمية")}</h4>
                         </div>
                         <Button
                           size="sm"
@@ -1807,16 +1784,15 @@ export default function ContentStudio() {
                             setModal("card");
                           }}
                         >
-                          <Plus size={15} /> إضافة كارت
-                        </Button>
+                          <Plus size={15} /> {tr("إضافة كارت")}</Button>
                       </div>
-                      <div className="category-filter-bar" role="group" aria-label="تصفية الكروت حسب الفئة">
+                      <div className="category-filter-bar" role="group" aria-label={tr("تصفية الكروت حسب الفئة")}>
                         <button
                           type="button"
                           className={cardFilter === "all" ? "category-filter category-filter--active" : "category-filter"}
                           onClick={() => setCardFilter("all")}
                         >
-                          كل الكروت <span>{selected?.cards.length ?? 0}</span>
+                          {tr("كل الكروت")}<span>{selected?.cards.length ?? 0}</span>
                         </button>
                         {categories.map(category => {
                           const Icon = categoryIcon(category);
@@ -1829,7 +1805,7 @@ export default function ContentStudio() {
                               onClick={() => setCardFilter(String(category.id))}
                             >
                               <Icon size={14} aria-hidden="true" />
-                              {category.nameAr} <span>{categoryCounts.get(category.id) ?? 0}</span>
+                              {categoryLabel(category)} <span>{categoryCounts.get(category.id) ?? 0}</span>
                             </button>
                           );
                         })}
@@ -1853,21 +1829,21 @@ export default function ContentStudio() {
                                   <strong>{card.title}</strong>
                                   <span className="card-category-badge">
                                     <CardIcon size={12} aria-hidden="true" />
-                                    {cardCategory?.nameAr ?? "بدون فئة"}
+                                    {cardCategory ? categoryLabel(cardCategory) : tr("بدون فئة")}
                                   </span>
                                   {card.isDistractor && (
-                                    <Badge variant="destructive">مشتت</Badge>
+                                    <Badge variant="destructive">{tr("مشتت")}</Badge>
                                   )}
                                 </div>
                                 {card.body !== card.title && <p>{card.body}</p>}
                                 <small>
-                                  {cardTypeLabels[card.cardType]} ·{" "}
-                                  {difficultyLabels[card.difficulty]} ·{" "}
+                                  {tr(cardTypeLabels[card.cardType])} ·{" "}
+                                  {tr(difficultyLabels[card.difficulty])} ·{" "}
                                   {card.stageId
                                     ? selected.stages.find(
                                         stage => stage.id === card.stageId
-                                      )?.title || "مرحلة"
-                                    : "كارت عام"}
+                                      )?.title || tr("مرحلة")
+                                    : tr("كارت عام")}
                                 </small>
                               </div>
                               <div className="studio-row-actions">
@@ -1876,20 +1852,20 @@ export default function ContentStudio() {
                                     setEditingCardId(card.id);
                                     setModal("card");
                                   }}
-                                  aria-label="تعديل"
+                                  aria-label={tr("تعديل")}
                                 >
                                   <Pencil size={15} />
                                 </button>
                                 <button
                                   className="studio-danger-button"
                                   onClick={() => {
-                                    if (window.confirm("حذف هذا الكارت؟"))
+                                    if (window.confirm(tr("حذف هذا الكارت؟")))
                                       deleteCardMutation.mutate({
                                         storyId: story.id,
                                         id: card.id,
                                       });
                                   }}
-                                  aria-label="حذف"
+                                  aria-label={tr("حذف")}
                                 >
                                   <Trash2 size={15} />
                                 </button>
@@ -1901,17 +1877,15 @@ export default function ContentStudio() {
                       ) : (
                         <div className="studio-empty studio-empty--inline">
                           <FileText size={28} />
-                          <strong>لا توجد كروت في هذه الفئة</strong>
+                          <strong>{tr("لا توجد كروت في هذه الفئة")}</strong>
                           <span>
-                            الكروت هي أدوات الاكتشاف الأساسية في اللعبة.
-                          </span>
+                            {tr("الكروت هي أدوات الاكتشاف الأساسية في اللعبة.")}</span>
                           <Button
                             size="sm"
                             className="button-gold"
                             onClick={() => setModal("card")}
                           >
-                            <Plus size={15} /> إضافة أول كارت
-                          </Button>
+                            <Plus size={15} /> {tr("إضافة أول كارت")}</Button>
                         </div>
                       )}
                     </div>
@@ -1929,11 +1903,11 @@ export default function ContentStudio() {
               <BookOpenCheck size={18} />
             </span>
             <div>
-              <h3>{story ? "تعديل بيانات القصة" : "إنشاء قصة جديدة"}</h3>
+              <h3>{story ? tr("تعديل بيانات القصة") : tr("إنشاء قصة جديدة")}</h3>
               <p>
                 {story
-                  ? "حدّث هوية الرحلة وهدفها التعليمي."
-                  : "ابدأ بالعنوان، ثم أضف المراحل والكروت لاحقًا."}
+                  ? tr("حدّث هوية الرحلة وهدفها التعليمي.")
+                  : tr("ابدأ بالعنوان، ثم أضف المراحل والكروت لاحقًا.")}
               </p>
             </div>
           </div>

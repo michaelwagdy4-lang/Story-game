@@ -12,6 +12,7 @@ import {
 } from "@/lib/supabase";
 import { resolveEmailConfirmationCallback } from "@/lib/emailConfirmation";
 import type { TranslationKey } from "@/lib/i18n";
+import { tr } from "@/lib/uiText";
 
 /**
  * Maps a Supabase Auth failure to an accurate, translated message.
@@ -164,11 +165,11 @@ export default function Login() {
           className="control-button"
           onClick={toggleLanguage}
           aria-label={
-            language === "ar" ? "Switch to English layout" : "التبديل إلى العربية"
+            language === "ar" ? "Switch to English layout" : tr("التبديل إلى العربية")
           }
           lang={language === "ar" ? "en" : "ar"}
         >
-          {language === "ar" ? "EN" : "ع"}
+          {language === "ar" ? "EN" : tr("ع")}
         </button>
         <form onSubmit={submit} className="join-form">
           {mode === "signup" && (
