@@ -1,0 +1,376 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="fonts/fonts.css">
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; }
+  svg { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<svg id="art" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1600">
+  <defs>
+    <radialGradient id="bg" cx="800" cy="560" r="1150" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1f4fc4"/>
+      <stop offset=".45" stop-color="#143c9e"/>
+      <stop offset="1" stop-color="#0a215f"/>
+    </radialGradient>
+    <radialGradient id="sky" cx="800" cy="430" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8cc4ff" stop-opacity=".9"/>
+      <stop offset=".35" stop-color="#3f86e8" stop-opacity=".75"/>
+      <stop offset=".75" stop-color="#1c55c4" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#1c55c4" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="800" cy="270" r="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fffbe6"/>
+      <stop offset=".12" stop-color="#ffe9a3" stop-opacity=".95"/>
+      <stop offset=".35" stop-color="#ffc85a" stop-opacity=".45"/>
+      <stop offset=".7" stop-color="#ffb43c" stop-opacity=".08"/>
+      <stop offset="1" stop-color="#ffb43c" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bookGlow" cx="800" cy="790" r="380" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff2c2" stop-opacity=".85"/>
+      <stop offset=".4" stop-color="#ffd27a" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#ffd27a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="crossV" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#c98a22"/>
+      <stop offset=".22" stop-color="#ffd76e"/>
+      <stop offset=".5" stop-color="#fff3c4"/>
+      <stop offset=".78" stop-color="#f5bb45"/>
+      <stop offset="1" stop-color="#b3741a"/>
+    </linearGradient>
+    <linearGradient id="crossH" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c98a22"/>
+      <stop offset=".25" stop-color="#ffd76e"/>
+      <stop offset=".5" stop-color="#fff3c4"/>
+      <stop offset=".78" stop-color="#f5bb45"/>
+      <stop offset="1" stop-color="#b3741a"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe7a6"/>
+      <stop offset=".45" stop-color="#f6bd55"/>
+      <stop offset="1" stop-color="#d28f2e"/>
+    </linearGradient>
+    <linearGradient id="goldText" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe6a2"/>
+      <stop offset=".5" stop-color="#f8be57"/>
+      <stop offset="1" stop-color="#e09a35"/>
+    </linearGradient>
+    <linearGradient id="ringFade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" />
+      <stop offset=".78" stop-color="#fff" />
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="ringMask" maskUnits="userSpaceOnUse" x="0" y="0" width="1600" height="1600">
+      <rect x="0" y="100" width="1600" height="780" fill="url(#ringFade)"/>
+    </mask>
+    <linearGradient id="ringGold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#b8761c"/>
+      <stop offset=".25" stop-color="#ffd477"/>
+      <stop offset=".5" stop-color="#ffefc0"/>
+      <stop offset=".75" stop-color="#ffd477"/>
+      <stop offset="1" stop-color="#b8761c"/>
+    </linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f1dfb2"/>
+      <stop offset=".55" stop-color="#fff7e0"/>
+      <stop offset=".9" stop-color="#fff1cf"/>
+      <stop offset="1" stop-color="#d9bf86"/>
+    </linearGradient>
+    <linearGradient id="pageEdge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff0c0"/>
+      <stop offset=".5" stop-color="#e9b552"/>
+      <stop offset="1" stop-color="#a86d1e"/>
+    </linearGradient>
+    <linearGradient id="cover" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a2a1c"/>
+      <stop offset="1" stop-color="#140d08"/>
+    </linearGradient>
+    <linearGradient id="feather" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".7" stop-color="#f3f6fb"/>
+      <stop offset="1" stop-color="#d4deec"/>
+    </linearGradient>
+    <linearGradient id="dovebody" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e2e9f3"/>
+      <stop offset=".45" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dbe3ef"/>
+    </linearGradient>
+    <filter id="blur40" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="40"/></filter>
+    <filter id="blur14" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
+    <filter id="blur6" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="6"/></filter>
+    <filter id="cloud" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter>
+    <filter id="textShadow" x="-10%" y="-20%" width="120%" height="150%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#06123d" flood-opacity=".55"/>
+    </filter>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#06123d" flood-opacity=".45"/>
+    </filter>
+    <clipPath id="ringClip"><ellipse cx="800" cy="700" rx="582" ry="488"/></clipPath>
+  </defs>
+
+  <rect id="background" x="-400" y="-400" width="2400" height="2400" fill="url(#bg)"/>
+
+  <g id="emblem">
+    <!-- sky inside the ring -->
+    <g clip-path="url(#ringClip)">
+      <rect x="0" y="0" width="1600" height="1600" fill="url(#sky)"/>
+      <g id="clouds" filter="url(#cloud)" fill="#dceaff"></g>
+    </g>
+    <!-- ring -->
+    <ellipse mask="url(#ringMask)" cx="800" cy="700" rx="585" ry="490" fill="none" stroke="url(#ringGold)" stroke-width="9"/>
+
+    <!-- light -->
+    <circle cx="800" cy="270" r="430" fill="url(#halo)"/>
+    <g id="rays" filter="url(#blur6)"></g>
+
+    <!-- cross -->
+    <g filter="url(#blur40)" opacity=".85">
+      <rect x="752" y="80" width="96" height="760" rx="10" fill="#ffd76e"/>
+      <rect x="575" y="215" width="450" height="92" rx="10" fill="#ffd76e"/>
+    </g>
+    <g id="cross">
+      <rect x="760" y="92" width="80" height="740" rx="6" fill="url(#crossV)"/>
+      <rect x="586" y="224" width="428" height="76" rx="6" fill="url(#crossH)"/>
+      <rect x="760" y="224" width="80" height="76" fill="url(#crossV)" opacity=".9"/>
+      <rect x="760" y="92" width="80" height="740" rx="6" fill="none" stroke="#fff6d2" stroke-opacity=".7" stroke-width="3"/>
+      <rect x="586" y="224" width="428" height="76" rx="6" fill="none" stroke="#fff6d2" stroke-opacity=".7" stroke-width="3"/>
+      <circle cx="800" cy="262" r="58" fill="#fffbe8" opacity=".55" filter="url(#blur14)"/>
+      <path d="M800 236 L806 256 L826 262 L806 268 L800 288 L794 268 L774 262 L794 256 Z" fill="#fff"/>
+    </g>
+
+    <!-- dove -->
+    <g id="dove" filter="url(#softShadow)"></g>
+
+    <!-- book -->
+    <circle cx="800" cy="800" r="380" fill="url(#bookGlow)"/>
+    <g id="book" filter="url(#softShadow)"></g>
+    <ellipse cx="800" cy="770" rx="150" ry="60" fill="#fff6d6" opacity=".55" filter="url(#blur14)"/>
+  </g>
+
+  <g id="wordmark">
+    <text id="eliora" x="800" y="1172" text-anchor="middle" font-family="Cinzel" font-weight="700" font-size="300"
+          fill="url(#goldText)" filter="url(#textShadow)">ELIORA</text>
+    <g id="sparkle"></g>
+    <g id="arabic" font-family="Tajawal" fill="#f7e8c4" text-anchor="middle" direction="rtl" filter="url(#textShadow)">
+      <text id="ar1" x="800" y="1275" font-size="88" font-weight="700">برنامج ورشة العمل</text>
+      <text id="ar2" x="800" y="1370" font-size="74" font-weight="500">المسيح نور العالم</text>
+    </g>
+    <g id="rules"></g>
+    <g id="flourish" filter="url(#softShadow)">
+      <path id="flourishL" fill="url(#gold)"
+        d="M288 1318 C430 1394 640 1424 764 1480 C786 1490 796 1508 800 1538 L800 1502 C790 1486 772 1476 748 1466 C622 1414 420 1372 288 1318 Z"/>
+      <use href="#flourishL" transform="translate(1600 0) scale(-1 1)"/>
+    </g>
+  </g>
+</svg>
+<script>
+const NS = "http://www.w3.org/2000/svg";
+const el = (tag, attrs, parent) => {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (parent) parent.appendChild(node);
+  return node;
+};
+// Deterministic pseudo-random, so every export is identical.
+let seed = 7;
+const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+
+// Rays from the cross.
+const rays = document.getElementById("rays");
+for (let i = 0; i < 44; i++) {
+  const a = (i / 44) * Math.PI * 2 + rand() * 0.05;
+  const len = 260 + rand() * 260;
+  const w = 0.012 + rand() * 0.02;
+  const cx = 800, cy = 262;
+  const p = (ang, r) => `${cx + Math.cos(ang) * r} ${cy + Math.sin(ang) * r}`;
+  el("path", {
+    d: `M${p(a - w, 40)} L${p(a, len)} L${p(a + w, 40)} Z`,
+    fill: "#fff1b8",
+    opacity: (0.25 + rand() * 0.45).toFixed(2),
+  }, rays);
+}
+
+// Clouds low in the sky, either side.
+const clouds = document.getElementById("clouds");
+for (const side of [-1, 1]) {
+  for (let i = 0; i < 7; i++) {
+    el("ellipse", {
+      cx: 800 + side * (200 + i * 50 + rand() * 30),
+      cy: 600 - i * 18 + rand() * 30,
+      rx: 90 + rand() * 60,
+      ry: 18 + rand() * 12,
+      opacity: (0.18 + rand() * 0.2).toFixed(2),
+    }, clouds);
+  }
+}
+
+// Dove: left wing drawn, right wing mirrored.
+const dove = document.getElementById("dove");
+const wing = el("g", { id: "wingL" }, dove);
+// Silhouette: leading edge up to the tip, scalloped trailing edge back to the body.
+const tip = [505, 262];
+const trailing = [[528, 302], [553, 342], [581, 380], [613, 414], [650, 443], [690, 466], [736, 484], [786, 494]];
+let d = `M790 452 C748 380 640 272 ${tip[0]} ${tip[1]}`;
+let prev = tip;
+for (const pt of trailing) {
+  const mx = (prev[0] + pt[0]) / 2 - 16, my = (prev[1] + pt[1]) / 2 + 12;
+  d += ` Q${mx} ${my} ${pt[0]} ${pt[1]}`;
+  prev = pt;
+}
+d += " Z";
+el("path", { d, fill: "url(#feather)", stroke: "#b7c6dc", "stroke-width": 2 }, wing);
+// Feather separations from the wing arm to each scallop.
+const arm = t => { // point along the leading edge curve (cubic) at t
+  const P = [[790, 452], [748, 380], [640, 272], tip];
+  const u = 1 - t;
+  return [0, 1].map(k => u*u*u*P[0][k] + 3*u*u*t*P[1][k] + 3*u*t*t*P[2][k] + t*t*t*P[3][k]);
+};
+trailing.slice(0, -1).forEach((pt, i) => {
+  const a = arm(0.92 - i * 0.11);
+  el("path", {
+    d: `M${a[0]} ${a[1]} Q${(a[0] + pt[0]) / 2 + 6} ${(a[1] + pt[1]) / 2 - 4} ${pt[0]} ${pt[1]}`,
+    fill: "none", stroke: "#c3d0e3", "stroke-width": 2.2, "stroke-linecap": "round",
+  }, wing);
+});
+// Coverts: a smaller scalloped layer near the arm.
+let c = "M786 456 C748 404 684 334 606 306";
+const coverts = [[626, 342], [652, 374], [684, 402], [718, 426], [754, 446], [786, 462]];
+prev = [606, 306];
+for (const pt of coverts) {
+  c += ` Q${(prev[0] + pt[0]) / 2 - 10} ${(prev[1] + pt[1]) / 2 + 9} ${pt[0]} ${pt[1]}`;
+  prev = pt;
+}
+el("path", { d: c + " Z", fill: "#ffffff", stroke: "#c9d5e6", "stroke-width": 1.6 }, wing);
+el("use", { href: "#wingL", transform: "translate(1600 0) scale(-1 1)" }, dove);
+// Tail fan.
+for (let i = -2; i <= 2; i++) {
+  const ang = Math.PI / 2 + i * 0.16;
+  const len = 110 - Math.abs(i) * 10;
+  const bx = 800, by = 548;
+  const ex = bx + Math.cos(ang) * len, ey = by + Math.sin(ang) * len;
+  const nx = -Math.sin(ang) * 17, ny = Math.cos(ang) * 17;
+  el("path", {
+    d: `M${bx} ${by} Q${bx + nx + (ex - bx) * 0.6} ${by + ny + (ey - by) * 0.6} ${ex} ${ey} Q${bx - nx + (ex - bx) * 0.6} ${by - ny + (ey - by) * 0.6} ${bx} ${by} Z`,
+    fill: "url(#feather)", stroke: "#b7c6dc", "stroke-width": 1.6,
+  }, dove);
+}
+// Body and head.
+el("ellipse", { cx: 800, cy: 486, rx: 40, ry: 76, fill: "url(#dovebody)", stroke: "#b7c6dc", "stroke-width": 1.6 }, dove);
+el("circle", { cx: 800, cy: 404, r: 27, fill: "url(#dovebody)", stroke: "#b7c6dc", "stroke-width": 1.6 }, dove);
+el("path", { d: "M792 418 L800 434 L808 418 Z", fill: "#e3a33c" }, dove);
+el("circle", { cx: 789, cy: 401, r: 3.6, fill: "#2b2420" }, dove);
+el("circle", { cx: 811, cy: 401, r: 3.6, fill: "#2b2420" }, dove);
+for (const x of [786, 814]) el("path", { d: `M${x} 556 l-6 16 M${x} 556 l0 17 M${x} 556 l6 16`, stroke: "#c8843a", "stroke-width": 3.5, "stroke-linecap": "round" }, dove);
+
+// Book: left half drawn, right half mirrored.
+const book = document.getElementById("book");
+const half = el("g", { id: "bookL" }, book);
+el("path", { d: "M800 884 C690 836 520 822 282 852 L290 878 C520 848 690 862 800 906 Z", fill: "url(#cover)" }, half);
+el("path", { d: "M800 862 C690 814 520 800 306 830 L340 776 C540 752 700 776 800 832 Z", fill: "url(#pageEdge)" }, half);
+for (let i = 1; i < 7; i++) {
+  const t = i / 7;
+  const y0 = 832 + (862 - 832) * t, yo = 776 + (830 - 776) * t, xo = 340 + (306 - 340) * t;
+  el("path", { d: `M800 ${y0} C700 ${y0 - 50} 540 ${yo - 24} ${xo} ${yo}`, fill: "none", stroke: "#b07a28", "stroke-opacity": .45, "stroke-width": 1.4 }, half);
+}
+el("path", { d: "M800 832 C700 772 540 746 340 776 L352 698 C530 650 720 690 800 798 Z", fill: "url(#page)", stroke: "#cfae6a", "stroke-width": 1.5 }, half);
+// Lines of text that follow the page's curve.
+for (let r = 0; r < 13; r++) {
+  const t = (r + 1) / 14;
+  const yOuter = 712 + (766 - 712) * t, yInner = 806 + (826 - 806) * t;
+  const xs = 374 + 10 * t, xe = 770;
+  const path = `M${xs} ${yOuter} C${540} ${yOuter - 44 + 16 * t} ${700} ${yInner - 44} ${xe} ${yInner - 6}`;
+  el("path", {
+    d: path, fill: "none", stroke: "#8a7a5c", "stroke-opacity": .38, "stroke-width": 3,
+    "stroke-dasharray": `${30 + Math.round(rand() * 50)} 7 ${20 + Math.round(rand() * 40)} 6 ${40 + Math.round(rand() * 30)} 8`,
+  }, half);
+}
+el("use", { href: "#bookL", transform: "translate(1600 0) scale(-1 1)" }, book);
+el("path", { d: "M800 798 L800 906", stroke: "#8c6420", "stroke-width": 3 }, book);
+
+// Wordmark: fit ELIORA to 1160 wide and put the star inside the O.
+async function layout() {
+  await document.fonts.ready;
+  const word = document.getElementById("eliora");
+  const w = word.getComputedTextLength();
+  word.setAttribute("font-size", (300 * 1180 / w).toFixed(1));
+  const o = word.getExtentOfChar(3);
+  const cx = o.x + o.width / 2, cy = o.y + o.height * 0.55;
+  const s = o.width * 0.22;
+  const sparkle = document.getElementById("sparkle");
+  el("circle", { cx, cy, r: s * 1.3, fill: "#fff3c4", opacity: .55, filter: "url(#blur14)" }, sparkle);
+  el("path", {
+    d: `M${cx} ${cy - s} C${cx + s * .14} ${cy - s * .14} ${cx + s * .14} ${cy - s * .14} ${cx + s} ${cy} C${cx + s * .14} ${cy + s * .14} ${cx + s * .14} ${cy + s * .14} ${cx} ${cy + s} C${cx - s * .14} ${cy + s * .14} ${cx - s * .14} ${cy + s * .14} ${cx - s} ${cy} C${cx - s * .14} ${cy - s * .14} ${cx - s * .14} ${cy - s * .14} ${cx} ${cy - s} Z`,
+    fill: "#fffbea",
+  }, sparkle);
+  // Gold rules either side of the first Arabic line.
+  const ar1 = document.getElementById("ar1");
+  const half1 = ar1.getComputedTextLength() / 2;
+  const rules = document.getElementById("rules");
+  for (const side of [-1, 1]) {
+    const inner = 800 + side * (half1 + 34), outer = 800 + side * 565;
+    const grad = el("linearGradient", { id: `rule${side}`, gradientUnits: "userSpaceOnUse", x1: inner, y1: 0, x2: outer, y2: 0 }, rules);
+    el("stop", { offset: 0, "stop-color": "#ffd477" }, grad);
+    el("stop", { offset: 1, "stop-color": "#ffd477", "stop-opacity": .15 }, grad);
+    el("line", { x1: inner, y1: 1244, x2: outer, y2: 1244, stroke: `url(#rule${side})`, "stroke-width": 4, "stroke-linecap": "round" }, rules);
+  }
+  applyMode();
+  document.body.dataset.ready = "1";
+}
+
+// Export modes: the full logo, or the emblem as an app icon.
+function applyMode() {
+  const mode = location.hash.slice(1) || "logo";
+  const svg = document.getElementById("art");
+  const bg = document.getElementById("background");
+  const word = document.getElementById("wordmark");
+  if (mode === "logo-transparent") bg.remove();
+  if (mode === "logo-light-transparent") {
+    // For white or cream paper: navy Arabic text, a deeper gold, no dark shadows.
+    bg.remove();
+    const arabic = document.getElementById("arabic");
+    arabic.setAttribute("fill", "#14307a");
+    arabic.removeAttribute("filter");
+    document.getElementById("eliora").setAttribute("filter", "url(#softShadow)");
+    document.querySelectorAll("#goldText stop").forEach((stop, i) => stop.setAttribute("stop-color", ["#f2c15a", "#d9952c", "#b2701a"][i]));
+  }
+  if (mode.startsWith("icon")) {
+    word.remove();
+    // The emblem spans roughly x 280-1320, y 60-910.
+    if (mode === "icon") svg.setAttribute("viewBox", "190 -110 1220 1220");
+    if (mode === "icon-maskable") svg.setAttribute("viewBox", "40 -270 1520 1520");
+    if (mode === "icon-transparent") { bg.remove(); svg.setAttribute("viewBox", "190 -110 1220 1220"); }
+  }
+  // Android adaptive icon layers (108dp canvas, launchers show the middle 72dp):
+  // the emblem is drawn small enough to stay inside the visible circle.
+  if (mode.startsWith("android")) {
+    word.remove();
+    svg.setAttribute("viewBox", "-180 -495 1960 1960");
+    bg.setAttribute("x", "-2000"); bg.setAttribute("y", "-2000");
+    bg.setAttribute("width", "5600"); bg.setAttribute("height", "5600");
+    if (mode === "android-background") document.getElementById("emblem").remove();
+    if (mode === "android-foreground") bg.remove();
+    if (mode === "android-monochrome") {
+      // Only the solid shapes: no background, sky, halo, rays or glows.
+      bg.remove();
+      const emblem = document.getElementById("emblem");
+      emblem.querySelectorAll("[clip-path], ellipse[mask], #rays, circle[fill='url(#halo)']").forEach(node => node.remove());
+      emblem.querySelectorAll("[filter*='blur']").forEach(node => node.remove());
+    }
+  }
+  // Splash screens: the whole logo centred on the background, any aspect ratio.
+  if (mode.startsWith("splash")) {
+    // Fill the whole screen; the logo keeps a margin on every side.
+    const vw = innerWidth, vh = innerHeight;
+    const unit = 1400 / (0.72 * Math.min(vw, vh));
+    svg.setAttribute("viewBox", `${800 - (vw * unit) / 2} ${740 - (vh * unit) / 2} ${vw * unit} ${vh * unit}`);
+    bg.setAttribute("x", "-4000"); bg.setAttribute("y", "-4000");
+    bg.setAttribute("width", "9600"); bg.setAttribute("height", "9600");
+  }
+}
+layout();
+</script>
+</body>
+</html>
