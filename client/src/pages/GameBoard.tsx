@@ -30,6 +30,8 @@ import { ElioraLogo } from "@/components/brand/ElioraLogo";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { PlayerAvatar } from "@/components/game/PlayerAvatar";
 import { PuzzleBoard } from "@/components/game/PuzzleBoard";
+import { DeckStack, HeldCard, PlacedPile, SoundControl } from "@/components/game/CardDeck";
+import { sound } from "@/lib/sound";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => window.localStorage.getItem(guestKey) ?? "";
@@ -52,6 +54,8 @@ export default function GameBoard() {
   const playerId = Number(params?.playerId ?? 0);
   const guestSession = getGuestSession();
   const [feedback, setFeedback] = useState<"correct" | "wrong" | null>(null);
+  // Bumped once per successful draw; plays the card-leaves-the-deck animation.
+  const [drawToken, setDrawToken] = useState(0);
 
   // Live channel to the room's Durable Object. It only signals *that* something
   // changed; every number below still comes from the authoritative API.
@@ -85,6 +89,9 @@ export default function GameBoard() {
   const draw = trpc.game.drawCard.useMutation({
     onSuccess: result => {
       setFeedback(null);
+      setDrawToken(value => value + 1);
+      sound.play("draw");
+      window.setTimeout(() => sound.play("flip"), 260);
       void utils.game.state.invalidate();
       toast.success(tr("تم سحب: {title}", { title: result.card.title }));
     },
@@ -92,6 +99,7 @@ export default function GameBoard() {
   });
   const returnCard = trpc.game.returnCard.useMutation({
     onSuccess: () => {
+      sound.play("return");
       void utils.game.state.invalidate();
       toast.success(tr("أُعيد الكارت إلى المجموعة"));
     },
@@ -100,6 +108,8 @@ export default function GameBoard() {
   const place = trpc.game.placeCard.useMutation({
     onSuccess: result => {
       setFeedback(result.correct ? "correct" : "wrong");
+      sound.play(result.correct ? "correct" : "wrong");
+      if (result.completed) window.setTimeout(() => sound.play("reveal"), 450);
       void utils.game.state.invalidate();
       if (result.completed) toast.success(tr("اكتملت المرحلة! ننتقل إلى المرحلة التالية."));
     },
@@ -217,6 +227,7 @@ export default function GameBoard() {
             <span className="status-dot__circle" />
             {live ? tr("مباشر") : channel.status === "reconnecting" ? tr("جارٍ إعادة الاتصال") : tr("غير متصل")}
           </span>
+          <SoundControl />
           <span className="hud-room">{tr("الغرفة {code}", { code: data.room.code })}</span>
         </div>
       </header>
@@ -282,7 +293,15 @@ export default function GameBoard() {
         </section>
         <aside className="game-side-card" id="deck">
           <div className="game-team-head"><div className="team-dot" style={{ background: teamColor }} /><div><span>{tr("فريقك")}</span><strong>{myTeam?.name ?? tr("جارٍ التوزيع")}</strong></div><div className="game-individual-score"><strong>{data.player.individualScore}</strong><small>{tr("نقاطي")}</small></div></div>
-          <div className="deck-card"><div className="deck-card__icon"><Layers3 size={30} /></div><div><strong>{data.deckCount}</strong><span>{tr("كارت متبقٍ في المجموعة")}</span></div><Button className="button-gold" onClick={() => draw.mutate({ code, playerId, guestSession })} disabled={paused || Boolean(activeClaim) || draw.isPending || !progress}>{draw.isPending ? <Loader2 className="animate-spin" size={17} /> : <Layers3 size={17} />} {tr("سحب كارت")}</Button></div>
+          <DeckStack
+            deckCount={data.deckCount}
+            teamColor={teamColor}
+            teamName={myTeam?.name ?? "ELIORA"}
+            drawToken={drawToken}
+            canDraw={!paused && !activeClaim && Boolean(progress)}
+            drawing={draw.isPending}
+            onDraw={() => draw.mutate({ code, playerId, guestSession })}
+          />
           {categoryLimits.length > 0 && (
             <div className="category-panel" aria-label={tr("تقدم الفئات")}>
               <div className="category-panel__head">
@@ -324,7 +343,8 @@ export default function GameBoard() {
               })}
             </div>
           )}
-          {activeClaim ? <div className="claimed-card" style={categoryStyle(activeCategory?.color)}><span className="studio-kicker">{tr("كارت فريقك")}</span>{activeCategory && (<span className="card-category-badge">{(() => { const Icon = categoryIcon(activeCategory); return <Icon size={13} aria-hidden="true" />; })()}{activeCategory ? categoryLabel(activeCategory) : null}</span>)}<h2>{activeClaim.card.title}</h2>{activeClaim.card.body !== activeClaim.card.title && <p>{activeClaim.card.body}</p>}{activeClaim.card.biblicalReference && <small>{activeClaim.card.biblicalReference}</small>}<div className="claimed-card__actions"><Button className="button-gold" onClick={() => place.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || place.isPending}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} {tr("وضع على الصورة")}</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || returnCard.isPending}><Undo2 size={16} /> {tr("إرجاع إلى المجموعة")}</Button></div></div> : <div className="empty-claim"><RotateCcw size={23} /><strong>{tr("لا يوجد كارت محجوز")}</strong><span>{tr("اسحب كارتًا ليظهر لفريقك فقط.")}</span></div>}
+          {activeClaim ? <HeldCard cardKey={activeClaim.id} teamColor={teamColor} teamName={myTeam?.name ?? "ELIORA"} style={categoryStyle(activeCategory?.color)}><span className="studio-kicker">{tr("كارت فريقك")}</span>{activeCategory && (<span className="card-category-badge">{(() => { const Icon = categoryIcon(activeCategory); return <Icon size={13} aria-hidden="true" />; })()}{activeCategory ? categoryLabel(activeCategory) : null}</span>)}<h2>{activeClaim.card.title}</h2>{activeClaim.card.body !== activeClaim.card.title && <p>{activeClaim.card.body}</p>}{activeClaim.card.biblicalReference && <small>{activeClaim.card.biblicalReference}</small>}<div className="claimed-card__actions"><Button className="button-gold" onClick={() => place.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || place.isPending}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} {tr("وضع على الصورة")}</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || returnCard.isPending}><Undo2 size={16} /> {tr("إرجاع إلى المجموعة")}</Button></div></HeldCard> : <div className="empty-claim"><RotateCcw size={23} /><strong>{tr("لا يوجد كارت محجوز")}</strong><span>{tr("اسحب كارتًا ليظهر لفريقك فقط.")}</span></div>}
+          {progress && <PlacedPile count={progress.correctCards} teamColor={teamColor} />}
           {progress && <div className="game-stats"><div><span>{tr("الكروت الصحيحة")}</span><strong>{progress.correctCards}</strong></div><div><span>{tr("المحاولات الخاطئة")}</span><strong>{progress.wrongCards}</strong></div><div><span>{tr("تقدم المرحلة")}</span><strong>{progress.revealedPieces}/{progress.totalPieces}</strong></div></div>}
         </aside>
       </main>

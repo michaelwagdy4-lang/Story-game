@@ -161,6 +161,8 @@ async function waitForStack(baseUrl, timeout = 90000) {
 // ---------------------------------------------------------------------------
 
 const TOAST_RECORDER = () => {
+  // The game's sound manager records which cues it played when this list exists.
+  window.__elioraSoundLog = window.__elioraSoundLog ?? [];
   const key = "__storyquestAcceptanceToasts";
   window[key] = window[key] ?? [];
   const collect = () => {
@@ -192,13 +194,13 @@ const readBoard = page =>
       };
     });
     const claim = document.querySelector(".claimed-card");
-    const drawButton = document.querySelector(".deck-card button");
+    const drawButton = document.querySelector(".card-deck__draw");
     return {
       results: Boolean(document.querySelector(".results-shell")),
       canDraw: Boolean(drawButton && !drawButton.disabled),
       heading: text(document.querySelector(".results-shell h1")),
       team: text(document.querySelector(".game-team-head strong")),
-      deckCount: Number(text(document.querySelector(".deck-card strong")) ?? 0),
+      deckCount: Number(text(document.querySelector("[data-testid=\"deck-count\"]")) ?? 0),
       claim: claim
         ? {
             title: text(claim.querySelector("h2")),
@@ -363,7 +365,7 @@ async function auditResponsive(page, label) {
 }
 
 async function drawCard(page) {
-  const button = page.locator(".deck-card button");
+  const button = page.locator(".card-deck__draw");
   // The button is disabled while the team has no active stage (its stage is done
   // and it is waiting for the other team), so make that state explicit instead
   // of burning 30s on Playwright's click retry.
@@ -932,10 +934,64 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await shot(guestOne, "23-guest-board.png");
   await auditResponsive(hostLobby, "game board");
 
+  // ---- The physical deck ---------------------------------------------------
+  const deckBefore = await hostLobby.evaluate(() => {
+    const stack = document.querySelector(".card-deck");
+    return {
+      count: Number(document.querySelector('[data-testid="deck-count"]')?.textContent ?? -1),
+      layers: document.querySelectorAll(".card-deck__layer").length,
+      teamColour: stack ? getComputedStyle(stack).getPropertyValue("--deck-team").trim() : "",
+      sounds: [...window.__elioraSoundLog],
+    };
+  });
+  check(
+    deckBefore.count > 0 && deckBefore.layers > 0 && deckBefore.teamColour !== "",
+    "the deck is a stack in the team's colour sized by the cards really left",
+    JSON.stringify(deckBefore)
+  );
   await drawCard(hostLobby);
+  const held = await hostLobby.evaluate(() => ({
+    count: Number(document.querySelector('[data-testid="deck-count"]')?.textContent ?? -1),
+    flipping: Boolean(document.querySelector(".held-card .held-card__inner")),
+    back: Boolean(document.querySelector(".held-card .held-card__back.card-back")),
+    sounds: [...window.__elioraSoundLog],
+  }));
+  check(held.flipping && held.back, "the drawn card arrives face down and turns over in the team's hand", JSON.stringify(held));
+  check(held.count === deckBefore.count - 1, "the deck shrinks by exactly the drawn card", `${deckBefore.count} -> ${held.count}`);
+  check(held.sounds.includes("draw"), "drawing plays the draw sound", JSON.stringify(held.sounds));
   await auditResponsive(hostLobby, "question/answer card and puzzle image");
   await shot(hostLobby, "23-drawn-card.png");
   await returnCard(hostLobby);
+  const afterReturn = await hostLobby.evaluate(() => ({
+    count: Number(document.querySelector('[data-testid="deck-count"]')?.textContent ?? -1),
+    sounds: [...window.__elioraSoundLog],
+  }));
+  check(afterReturn.count === deckBefore.count, "a returned card goes back into the deck", `${deckBefore.count} -> ${afterReturn.count}`);
+  check(afterReturn.sounds.includes("return"), "returning a card plays its sound", JSON.stringify(afterReturn.sounds));
+
+  // Sound settings: muting stops every cue and survives a reload.
+  await hostLobby.getByRole("button", { name: "إعدادات الصوت" }).tap();
+  await hostLobby.getByLabel("تشغيل أصوات اللعبة").uncheck();
+  await shot(hostLobby, "23-sound-settings.png");
+  await hostLobby.reload();
+  await hostLobby.locator(".game-main-card").waitFor({ timeout: 30000 });
+  await hostLobby.getByRole("button", { name: "إعدادات الصوت" }).tap();
+  check(!(await hostLobby.getByLabel("تشغيل أصوات اللعبة").isChecked()), "muting the game is remembered after a reload");
+  await drawCard(hostLobby);
+  check(
+    (await hostLobby.evaluate(() => window.__elioraSoundLog.length)) === 0,
+    "a muted game plays no sound",
+    JSON.stringify(await hostLobby.evaluate(() => window.__elioraSoundLog))
+  );
+  await hostLobby.emulateMedia({ reducedMotion: "reduce" });
+  const reducedAnimation = await hostLobby.evaluate(
+    () => getComputedStyle(document.querySelector(".held-card__inner")).animationName
+  );
+  check(reducedAnimation === "none", "reduced motion shows the card without the turning animation", reducedAnimation);
+  await hostLobby.emulateMedia({ reducedMotion: null });
+  await returnCard(hostLobby);
+  await hostLobby.getByLabel("تشغيل أصوات اللعبة").check();
+  await hostLobby.keyboard.press("Escape");
 
   // ---- Host pauses and resumes the game ------------------------------------
   log("room controls: host pauses the session");

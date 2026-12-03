@@ -10,6 +10,7 @@ import { startLogin } from "./const";
 import "./index.css";
 import "./styles/eliora.css";
 import "./styles/desktop.css";
+import "./styles/cards.css";
 
 const queryClient = new QueryClient();
 
