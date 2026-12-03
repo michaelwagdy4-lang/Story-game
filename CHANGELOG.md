@@ -6,6 +6,23 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — the program emblem as the app icon
+
+- **Changed — app and browser icons** now use the program emblem (the golden
+  cross with the dove over the open book, on the brand blue): the favicon, the
+  PWA icons (regular and maskable), the Apple touch icon, and in the Android
+  Player and Admin APKs the legacy, round and adaptive launcher icons, with a
+  monochrome layer for Android 13+ themed icons.
+- **Changed — Android splash screens** show the full program logo, portrait
+  and landscape, at every density.
+- **Changed — the in-app mark** (headers, loading screen, landing page) is the
+  same emblem.
+- **Added — `brand/eliora-logo.html`**, the vector source of the logo (fonts
+  bundled, SIL Open Font License), and `scripts/render-app-icons.mjs`, which
+  renders every icon and splash image from it. It replaces
+  `scripts/render-android-icons.mjs` and `client/public/favicon.svg`, which
+  drew the previous star mark.
+
 ### ELIORA — stage groups: one group per stage
 
 - **Added — a "one group per stage" room** (شكل اللعب ← مجموعة لكل مرحلة). The
