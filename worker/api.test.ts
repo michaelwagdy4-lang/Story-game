@@ -1122,3 +1122,28 @@ describe("story missions", () => {
     expect("objective" in fake.tables.story_stages[0]).toBe(false);
   });
 });
+
+describe("team activity feed", () => {
+  const session = { code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN };
+
+  it("lists only the player's team, from claims and the score ledger, newest first", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.tables.room_teams.push({ ...fake.tables.room_teams[0], id: 2, name: "Teal", color: "teal" });
+    fake.tables.room_players.push({ ...fake.tables.room_players[0], id: 6, team_id: 2, display_name: "Rival", guest_session_hash: "x" });
+    Object.assign(fake.tables.card_claims[0], { status: "placed", active_card_key: null, active_team_key: null, resolved_at: "2026-11-30T09:21:00.000Z" });
+    fake.tables.card_claims.push({
+      id: 34, session_id: 2, card_id: 7, team_id: 2, player_id: 6, status: "returned",
+      active_card_key: null, active_team_key: null, claimed_at: "2026-11-30T09:22:00.000Z", resolved_at: "2026-11-30T09:23:00.000Z",
+    });
+    fake.tables.score_ledger.push(
+      { id: 1, session_id: 2, room_id: 9, player_id: 5, team_id: 1, card_id: 7, stage_id: 1, event_type: "correct_card", points_delta: 10, idempotency_key: "correct-card:33", metadata: null, created_at: "2026-11-30T09:21:00.000Z" },
+      { id: 2, session_id: 2, room_id: 9, player_id: 6, team_id: 2, card_id: 7, stage_id: 1, event_type: "wrong_card", points_delta: -5, idempotency_key: "wrong-card:34", metadata: null, created_at: "2026-11-30T09:23:00.000Z" }
+    );
+    const state = await callerFor(fake).game.state(session);
+    expect(state.teamActivity.map(item => [item.kind, item.playerName, item.points])).toEqual([
+      ["correct", "Player", 10],
+      ["draw", "Player", null],
+    ]);
+    expect(JSON.stringify(state.teamActivity)).not.toContain("Rival");
+  });
+});

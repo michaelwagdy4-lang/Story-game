@@ -34,6 +34,7 @@ import { PuzzleBoard } from "@/components/game/PuzzleBoard";
 import { DeckStack, HeldCard, PlacedPile, SoundControl } from "@/components/game/CardDeck";
 import { sound } from "@/lib/sound";
 import { StoryEnding, StoryMoments } from "@/components/game/StoryMoments";
+import { TeamActivityFeed } from "@/components/game/TeamActivityFeed";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => window.localStorage.getItem(guestKey) ?? "";
@@ -363,7 +364,7 @@ export default function GameBoard() {
           {progress && <div className="game-stats"><div><span>{tr("الكروت الصحيحة")}</span><strong>{progress.correctCards}</strong></div><div><span>{tr("المحاولات الخاطئة")}</span><strong>{progress.wrongCards}</strong></div><div><span>{tr("تقدم المرحلة")}</span><strong>{progress.revealedPieces}/{progress.totalPieces}</strong></div></div>}
         </aside>
       </main>
-      <section className="game-leaderboard-wrap" id="ranking"><Leaderboard data={data.leaderboard} teamNames={teamNames} playerId={playerId} /></section>
+      <section className="game-leaderboard-wrap" id="ranking"><TeamActivityFeed items={data.teamActivity ?? []} playerId={playerId} /><Leaderboard data={data.leaderboard} teamNames={teamNames} playerId={playerId} /></section>
       </div>
       <nav className="game-tabbar" aria-label={tr("التنقل في اللعبة")}>
         <a href="#board"><ImageIcon size={20} aria-hidden="true" /><span>{tr("الصورة")}</span></a>
