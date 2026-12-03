@@ -5,26 +5,45 @@ import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { LanguageProvider } from "./contexts/LanguageContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
+import { lazy, Suspense } from "react";
+import { ElioraMark } from "./components/brand/ElioraLogo";
 import Home from "./pages/Home";
-import ContentStudio from "./pages/ContentStudio";
-import RoomStudio from "./pages/RoomStudio";
 import JoinRoom from "./pages/JoinRoom";
 import GameBoard from "./pages/GameBoard";
-import Login from "./pages/Login";
+
+// Admin-only screens load on demand, so players on phones never download the
+// content studio and room tooling.
+const ContentStudio = lazy(() => import("./pages/ContentStudio"));
+const RoomStudio = lazy(() => import("./pages/RoomStudio"));
+const Login = lazy(() => import("./pages/Login"));
+
+function ScreenLoader() {
+  return (
+    <div
+      className="loading-screen eliora-night"
+      role="status"
+      aria-live="polite"
+    >
+      <ElioraMark size={56} className="eliora-pulse" />
+    </div>
+  );
+}
 
 function Router() {
   return (
-    <Switch>
-      <Route path="/" component={Home} />
-      <Route path="/workspace" component={Home} />
-      <Route path="/login" component={Login} />
-      <Route path="/workspace/content" component={ContentStudio} />
-      <Route path="/workspace/rooms" component={RoomStudio} />
-      <Route path="/join/:code" component={JoinRoom} />
-      <Route path="/play/:code/:playerId" component={GameBoard} />
-      <Route path="/404" component={NotFound} />
-      <Route component={NotFound} />
-    </Switch>
+    <Suspense fallback={<ScreenLoader />}>
+      <Switch>
+        <Route path="/" component={Home} />
+        <Route path="/workspace" component={Home} />
+        <Route path="/login" component={Login} />
+        <Route path="/workspace/content" component={ContentStudio} />
+        <Route path="/workspace/rooms" component={RoomStudio} />
+        <Route path="/join/:code" component={JoinRoom} />
+        <Route path="/play/:code/:playerId" component={GameBoard} />
+        <Route path="/404" component={NotFound} />
+        <Route component={NotFound} />
+      </Switch>
+    </Suspense>
   );
 }
 
@@ -32,7 +51,7 @@ function App() {
   return (
     <ErrorBoundary>
       <LanguageProvider>
-        <ThemeProvider defaultTheme="light" switchable>
+        <ThemeProvider defaultTheme="dark" switchable>
           <TooltipProvider>
             <Toaster />
             <Router />
