@@ -94,7 +94,6 @@ html { scroll-behavior: smooth; }
 body {
   @apply bg-background text-foreground;
   margin: 0;
-  min-width: 320px;
   font-family: "Cairo", "DM Sans", ui-sans-serif, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
@@ -232,10 +231,10 @@ button:focus-visible, a:focus-visible { outline: 3px solid color-mix(in srgb, va
   .stat-card__icon--teal { color: #19786e; background: #d8f0eb; }
   .stat-card__icon--blue { color: #3f6182; background: #e0e9f2; }
   .stat-card__icon--coral { color: #a84b4b; background: #f7dfdf; }
-  .stat-card__content { display: grid; gap: 3px; }
+  .stat-card__content { display: grid; gap: 3px; min-width: 0; }
   .stat-card__content span { color: var(--muted-foreground); font-size: 10px; }
   .stat-card__content strong { font: 800 25px "DM Sans", sans-serif; letter-spacing: -.06em; }
-  .stat-card__content small { color: var(--muted-foreground); font-size: 9px; white-space: nowrap; }
+  .stat-card__content small { color: var(--muted-foreground); font-size: 9px; overflow-wrap: anywhere; }
   .stat-card__arrow { position: absolute; inset-inline-end: 12px; inset-block-start: 15px; color: #aab2bc; }
   .workspace-columns { display: grid; grid-template-columns: .85fr 1.15fr; gap: 14px; margin-top: 14px; }
   .workspace-panel { border: 1px solid var(--line); border-radius: 14px; background: var(--paper); padding: 23px; min-height: 238px; }
