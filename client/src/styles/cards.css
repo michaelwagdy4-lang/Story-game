@@ -153,20 +153,19 @@
 @media (max-width: 850px) {
   .game-side-card { scroll-margin-top: 12px; }
   .game-layout { gap: 10px !important; }
-  .game-layout .game-main-card { display: flex; flex-direction: column; gap: 10px; padding: 10px !important; }
-  .game-main-card .stage-art.puzzle-board { --board-max-height: clamp(170px, calc(100svh - 360px), 520px); order: 0; margin-block: 0 !important; }
-  .game-main-card .game-heading { order: 3; }
-  .game-main-card .stage-meter { order: 2; margin: 0; }
-  .game-main-card .stage-description { order: 4; }
-  .game-main-card .game-feedback { order: 1; min-height: 0; padding-block: 8px; }
-  .game-main-card .game-feedback:not(.game-feedback--correct):not(.game-feedback--wrong) { display: none; }
+  .game-layout .game-main-card { padding: 10px !important; }
+  /* The board's height leaves room for the header above it and the deck
+     below it, so both are on the first screen above the tab bar. */
+  .game-main-card .stage-art.puzzle-board { --board-max-height: clamp(150px, calc(100svh - 420px), 560px); margin-block: 0 !important; }
+  /* The result of a placement shows on the picture instead (PuzzleBoard cue). */
+  .game-main-card .game-feedback { display: none; }
+  .stage-info--phone { display: grid; gap: 10px; }
+  .stage-info--phone .stage-meter { margin: 0; }
   .game-layout { padding-top: 10px !important; }
   /* A backdrop filter would make the side card the popup's frame. */
   .game-layout .game-side-card { padding: 10px !important; gap: 10px; backdrop-filter: none !important; }
-  .game-side-card .game-team-head { order: 5; }
-  .game-side-card .card-deck { order: 0; }
+  .game-side-card .card-deck { order: -2; }
   .game-side-card .empty-claim { display: none; }
-  .game-side-card > :not(.card-deck):not(.card-popup):not(.game-team-head) { order: 6; }
 
   .card-popup { position: fixed; inset: 0; z-index: 60; display: grid; align-items: end; justify-items: center; pointer-events: none; }
   .card-popup__backdrop {

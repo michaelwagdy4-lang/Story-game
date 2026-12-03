@@ -25,7 +25,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useRoute } from "wouter";
 import { toast } from "sonner";
 import { tr } from "@/lib/uiText";
@@ -73,6 +73,7 @@ export default function GameBoard() {
   // On phones the held card is a popup over the board; the player can tuck it
   // away to look at the picture, and each new card opens it again.
   const [minimizedClaimId, setMinimizedClaimId] = useState<number | null>(null);
+  const phone = usePhoneLayout();
 
   // Live channel to the room's Durable Object. It only signals *that* something
   // changed; every number below still comes from the authoritative API.
@@ -136,6 +137,12 @@ export default function GameBoard() {
   const place = trpc.game.placeCard.useMutation({
     onSuccess: result => {
       setFeedback(result.correct ? "correct" : "wrong");
+      // On phones the result shows on the picture (the feedback strip under
+      // it would push the deck off the first screen).
+      setTeammateCue({
+        id: `own:${Date.now()}`,
+        text: result.correct ? tr("صحيح! ظهرت قطعة جديدة من الصورة.") : wrongAnswerFeedback(state.data?.room.wrongPenalty ?? 0),
+      });
       if (result.correct) {
         // The piece snaps into the picture, then the chime.
         sound.play("snap");
@@ -337,6 +344,29 @@ export default function GameBoard() {
       </div>
     );
 
+  const stageDescription =
+    stageRoom && stage?.description ? (
+      <p className="stage-description" data-testid="stage-description">{stage.description}</p>
+    ) : null;
+  const stageInfo = (
+    <>
+          <div className="game-heading">
+            <div><span className="studio-kicker">{tr("المرحلة {n}", { n: stage?.stageNumber ?? "—" })}</span><h1>{stage?.title ?? tr("في انتظار المرحلة التالية")}</h1><p>{stage?.hint || stage?.subtitle || tr("استخدم الكروت لاكتشاف الصورة خطوة بخطوة.")}</p>{stage?.objective && <p className="stage-objective" data-testid="stage-objective"><Target size={16} aria-hidden="true" /> <span><strong>{tr("مهمة الفصل:")}</strong> {stage.objective}</span></p>}</div>
+          </div>
+          {progress && (
+            <div className="stage-meter">
+              <div className="stage-meter__stars" role="img" aria-label={tr("{n} من 5 نجوم", { n: Math.floor(progressPercent / 20) })}>
+                {[0, 1, 2, 3, 4].map(index => (
+                  <Star key={index} size={20} className={progressPercent >= (index + 1) * 20 ? "is-lit" : ""} aria-hidden="true" />
+                ))}
+              </div>
+              <span className="stage-meter__count">{tr("{done} من {total} قطع", { done: progress.revealedPieces, total: progress.totalPieces })}</span>
+              <div className="stage-meter__bar" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
+            </div>
+          )}
+    </>
+  );
+
   return (
     <div className="game-shell eliora-night">
       <header className="game-topbar game-hud">
@@ -405,20 +435,7 @@ export default function GameBoard() {
       <div className="game-desktop">
       <main className="game-layout">
         <section className="game-main-card" id="board">
-          <div className="game-heading">
-            <div><span className="studio-kicker">{tr("المرحلة {n}", { n: stage?.stageNumber ?? "—" })}</span><h1>{stage?.title ?? tr("في انتظار المرحلة التالية")}</h1><p>{stage?.hint || stage?.subtitle || tr("استخدم الكروت لاكتشاف الصورة خطوة بخطوة.")}</p>{stage?.objective && <p className="stage-objective" data-testid="stage-objective"><Target size={16} aria-hidden="true" /> <span><strong>{tr("مهمة الفصل:")}</strong> {stage.objective}</span></p>}</div>
-          </div>
-          {progress && (
-            <div className="stage-meter">
-              <div className="stage-meter__stars" role="img" aria-label={tr("{n} من 5 نجوم", { n: Math.floor(progressPercent / 20) })}>
-                {[0, 1, 2, 3, 4].map(index => (
-                  <Star key={index} size={20} className={progressPercent >= (index + 1) * 20 ? "is-lit" : ""} aria-hidden="true" />
-                ))}
-              </div>
-              <span className="stage-meter__count">{tr("{done} من {total} قطع", { done: progress.revealedPieces, total: progress.totalPieces })}</span>
-              <div className="stage-meter__bar" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
-            </div>
-          )}
+          {!phone && stageInfo}
           {finale ? (
             <PuzzleBoard
               imageUrl={finale.imageUrl}
@@ -440,9 +457,7 @@ export default function GameBoard() {
               cue={teammateCue}
             />
           )}
-          {stageRoom && stage?.description && (
-            <p className="stage-description" data-testid="stage-description">{stage.description}</p>
-          )}
+          {!phone && stageDescription}
           <div className={`game-feedback ${feedback ? `game-feedback--${feedback}` : ""}`}>
             {feedback === "correct" ? <><Check size={19} /> {tr("صحيح! ظهرت قطعة جديدة من الصورة.")}</> : feedback === "wrong" ? <><X size={19} /> {wrongAnswerFeedback(data.room.wrongPenalty)}</> : <><CircleHelp size={18} /> {tr("اسحب كارتًا ثم قرر: هل يشرح هذه المرحلة؟")}</>}
           </div>
@@ -458,6 +473,7 @@ export default function GameBoard() {
             drawing={draw.isPending}
             onDraw={startDraw}
           />
+          {phone && <div className="stage-info--phone">{stageInfo}{stageDescription}</div>}
           {activeClaim ? (
             <div className={`card-popup${minimizedClaimId === activeClaim.id ? " is-minimized" : ""}`} data-testid="card-popup">
               <button type="button" className="card-popup__backdrop" tabIndex={-1} aria-hidden="true" onClick={() => setMinimizedClaimId(activeClaim.id)} />
@@ -700,5 +716,19 @@ function Leaderboard({ data, teamNames, playerId, final = false }: { data: Leade
         </div>
       )}
     </section>
+  );
+}
+
+/** Phones and small tablets: the layout where the picture and deck share one screen. */
+function usePhoneLayout(): boolean {
+  return useSyncExternalStore(
+    listener => {
+      if (typeof window === "undefined" || !window.matchMedia) return () => {};
+      const query = window.matchMedia("(max-width: 850px)");
+      query.addEventListener?.("change", listener);
+      return () => query.removeEventListener?.("change", listener);
+    },
+    () => (typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(max-width: 850px)").matches : false),
+    () => false
   );
 }

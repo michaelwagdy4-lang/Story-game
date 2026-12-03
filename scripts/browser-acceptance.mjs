@@ -1193,6 +1193,8 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   {
     const viewport = hostLobby.viewportSize();
     await hostLobby.setViewportSize({ width: 360, height: 800 });
+    // Entering the phone layout starts the popup's rise animation (0.3 s).
+    await hostLobby.waitForTimeout(500);
     const popup = await hostLobby.evaluate(async () => {
       window.scrollTo({ top: 0, behavior: "instant" });
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
