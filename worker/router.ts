@@ -17,6 +17,7 @@ import type { Db } from "./repo";
 import type { AuthUser } from "./auth";
 import {
   ROLE_DIRECTORY,
+  savePlayerAvatar,
   buildLeaderboard,
   createCardRow,
   createRoom,
@@ -58,6 +59,7 @@ import { buildGridPuzzlePieces, validateStoryForPublishing } from "./validation"
 import { hasRole } from "./auth";
 import type { Env } from "./env";
 import { notifyRoom, startRoomCountdown } from "./notify";
+import { AVATAR_KEY_MAX_LENGTH, isValidAvatarKey } from "../shared/avatar";
 import { publicCard, publicStage, publicStory } from "./dto";
 import { DbError, toDbError } from "./supabase";
 import {
@@ -179,6 +181,10 @@ const guestInput = z.object({
   guestSession: z.string().trim().min(16).max(200),
   displayName: z.string().trim().min(2).max(120),
 });
+const avatarKeyInput = z
+  .string()
+  .max(AVATAR_KEY_MAX_LENGTH)
+  .refine(isValidAvatarKey, { message: "Unknown avatar" });
 const playerSessionInput = roomCodeInput.extend({
   playerId: z.number().int().positive(),
   guestSession: z.string().trim().min(16).max(200),
@@ -1035,6 +1041,7 @@ export const appRouter = router({
           .extend({
             password: z.string().trim().max(120).optional(),
             teamId: z.number().int().positive().optional(),
+            avatarKey: avatarKeyInput.optional(),
           })
       )
       .mutation(async ({ ctx, input }) => {
@@ -1103,9 +1110,39 @@ export const appRouter = router({
                 .eq("password_hash", storedHash);
             }
             limiter?.reset(joinKey);
-            return { playerId: Number(result.playerId), roomCode: result.roomCode, teamId: result.teamId };
+            // Best effort: an avatar that cannot be stored never blocks the join.
+            let avatarSaved = false;
+            if (input.avatarKey) {
+              avatarSaved = await savePlayerAvatar(ctx.db, Number(result.playerId), input.avatarKey).catch(error => {
+                console.warn("[rooms.join] avatar not saved", (error as Error)?.message);
+                return false;
+              });
+            }
+            return { playerId: Number(result.playerId), roomCode: result.roomCode, teamId: result.teamId, avatarSaved };
           }
           throw new TRPCError({ code: "CONFLICT", message: "Room credentials changed; please retry joining" });
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    setAvatar: publicProcedure
+      .input(z.object({
+        playerId: z.number().int().positive(),
+        guestSession: z.string().trim().min(16).max(200),
+        avatarKey: avatarKeyInput,
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const player = await getPlayer(ctx.db, input.playerId);
+          if (!player || player.guest_session_hash !== (await sha256(input.guestSession)) || player.status === "removed") {
+            throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
+          }
+          const saved = await savePlayerAvatar(ctx.db, player.id, input.avatarKey);
+          if (!saved) {
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Avatar choice is not available yet" });
+          }
+          return { success: true, avatarKey: input.avatarKey } as const;
         } catch (error) {
           return fail(error);
         }
@@ -1286,6 +1323,7 @@ export const appRouter = router({
             displayName: player.display_name,
             teamId: player.team_id,
             individualScore: player.individual_score,
+            avatarKey: player.avatar_key ?? null,
           },
           teamScore,
           progress,

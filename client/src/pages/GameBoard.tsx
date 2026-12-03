@@ -150,7 +150,7 @@ export default function GameBoard() {
             <div className="results-hero-avatar">
               <Sparkles className="results-hero-avatar__spark results-hero-avatar__spark--a" size={22} aria-hidden="true" />
               <Sparkles className="results-hero-avatar__spark results-hero-avatar__spark--b" size={16} aria-hidden="true" />
-              <PlayerAvatar seed={playerId} size={112} ring={teamColor} />
+              <PlayerAvatar seed={playerId} avatarKey={data.player.avatarKey} size={112} ring={teamColor} />
               <span className="results-hero-avatar__badge"><Trophy size={20} aria-hidden="true" /></span>
             </div>
             <span className="studio-kicker">{tr("اكتملت الرحلة · الغرفة {code}", { code: data.room.code })}</span>
@@ -174,7 +174,7 @@ export default function GameBoard() {
       <header className="game-topbar game-hud">
         <Link href={`/join/${code}`} className="join-brand game-hud__brand" aria-label={tr("العودة إلى الغرفة")}><ElioraLogo size={30} showArabic={false} /></Link>
         <div className="game-hud__player">
-          <PlayerAvatar seed={playerId} size={46} ring={teamColor} />
+          <PlayerAvatar seed={playerId} avatarKey={data.player.avatarKey} size={46} ring={teamColor} />
           <div>
             <b>{data.player.displayName}</b>
             <small style={{ color: teamColor }}>{myTeam?.name ?? tr("جارٍ التوزيع")}</small>
@@ -375,7 +375,7 @@ function CategoryResults({
 
 type LeaderboardData = {
   teams: Array<{ rank: number; id: number; name: string; color: string; score: number; completedStages: number; totalStages: number; completionSeconds: number | null; players: number }>;
-  players: Array<{ rank: number; id: number; displayName: string; teamId: number | null; score: number }>;
+  players: Array<{ rank: number; id: number; displayName: string; teamId: number | null; score: number; avatarKey?: string | null }>;
   stages: Array<{ stageId: number; stageNumber: number; title: string; correct: number; wrong: number; points: number }>;
   eventCount?: number;
 };
@@ -395,7 +395,7 @@ function Podium({ teams, players }: { teams: LeaderboardData["teams"]; players: 
             <div className="podium__avatars">
               {team.rank === 1 && <Crown className="podium__crown" size={22} aria-hidden="true" />}
               {members.length ? (
-                members.map(member => <PlayerAvatar key={member.id} seed={member.id} size={team.rank === 1 ? 58 : 46} ring={color} />)
+                members.map(member => <PlayerAvatar key={member.id} seed={member.id} avatarKey={member.avatarKey} size={team.rank === 1 ? 58 : 46} ring={color} />)
               ) : (
                 <span className="team-dot" style={{ background: color }} />
               )}
@@ -448,7 +448,7 @@ function Leaderboard({ data, teamNames, playerId, final = false }: { data: Leade
             {data.players.slice(0, 8).map(player => (
               <div className={`leaderboard-row ${player.id === playerId ? "leaderboard-row--me" : ""}`} key={player.id}>
                 <b>{player.rank}</b>
-                <PlayerAvatar seed={player.id} size={36} ring={teamSwatch(data.teams.find(team => team.id === player.teamId)?.color)} />
+                <PlayerAvatar seed={player.id} avatarKey={player.avatarKey} size={36} ring={teamSwatch(data.teams.find(team => team.id === player.teamId)?.color)} />
                 <div>
                   <strong>{player.displayName}</strong>
                   <small>{(player.teamId !== null && teamNames.get(player.teamId)) || tr("بدون فريق")}</small>

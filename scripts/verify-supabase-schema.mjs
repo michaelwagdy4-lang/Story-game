@@ -322,6 +322,27 @@ try {
   await asUser(db, playerId, `update public.room_players set status = 'online' where id = ${playerRowId}`);
   check("player can send a presence heartbeat", true);
 
+  // Avatar choice: only the Worker writes avatar_key, and only valid keys.
+  await asUser(db, playerId, "select 1");
+  await expectRejected(
+    db,
+    "player cannot write their avatar_key directly",
+    `update public.room_players set avatar_key = 'v1.000000' where id = ${playerRowId}`,
+    "permission denied"
+  );
+  await resetRole(db);
+  await db.exec(`update public.room_players set avatar_key = 'v1.214021' where id = ${playerRowId}`);
+  check(
+    "a valid avatar_key is stored",
+    (await count(db, `select count(*) from public.room_players where id = ${playerRowId} and avatar_key = 'v1.214021'`)) === 1
+  );
+  await expectRejected(
+    db,
+    "a malformed avatar_key is rejected by the check constraint",
+    `update public.room_players set avatar_key = 'javascript:x' where id = ${playerRowId}`,
+    "room_players_avatar_key_format"
+  );
+
   // Another player must not see this room.
   await resetRole(db);
   const outsider = await db.query(
