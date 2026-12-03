@@ -52,16 +52,18 @@ end;
 $$;
 
 -- ---------------------------------------------------------------------------
--- The player's view of a card: no stage, no distractor flag, no answer.
+-- The player's view of a card (20261130140000): no stage, no distractor flag,
+-- no answer. The category stays, so the drawn card shows its identity.
 -- ---------------------------------------------------------------------------
 create or replace function public.sq_public_card(p_card public.cards)
 returns jsonb
 language sql
-immutable
+stable
 as $$
   select jsonb_build_object(
     'id', p_card.id,
     'storyId', p_card.story_id,
+    'categoryId', p_card.category_id,
     'title', p_card.title,
     'body', p_card.body,
     'detail', p_card.detail,

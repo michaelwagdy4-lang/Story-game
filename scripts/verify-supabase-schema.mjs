@@ -1251,8 +1251,8 @@ try {
   }
   check("the deck mixes the cards of every stage", secondCards.every(id => seenCards.has(String(id))), [...seenCards].join(","));
   check(
-    "a drawn card does not reveal its stage or whether it is a decoy",
-    sample && !("stageId" in sample) && !("isDistractor" in sample) && !("answer" in sample),
+    "a drawn card shows its category but not its stage or whether it is a decoy",
+    sample && "categoryId" in sample && !("stageId" in sample) && !("isDistractor" in sample) && !("answer" in sample),
     JSON.stringify(sample)
   );
 
