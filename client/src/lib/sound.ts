@@ -1,15 +1,53 @@
 /**
  * Game sounds.
  *
- * Every cue is synthesised with the Web Audio API — there are no audio files,
- * so nothing to license, download or cache. The audio context is created on
- * the first cue, which always follows a tap (drawing, placing a card), so
- * browsers' autoplay rules are respected.
+ * Every cue is a real recording (CC0, see client/public/sounds/LICENSE.md):
+ * cards sliding off the deck, landing in the hand, being laid down or pushed
+ * back, and short interface tones for right, wrong and a revealed picture.
+ * The files are small (about 80 KB in all), fetched once when the first cue
+ * plays and decoded into memory; a draw rotates between three takes so it
+ * never sounds mechanical. If a file cannot be loaded (offline before the
+ * first load, an old browser) the cue falls back to a synthesised version.
  *
- * The player's choice (on/off and volume) is kept on this device only.
+ * The audio context is created on the first cue, which always follows a tap,
+ * so browsers' autoplay rules are respected. The player's choice (on/off and
+ * volume) is kept on this device only.
  */
 
-export type SoundCue = "draw" | "flip" | "correct" | "wrong" | "return" | "reveal";
+export type SoundCue =
+  | "draw"
+  | "flip"
+  | "place"
+  | "snap"
+  | "correct"
+  | "wrong"
+  | "return"
+  | "reveal"
+  | "teammate";
+
+/** Recordings per cue (several takes rotate) and their level in the mix. */
+export const SOUND_FILES: Record<SoundCue, { files: string[]; gain: number }> = {
+  draw: { files: ["card-draw-1", "card-draw-2", "card-draw-3"], gain: 1 },
+  flip: { files: ["card-flip"], gain: 0.9 },
+  place: { files: ["card-place"], gain: 1 },
+  snap: { files: ["piece-snap"], gain: 0.55 },
+  correct: { files: ["correct"], gain: 0.42 },
+  wrong: { files: ["wrong"], gain: 0.38 },
+  return: { files: ["card-return"], gain: 1 },
+  reveal: { files: ["reveal"], gain: 0.4 },
+  teammate: { files: ["teammate"], gain: 0.45 },
+};
+
+export function soundUrl(file: string): string {
+  const base = (import.meta.env?.BASE_URL ?? "/").replace(/\/?$/, "/");
+  return `${base}sounds/${file}.mp3`;
+}
+
+/** The take a cue plays this time: rotates, never repeats twice in a row. */
+export function nextTake(takes: number, previous: number): number {
+  if (takes <= 1) return 0;
+  return (previous + 1) % takes;
+}
 
 export type SoundSettings = { enabled: boolean; volume: number };
 
@@ -35,6 +73,9 @@ type Listener = (settings: SoundSettings) => void;
 
 class SoundManager {
   private context: AudioContext | null = null;
+  private buffers = new Map<string, AudioBuffer | null>();
+  private loading: Promise<void> | null = null;
+  private takes = new Map<SoundCue, number>();
   private settings: SoundSettings;
   private listeners = new Set<Listener>();
 
@@ -77,6 +118,51 @@ class SoundManager {
     if (!this.settings.enabled || this.settings.volume <= 0) return;
     const context = this.ensureContext();
     if (!context) return;
+    const recording = this.recordingFor(cue);
+    if (recording) {
+      const source = context.createBufferSource();
+      source.buffer = recording;
+      const gain = context.createGain();
+      gain.gain.value = this.settings.volume * SOUND_FILES[cue].gain;
+      source.connect(gain).connect(context.destination);
+      source.start();
+      return;
+    }
+    // Not loaded yet (the very first cue) or unavailable: start loading for
+    // the next one and play the synthesised version now.
+    void this.preload();
+    this.synthesise(context, cue);
+  }
+
+  /** Fetches and decodes every recording once; safe to call repeatedly. */
+  preload(): Promise<void> {
+    if (this.loading) return this.loading;
+    const context = this.ensureContext();
+    if (!context || typeof fetch !== "function") return Promise.resolve();
+    const files = [...new Set(Object.values(SOUND_FILES).flatMap(entry => entry.files))];
+    this.loading = Promise.all(
+      files.map(async file => {
+        try {
+          const response = await fetch(soundUrl(file));
+          if (!response.ok) throw new Error(String(response.status));
+          const data = await response.arrayBuffer();
+          this.buffers.set(file, await context.decodeAudioData(data));
+        } catch {
+          this.buffers.set(file, null);
+        }
+      })
+    ).then(() => undefined);
+    return this.loading;
+  }
+
+  private recordingFor(cue: SoundCue): AudioBuffer | null {
+    const { files } = SOUND_FILES[cue];
+    const take = nextTake(files.length, this.takes.get(cue) ?? -1);
+    this.takes.set(cue, take);
+    return this.buffers.get(files[take]) ?? null;
+  }
+
+  private synthesise(context: AudioContext, cue: SoundCue) {
     const output = context.createGain();
     output.gain.value = this.settings.volume * 0.5;
     output.connect(context.destination);
@@ -101,6 +187,15 @@ class SoundManager {
         break;
       case "return":
         this.noise(context, output, now, 0.18, 4200, 1600, 0.4);
+        break;
+      case "place":
+        this.noise(context, output, now, 0.12, 2600, 1400, 0.5);
+        break;
+      case "snap":
+        this.tone(context, output, now, 0.12, 420, 300, 0.25, "sine");
+        break;
+      case "teammate":
+        this.tone(context, output, now, 0.12, 990, 990, 0.08, "sine");
         break;
       case "reveal":
         [1046.5, 1318.5, 1568].forEach((frequency, index) =>

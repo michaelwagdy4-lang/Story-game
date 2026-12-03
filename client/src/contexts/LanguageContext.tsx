@@ -62,7 +62,11 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key !== LANGUAGE_STORAGE_KEY) return;
-      if (event.newValue === "ar" || event.newValue === "en") setLanguageState(event.newValue);
+      if (event.newValue !== "ar" && event.newValue !== "en") return;
+      // Apply before re-rendering, exactly as setLanguage does: `tr()` reads
+      // the applied language, so rendering first painted the old language.
+      applyLanguage(event.newValue);
+      setLanguageState(event.newValue);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);

@@ -37,10 +37,27 @@ export function DeckStack({
 }) {
   const layers = visibleDeckLayers(deckCount);
   const style = { "--deck-team": teamColor } as CSSProperties;
+  const enabled = canDraw && !drawing && deckCount > 0;
   return (
-    <div className="card-deck" style={style} data-empty={deckCount <= 0 ? "true" : "false"}>
-      <div className="card-deck__table" aria-hidden="true">
-        <div className="card-deck__stack" style={{ "--deck-layers": layers } as CSSProperties}>
+    <div
+      className="card-deck"
+      style={style}
+      data-empty={deckCount <= 0 ? "true" : "false"}
+      data-drawing={drawing ? "true" : "false"}
+      data-ready={enabled ? "true" : "false"}
+      data-testid="card-deck"
+    >
+      {/* The deck itself is a second, larger tap target for the same action;
+          the labelled button below is the one assistive tech announces. */}
+      <button
+        type="button"
+        className="card-deck__table"
+        onClick={onDraw}
+        disabled={!enabled}
+        tabIndex={-1}
+        aria-hidden="true"
+      >
+        <span className="card-deck__stack" style={{ "--deck-layers": layers } as CSSProperties}>
           {Array.from({ length: layers }, (_, index) => (
             <span key={index} className="card-deck__layer" style={{ "--layer": index } as CSSProperties} />
           ))}
@@ -54,13 +71,15 @@ export function DeckStack({
               <CardBackFace teamName={teamName} />
             </span>
           )}
-        </div>
-      </div>
+        </span>
+      </button>
       <div className="card-deck__info">
-        <strong data-testid="deck-count">{deckCount}</strong>
-        <span>{tr("كارت متبقٍ في المجموعة")}</span>
-        <Button className="button-gold card-deck__draw" onClick={onDraw} disabled={!canDraw || drawing}>
-          {drawing ? <Loader2 className="animate-spin" size={17} /> : <Layers3 size={17} />} {tr("سحب كارت")}
+        <span className="card-deck__count">
+          <strong data-testid="deck-count">{deckCount}</strong>
+          <span>{tr("كارت متبقٍ في المجموعة")}</span>
+        </span>
+        <Button className="button-gold card-deck__draw" onClick={onDraw} disabled={!enabled}>
+          {drawing ? <Loader2 className="animate-spin" size={18} /> : <Layers3 size={18} />} {tr("سحب كارت")}
         </Button>
       </div>
     </div>
@@ -76,32 +95,114 @@ function CardBackFace({ teamName }: { teamName: string }) {
   );
 }
 
+/** How long a freshly drawn card takes to land face down and turn over. */
+export const DEAL_DURATION_MS = 1100;
+/** The moment, within the deal, when the card turns face up. */
+export const FLIP_AT_MS = 520;
+
 /**
- * The card the team holds. It arrives face down and turns over; `cardKey`
- * (the claim id) restarts the turn for each new card.
+ * The card the player holds.
+ *
+ * A freshly drawn card (`dealing`) lands face down from the deck, rests for a
+ * beat, then turns over; its actions stay disabled until it is face up, so a
+ * tap can never land on a card that is still turning (taps used to be lost
+ * mid-flip). A card that was already held when the page opened appears face
+ * up at once. `cardKey` (the claim id) restarts the deal for each new card.
  */
 export function HeldCard({
   cardKey,
   teamColor,
   teamName,
   style,
+  dealing = false,
+  onFaceUp,
+  onReady,
   children,
 }: {
   cardKey: number | string;
   teamColor: string;
   teamName: string;
   style?: CSSProperties;
+  dealing?: boolean;
+  onFaceUp?: () => void;
+  onReady?: () => void;
   children: ReactNode;
 }) {
   return (
-    <div className="held-card" key={cardKey} style={{ ...style, "--deck-team": teamColor } as CSSProperties}>
+    <HeldCardBody key={cardKey} {...{ teamColor, teamName, style, dealing, onFaceUp, onReady }}>
+      {children}
+    </HeldCardBody>
+  );
+}
+
+function HeldCardBody({
+  teamColor,
+  teamName,
+  style,
+  dealing,
+  onFaceUp,
+  onReady,
+  children,
+}: {
+  teamColor: string;
+  teamName: string;
+  style?: CSSProperties;
+  dealing: boolean;
+  onFaceUp?: () => void;
+  onReady?: () => void;
+  children: ReactNode;
+}) {
+  const [ready, setReady] = useState(!dealing);
+  const reduced = usePrefersReducedMotion();
+  useEffect(() => {
+    if (!dealing || reduced) {
+      setReady(true);
+      onReady?.();
+      return;
+    }
+    const flip = window.setTimeout(() => onFaceUp?.(), FLIP_AT_MS);
+    // The timer, not `animationend`, decides: it also fires when the
+    // animation never runs (a hidden tab, an old WebView).
+    const done = window.setTimeout(() => {
+      setReady(true);
+      onReady?.();
+    }, DEAL_DURATION_MS);
+    return () => {
+      window.clearTimeout(flip);
+      window.clearTimeout(done);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per dealt card
+  }, []);
+  return (
+    <div
+      className={`held-card${dealing && !reduced ? " is-dealing" : ""}`}
+      data-ready={ready ? "true" : "false"}
+      data-testid="held-card"
+      style={{ ...style, "--deck-team": teamColor, "--deal-ms": `${DEAL_DURATION_MS}ms` } as CSSProperties}
+      aria-busy={!ready}
+    >
       <div className="held-card__inner">
         <div className="held-card__back card-back" aria-hidden="true">
           <CardBackFace teamName={teamName} />
         </div>
-        <div className="held-card__front claimed-card">{children}</div>
+        <div className="held-card__front claimed-card" inert={!ready ? true : undefined}>
+          {children}
+        </div>
       </div>
     </div>
+  );
+}
+
+function usePrefersReducedMotion(): boolean {
+  return useSyncExternalStore(
+    listener => {
+      if (typeof window === "undefined" || !window.matchMedia) return () => {};
+      const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+      query.addEventListener?.("change", listener);
+      return () => query.removeEventListener?.("change", listener);
+    },
+    () => (typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)").matches : false),
+    () => false
   );
 }
 

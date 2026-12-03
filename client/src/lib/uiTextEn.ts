@@ -513,6 +513,7 @@ export const UI_TEXT_EN: Record<string, string> = {
   "تقدّم الفئات": "Category progress",
   "مكتملة — اكتملت هذه الفئة": "Full — this category is complete",
   "كارتك": "Your card",
+  "المرحلة {n}: {title}": "Stage {n}: {title}",
   "زميل": "A teammate",
   "{name} يحمل كارتًا الآن": "{name} is holding a card",
   "{count} من زملائك يحملون كروتًا الآن: {names}": "{count} teammates are holding cards: {names}",
