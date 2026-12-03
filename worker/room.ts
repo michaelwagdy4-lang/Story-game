@@ -149,6 +149,15 @@ export class RoomCoordinator {
       .from("room_players")
       .update({ last_seen_at: new Date().toISOString() })
       .eq("id", attachment.playerId);
+    // Back in a running game: the player is playing again, so the card they
+    // hold is no longer treated as abandoned (see sq_draw_card).
+    if (room.data.status === "active" || room.data.status === "paused") {
+      await this.db
+        .from("room_players")
+        .update({ status: "playing" })
+        .eq("id", attachment.playerId)
+        .eq("status", "offline");
+    }
 
     const presence = await this.computePresence(roomCode);
     const seq = await this.bumpSeq();

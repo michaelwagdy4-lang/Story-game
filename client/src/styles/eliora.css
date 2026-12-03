@@ -936,3 +936,5 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 .join-card__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; inline-size: 100%; }
 .join-card__top .join-brand { margin: 0; }
 .control-button--compact { flex-shrink: 0; }
+.teammates-holding { display: flex; align-items: center; gap: 0.45rem; margin: 0.6rem 0 0; padding: 0.5rem 0.75rem; border-radius: 0.75rem; background: rgba(255, 255, 255, 0.04); color: var(--muted-foreground); font-size: 0.85rem; }
+.teammates-holding svg { flex: none; color: var(--eliora-gold, #f5c84c); }

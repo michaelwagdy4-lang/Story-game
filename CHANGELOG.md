@@ -6,6 +6,27 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — every player plays their own card
+
+- **Changed — teammates play side by side.** Every member of a team draws,
+  holds and resolves their own card from the shared story deck; a team is no
+  longer limited to one card at a time. Progress, puzzle, category counters,
+  score, completion and the activity feed stay shared by the team.
+- **Changed — a card is private to the player who drew it.** The game state
+  gives each player their own card only; teammates see who is holding a card
+  ("Mina is holding a card"), never the card or its question. Only the holder
+  can place, answer or return it (`CLAIM_FORBIDDEN` otherwise, checked in the
+  database and in the Worker).
+- **Added — abandoned cards return to the deck.** A removed player's card,
+  and the card of a player disconnected for more than three minutes, go back
+  to the deck at the next draw, without a penalty. Reconnecting to a running
+  game marks the player as playing again. When a team finishes its last
+  stage (or the game ends) the cards its members still hold return as well.
+- **Database — `20261210120000_player_cards.sql`** (backward compatible, no
+  table changes): `sq_draw_card` reserves one active card per player, and
+  `sq_resolve_claim` checks ownership around the unchanged scoring resolver
+  (renamed `sq_resolve_claim_team`).
+
 ### ELIORA — the program emblem as the app icon
 
 - **Changed — app and browser icons** now use the program emblem (the golden

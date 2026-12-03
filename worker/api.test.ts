@@ -195,11 +195,56 @@ describe("game.state (H1)", () => {
     });
 
     const serialised = JSON.stringify(state);
-    expect(state.activeTeamClaims[0]?.card.title).toBe("The Prodigal Son");
+    expect(state.activeClaim?.card.title).toBe("The Prodigal Son");
     expect(serialised).not.toContain('"answer"');
     expect(serialised).not.toContain('"educationalExplanation"');
     expect(serialised).not.toContain("God's grace meets us");
     expect(serialised).not.toContain('"guestSessionHash"');
+  });
+
+  it("shows a player their own card only; teammates learn just who holds one", async () => {
+    const data = fixtures();
+    const teammateToken = "teammate-session-token-123456";
+    data.room_players.push({
+      ...data.room_players[0],
+      id: 6,
+      profile_id: null,
+      display_name: "Teammate",
+      guest_session_hash: createHash("sha256").update(teammateToken).digest("hex"),
+    });
+    const fake = new FakeSupabase(data);
+    const teammate = await callerFor(fake).game.state({ code: "ABC123", playerId: 6, guestSession: teammateToken });
+
+    expect(teammate.activeClaim).toBeNull();
+    expect(teammate.teammateClaims).toEqual([{ playerId: 5, claimedAt: "2026-11-30T09:20:00.000Z" }]);
+    expect(JSON.stringify(teammate)).not.toMatch(/"card":\{/);
+
+    const holder = await callerFor(fake).game.state({ code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN });
+    expect(holder.activeClaim?.id).toBe(33);
+    expect(holder.teammateClaims).toEqual([]);
+  });
+
+  it("lets only the player who drew a card return it", async () => {
+    const data = fixtures();
+    const teammateToken = "teammate-session-token-123456";
+    data.room_players.push({
+      ...data.room_players[0],
+      id: 6,
+      profile_id: null,
+      display_name: "Teammate",
+      guest_session_hash: createHash("sha256").update(teammateToken).digest("hex"),
+    });
+    const fake = new FakeSupabase(data);
+
+    await expect(
+      callerFor(fake).game.returnCard({ claimId: 33, playerId: 6, guestSession: teammateToken })
+    ).rejects.toMatchObject({ code: "FORBIDDEN", message: expect.stringMatching(/CLAIM_FORBIDDEN/) });
+    expect(fake.tables.card_claims[0].status).toBe("claimed");
+
+    await expect(
+      callerFor(fake).game.returnCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN })
+    ).resolves.toEqual({ success: true });
+    expect(fake.tables.card_claims[0].status).toBe("returned");
   });
 
   it("rejects a wrong guest session", async () => {
@@ -1058,7 +1103,7 @@ describe("team assignment modes", () => {
   it("never sends the player a card's stage or decoy flag", async () => {
     const fake = new FakeSupabase(fixtures());
     const state = await callerFor(fake).game.state({ code: "ABC123", ...session });
-    const card = state.activeTeamClaims[0]?.card as Record<string, unknown> | undefined;
+    const card = state.activeClaim?.card as Record<string, unknown> | undefined;
     expect(card?.title).toBeTruthy();
     expect(card).not.toHaveProperty("stageId");
     expect(card).not.toHaveProperty("isDistractor");

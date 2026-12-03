@@ -205,7 +205,7 @@ async function trpc(port, procedure, input, kind = "mutation") {
   const entry = Array.isArray(payload) ? payload[0] : payload;
   if (entry?.error) {
     const error = entry.error.json ?? entry.error;
-    return { ok: false, code: error?.data?.code ?? "TRPC_ERROR", message: error?.message ?? "tRPC error" };
+    return { ok: false, code: error?.data?.code ?? "TRPC_ERROR", message: `${error?.data?.appCode ?? ""} ${error?.message ?? "tRPC error"}`.trim() };
   }
   return { ok: true, data: entry?.result?.data?.json ?? null };
 }
@@ -618,22 +618,64 @@ async function main() {
       "query"
     );
     check(stateA.ok && stateB.ok, "both players can read the authoritative game state");
+    const ownClaim = stateA.ok ? stateA.data.activeClaim : null;
+    check(ownClaim?.id === claimId, "player A sees their own card in the authoritative state");
+    check(
+      Boolean(ownClaim?.card?.title) && !("answer" in (ownClaim?.card ?? {})),
+      "player A receives the card without its answer (H1)",
+      ownClaim ? Object.keys(ownClaim.card).join(",") : ""
+    );
+    check(stateB.ok && stateB.data.activeClaim === null, "a teammate does not see player A's card");
+    check(
+      stateB.ok &&
+        stateB.data.teammateClaims.length === 1 &&
+        stateB.data.teammateClaims[0].playerId === playerA &&
+        Object.keys(stateB.data.teammateClaims[0]).sort().join(",") === "claimedAt,playerId",
+      "a teammate only learns that player A is holding a card",
+      stateB.ok ? JSON.stringify(stateB.data.teammateClaims) : ""
+    );
+    check(
+      stateB.ok && !JSON.stringify(stateB.data).includes(String(ownClaim?.card?.title ?? "§none§")),
+      "the teammate's state never contains player A's card text"
+    );
     for (const [label, state] of [
       ["player A", stateA],
       ["player B", stateB],
     ]) {
-      const claim = state.ok ? state.data.activeTeamClaims.find(item => item.id === claimId) : null;
-      check(Boolean(claim), `${label} sees the claimed card in the authoritative state`);
-      check(
-        Boolean(claim?.card?.title) && !("answer" in (claim?.card ?? {})),
-        `${label} receives the card without its answer (H1)`,
-        claim ? Object.keys(claim.card).join(",") : ""
-      );
       check(state.ok && state.data.room.status === "active", `${label} sees the room as active`);
       check(
         state.ok && state.data.leaderboard && Array.isArray(state.data.leaderboard.teams),
         `${label} receives a leaderboard in the state`
       );
+    }
+    const foreignReturn = await trpc(workerPort, "game.returnCard", { claimId, playerId: playerB, guestSession: GUEST_SESSION });
+    check(!foreignReturn.ok && /CLAIM_FORBIDDEN/.test(foreignReturn.message ?? ""), "a teammate cannot return player A's card");
+    const foreignPlace = await trpc(workerPort, "game.placeCard", { claimId, playerId: playerB, guestSession: GUEST_SESSION });
+    check(!foreignPlace.ok, "a teammate cannot place player A's card", foreignPlace.ok ? "placed" : foreignPlace.message);
+
+    // Concurrent draws by teammates: player B draws while player A holds a
+    // card, then two simultaneous draws by B are refused all but once.
+    const parallel = await Promise.all([
+      trpc(workerPort, "game.drawCard", { code: ROOM_CODE, playerId: playerB, guestSession: GUEST_SESSION }),
+      trpc(workerPort, "game.drawCard", { code: ROOM_CODE, playerId: playerB, guestSession: GUEST_SESSION }),
+    ]);
+    const parallelOk = parallel.filter(result => result.ok);
+    check(
+      parallelOk.length === 1 && parallel.some(result => !result.ok && /CLAIM_ACTIVE/.test(result.message ?? "")),
+      "two simultaneous draws by one player reserve exactly one card",
+      parallel.map(result => (result.ok ? "ok" : result.message)).join(" | ")
+    );
+    check(
+      parallelOk.length === 1 && String(parallelOk[0].data.card.id) !== String(ownClaim?.card?.id),
+      "a teammate draws a different card while player A holds one"
+    );
+    if (parallelOk.length === 1) {
+      const back = await trpc(workerPort, "game.returnCard", {
+        claimId: Number(parallelOk[0].data.claimId),
+        playerId: playerB,
+        guestSession: GUEST_SESSION,
+      });
+      check(back.ok, "a player returns their own card");
     }
     check(
       stateA.ok && stateB.ok && stateA.data.deckCount === stateB.data.deckCount,

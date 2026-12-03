@@ -1055,6 +1055,33 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   check(held.sounds.includes("draw"), "drawing plays the draw sound", JSON.stringify(held.sounds));
   await auditResponsive(hostLobby, "question/answer card and puzzle image");
   await shot(hostLobby, "23-drawn-card.png");
+
+  // Independent player cards: a teammate sees only that the host is holding
+  // a card, never the card itself, and draws their own at the same time.
+  const holdingNote = await waitFor(
+    async () => {
+      const text = (await guestTwo.locator('[data-testid="teammates-holding"]').textContent().catch(() => "")) ?? "";
+      return text.includes("Host Captain") ? text : null;
+    },
+    { label: "the teammate to see that the host is holding a card", timeout: 15000 }
+  );
+  check(holdingNote.includes("Host Captain"), "a teammate sees who is holding a card", holdingNote);
+  const hostCardTitle = (await hostLobby.locator(".held-card h2").textContent())?.trim() ?? "";
+  check(
+    (await guestTwo.locator(".held-card").count()) === 0 && !(await guestTwo.locator("body").innerText()).includes(hostCardTitle),
+    "a teammate never sees the host's card or its question",
+    hostCardTitle
+  );
+  await drawCard(guestTwo);
+  const guestCardTitle = (await guestTwo.locator(".held-card h2").textContent())?.trim() ?? "";
+  check(
+    guestCardTitle !== "" && guestCardTitle !== hostCardTitle && (await hostLobby.locator(".held-card").count()) === 1,
+    "teammates hold their own cards side by side",
+    `${hostCardTitle} | ${guestCardTitle}`
+  );
+  await guestTwo.waitForTimeout(1500); // let the card finish turning over
+  await shot(guestTwo, "23-teammates-own-cards.png");
+  await returnCard(guestTwo);
   await returnCard(hostLobby);
   const afterReturn = await hostLobby.evaluate(() => ({
     count: Number(document.querySelector('[data-testid="deck-count"]')?.textContent ?? -1),
@@ -1074,7 +1101,8 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   );
   check(feed[0] === "returned", "the team activity feed lists the newest move first", JSON.stringify(feed));
   check(
-    (await hostLobby.locator('[data-testid="team-activity"] li[data-kind="draw"]').first().textContent())?.includes("سحبتَ كارتًا"),
+    (await hostLobby.locator('[data-testid="team-activity"] li[data-kind="draw"]').filter({ hasText: "سحبتَ كارتًا" }).count()) > 0 &&
+      (await hostLobby.locator('[data-testid="team-activity"] li[data-kind="draw"]').filter({ hasText: "Gold Mate" }).count()) > 0,
     "the player's own moves are written in the second person"
   );
   const teammateFeed = await waitFor(
