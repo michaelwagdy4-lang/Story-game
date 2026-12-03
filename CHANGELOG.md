@@ -6,6 +6,25 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — team assignment modes
+
+- **Added — three ways to form teams**, chosen when the room is created:
+  *automatic* (the previous behaviour: balanced seating), *players choose*
+  (players pick a team in the lobby; the host can make the first choice
+  final), and *mixed* (balanced seating, and players may move to a team with
+  a free seat).
+- **Seat changes are atomic.** Every choice and host move goes through
+  `sq_set_player_team`, which locks the room row before counting seats, so two
+  players racing for the last seat are serialised: exactly one gets it and the
+  other is told the team just filled up. Mode, switch rule, capacity and room
+  status are all enforced on the server.
+- **Host override:** the host can move any player to another team (or seat a
+  player who has not chosen) before the game starts; each move is audited.
+- **Nobody starts without a team:** players who never chose are seated
+  automatically, least-loaded team first, when the host starts the game.
+- **Migration** `20261205120000_team_assignment_modes.sql` (additive; existing
+  rooms become *automatic*). The Worker keeps working before it is applied.
+
 ### ELIORA — stage images, jigsaw puzzle and reported gameplay bugs
 
 - **Fixed — the puzzle did not show the complete uploaded image.** The board

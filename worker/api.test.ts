@@ -810,6 +810,110 @@ describe("room controls: pause, end, remove players, results report", () => {
 });
 
 
+describe("team assignment modes", () => {
+  const OTHER_HOST_ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const session = { playerId: 5, guestSession: GUEST_TOKEN };
+
+  function lobbyFixtures(mode: string): Tables {
+    const tables = fixtures();
+    tables.game_rooms[0].status = "lobby";
+    tables.game_rooms[0].team_assignment_mode = mode;
+    tables.audit_events = [];
+    return tables;
+  }
+
+  function as(fake: FakeSupabase, id: string, role: "game_host" | "super_admin") {
+    return appRouter.createCaller({
+      db: fake as never,
+      user: { id, name: role, email: `${role}@example.test`, role, lastSignedIn: null },
+    });
+  }
+
+  it("creates a room with the chosen mode and reports it in the lobby", async () => {
+    const fake = new FakeSupabase(lobbyFixtures("choose"));
+    const lobby = await callerFor(fake).rooms.getLobby({ code: "ABC123" });
+    expect(lobby.room).toMatchObject({ teamAssignmentMode: "choose", allowTeamSwitch: true });
+  });
+
+  it("treats a room from before the migration as automatic", async () => {
+    const fake = new FakeSupabase(fixtures());
+    delete fake.tables.game_rooms[0].team_assignment_mode;
+    const lobby = await callerFor(fake).rooms.getLobby({ code: "ABC123" });
+    expect(lobby.room.teamAssignmentMode).toBe("auto");
+  });
+
+  it("lets a player choose a team through the locking RPC with their own session", async () => {
+    const fake = new FakeSupabase(lobbyFixtures("choose"));
+    fake.rpcHandlers.sq_set_player_team = args => {
+      expect(args).toEqual({ p_player_id: 5, p_team_id: 1, p_by_host: false });
+      return { playerId: 5, teamId: 1, previousTeamId: null, changed: true };
+    };
+    await expect(callerFor(fake).rooms.chooseTeam({ ...session, teamId: 1 })).resolves.toEqual({ teamId: 1, changed: true });
+  });
+
+  it("refuses another player's session before calling the RPC", async () => {
+    const fake = new FakeSupabase(lobbyFixtures("choose"));
+    await expect(
+      callerFor(fake).rooms.chooseTeam({ playerId: 5, guestSession: "another-session-token-0000", teamId: 1 })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(fake.rpcCalls.map(call => call.name)).not.toContain("sq_set_player_team");
+  });
+
+  it("maps the server's seat rules to clear errors", async () => {
+    const fake = new FakeSupabase(lobbyFixtures("choose"));
+    const cases: [string, string][] = [
+      ["TEAM_FULL", "CONFLICT"],
+      ["TEAMS_LOCKED", "CONFLICT"],
+      ["TEAM_CHOICE_DISABLED", "FORBIDDEN"],
+      ["TEAM_SWITCH_DISABLED", "FORBIDDEN"],
+      ["TEAM_NOT_FOUND", "NOT_FOUND"],
+    ];
+    for (const [sqlCode, trpcCode] of cases) {
+      fake.rpcHandlers.sq_set_player_team = () => {
+        throw Object.assign(new Error(`${sqlCode}: refused`), { code: sqlCode });
+      };
+      await expect(callerFor(fake).rooms.chooseTeam({ ...session, teamId: 1 })).rejects.toMatchObject({ code: trpcCode });
+    }
+  });
+
+  it("seats players without a team when the host starts the game", async () => {
+    const fake = new FakeSupabase(lobbyFixtures("choose"));
+    const player = fake.tables.room_players.find(row => row.id === 5)!;
+    player.team_id = null;
+    player.status = "online";
+    fake.rpcHandlers.sq_auto_assign_players = args => {
+      expect(args).toEqual({ p_room_id: 9 });
+      for (const row of fake.tables.room_players) if (row.team_id === null) row.team_id = 1;
+      return 1;
+    };
+    await as(fake, HOST_ID, "game_host").rooms.start({ roomId: 9 });
+    expect(fake.rpcCalls.map(call => call.name)).toContain("sq_auto_assign_players");
+    expect(player.team_id).toBe(1);
+  });
+
+  it("lets only the room's host move a player, with the host override and an audit entry", async () => {
+    const fake = new FakeSupabase(lobbyFixtures("auto"));
+    fake.rpcHandlers.sq_set_player_team = args => {
+      expect(args).toEqual({ p_player_id: 5, p_team_id: 2, p_by_host: true });
+      return { playerId: 5, teamId: 2, previousTeamId: 1, changed: true };
+    };
+    await expect(as(fake, OTHER_HOST_ID, "game_host").rooms.movePlayer({ roomId: 9, playerId: 5, teamId: 2 })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(as(fake, HOST_ID, "game_host").rooms.movePlayer({ roomId: 9, playerId: 5, teamId: 2 })).resolves.toEqual({
+      teamId: 2,
+      changed: true,
+    });
+    expect(fake.tables.audit_events[0]).toMatchObject({
+      action: "room.player_moved",
+      metadata: { playerId: 5, fromTeamId: 1, toTeamId: 2 },
+    });
+    await expect(as(fake, HOST_ID, "game_host").rooms.movePlayer({ roomId: 9, playerId: 999, teamId: 2 })).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+});
+
 describe("content.uploadImage", () => {
   const ADMIN = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);

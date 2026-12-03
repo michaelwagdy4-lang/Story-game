@@ -27,6 +27,9 @@ import {
   deleteStageRow,
   foundationStats,
   getLobby,
+  autoAssignPlayers,
+  setPlayerTeam,
+  TEAM_ASSIGNMENT_MODES,
   getPlayableStory,
   getPlayer,
   listAcceptedCards,
@@ -131,7 +134,7 @@ const auditProcedure = roleProcedure(...ROLE_CAPABILITIES.viewAuditLog);
 // Error mapping: SQL RPC codes → tRPC codes
 // ---------------------------------------------------------------------------
 
-const NOT_FOUND_CODES = new Set(["ROOM_NOT_FOUND", "CLAIM_NOT_FOUND", "STORY_NOT_FOUND"]);
+const NOT_FOUND_CODES = new Set(["ROOM_NOT_FOUND", "CLAIM_NOT_FOUND", "STORY_NOT_FOUND", "PLAYER_NOT_FOUND", "TEAM_NOT_FOUND"]);
 const FORBIDDEN_CODES = new Set([
   "ROOM_PASSWORD",
   "CLAIM_FORBIDDEN",
@@ -139,6 +142,8 @@ const FORBIDDEN_CODES = new Set([
   "ROOM_FORBIDDEN",
   "P0001_FORBIDDEN",
   "PLAYER_REMOVED",
+  "TEAM_CHOICE_DISABLED",
+  "TEAM_SWITCH_DISABLED",
 ]);
 const CONFLICT_CODES = new Set([
   "ROOM_FULL",
@@ -150,6 +155,8 @@ const CONFLICT_CODES = new Set([
   "TEAM_COMPLETED",
   "ROOM_CLOSED",
   "LAST_SUPER_ADMIN",
+  "TEAM_FULL",
+  "TEAMS_LOCKED",
 ]);
 
 /** Wraps a handler so database/SQL failures become typed tRPC errors. */
@@ -276,6 +283,8 @@ const roomCreateInput = z.object({
   correctPoints: z.number().int().min(0).max(100).default(1),
   wrongPenalty: z.number().int().min(0).max(100).default(1),
   completionBonus: z.number().int().min(0).max(500).default(10),
+  teamAssignmentMode: z.enum(TEAM_ASSIGNMENT_MODES).default("auto"),
+  allowTeamSwitch: z.boolean().default(true),
 });
 
 const TEAM_COLORS = ["gold", "teal", "blue", "coral", "purple", "green", "orange", "pink", "indigo", "lime", "cyan", "rose"];
@@ -1144,6 +1153,8 @@ export const appRouter = router({
                 correctPoints: input.correctPoints,
                 wrongPenalty: input.wrongPenalty,
                 completionBonus: input.completionBonus,
+                teamAssignmentMode: input.teamAssignmentMode,
+                allowTeamSwitch: input.allowTeamSwitch,
               },
               Array.from({ length: input.teamCount }, (_, index) => ({
                 name: TEAM_NAMES[index],
@@ -1367,6 +1378,68 @@ export const appRouter = router({
         }
       }),
 
+    chooseTeam: publicProcedure
+      .input(z.object({
+        playerId: z.number().int().positive(),
+        guestSession: z.string().trim().min(16).max(200),
+        teamId: z.number().int().positive(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const player = await getPlayer(ctx.db, input.playerId);
+          if (!player || player.guest_session_hash !== (await sha256(input.guestSession)) || player.status === "removed") {
+            throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
+          }
+          // Mode, switch rule, capacity and room status are all enforced inside
+          // the RPC under the room lock; nothing here relies on the UI.
+          const result = await setPlayerTeam(ctx.db, player.id, input.teamId, false);
+          if (result.changed) {
+            await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, player.id), {
+              type: "game:update",
+              reason: "player:team",
+              playerId: player.id,
+            });
+          }
+          return { teamId: result.teamId, changed: result.changed };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    movePlayer: hostProcedure
+      .input(z.object({
+        roomId: z.number().int().positive(),
+        playerId: z.number().int().positive(),
+        teamId: z.number().int().positive(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const room = await getRoomById(ctx.db, input.roomId);
+          if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+          if (!canManageRoom(ctx.user, room.host_id)) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "You do not own this room" });
+          }
+          const player = await getPlayer(ctx.db, input.playerId);
+          if (!player || Number(player.room_id) !== room.id) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Player not found in this room" });
+          }
+          const result = await setPlayerTeam(ctx.db, player.id, input.teamId, true);
+          if (result.changed) {
+            await recordAuditEvent(ctx.db, {
+              actorId: ctx.user.id,
+              action: "room.player_moved",
+              entityType: "room",
+              entityId: String(room.id),
+              metadata: { playerId: player.id, fromTeamId: result.previousTeamId, toTeamId: result.teamId },
+            });
+            await notifyRoom(ctx.env, room.code, { type: "game:update", reason: "player:team", playerId: player.id });
+          }
+          return { teamId: result.teamId, changed: result.changed };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
     setAvatar: publicProcedure
       .input(z.object({
         playerId: z.number().int().positive(),
@@ -1427,6 +1500,14 @@ export const appRouter = router({
           }
           if (!lobby.players.length || lobby.players.some(player => player.status !== "online")) {
             throw new TRPCError({ code: "BAD_REQUEST", message: "All players must be ready before starting" });
+          }
+          // Players who never picked a team (a 'choose' room) are seated now,
+          // least-loaded team first, so nobody enters the game without one.
+          if (lobby.players.some(player => player.teamId === null)) {
+            await autoAssignPlayers(ctx.db, room.id);
+            await notifyRoom(ctx.env, room.code, { type: "game:update", reason: "player:team" });
+            const seated = await getLobby(ctx.db, input.roomId);
+            if (seated) lobby.players = seated.players;
           }
           if (lobby.teams.some(team => !lobby.players.some(player => player.teamId === team.id))) {
             throw new TRPCError({ code: "BAD_REQUEST", message: "Every team needs at least one player" });

@@ -520,6 +520,27 @@ export class RoomCoordinator {
       }
     }
 
+    // A team change: refresh the moved player's socket attachment so later
+    // presence built from sockets alone is right, then push fresh presence.
+    if (parsed.data.reason === "player:team") {
+      if (parsed.data.playerId) {
+        const row = await this.db.from("room_players").select("team_id").eq("id", parsed.data.playerId).maybeSingle();
+        if (!row.error && row.data) {
+          for (const socket of this.ctx.getWebSockets(`player:${parsed.data.playerId}`)) {
+            const attachment = socket.deserializeAttachment() as PlayerAttachment | null;
+            if (attachment) {
+              socket.serializeAttachment({
+                ...attachment,
+                teamId: row.data.team_id === null ? null : Number(row.data.team_id),
+              });
+            }
+          }
+        }
+      }
+      const roomCode = this.anyRoomCode();
+      if (roomCode) await this.emit({ type: "presence", presence: await this.computePresence(roomCode) });
+    }
+
     await this.emit({
       type: "game:update",
       reason: parsed.data.reason,
@@ -532,6 +553,15 @@ export class RoomCoordinator {
   // -------------------------------------------------------------------------
   // State
   // -------------------------------------------------------------------------
+
+  /** The room code, read from any live socket (every socket here shares it). */
+  private anyRoomCode(): string | null {
+    for (const ws of this.ctx.getWebSockets()) {
+      const attachment = ws.deserializeAttachment() as PlayerAttachment | null;
+      if (attachment?.roomCode) return attachment.roomCode;
+    }
+    return null;
+  }
 
   private async bumpSeq(): Promise<number> {
     const current = (await this.ctx.storage.get<number>("seq")) ?? 0;

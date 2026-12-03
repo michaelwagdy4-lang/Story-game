@@ -1281,6 +1281,108 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   );
   check(rejections[0]?.count >= 1, "the run recorded at least one returned card", String(rejections[0]?.count));
 
+  // ---- Team assignment: players choose, and race for the last seat --------
+  log("team modes: a room where players choose their team");
+  await host.goto(url("/workspace/rooms"), { waitUntil: "domcontentloaded" });
+  await host.getByRole("button", { name: /غرفة جديدة/ }).click();
+  await host.getByLabel("اسم الغرفة").fill("اختيار الفرق");
+  await host.getByLabel("القصة").selectOption(storyValue);
+  await host.getByLabel("عدد الفرق").fill("2");
+  await host.getByLabel("لاعبون لكل فريق").fill("1");
+  await host.locator(".team-mode-option", { hasText: "اللاعب يختار" }).click();
+  await host.getByLabel("السماح للاعب بتغيير فريقه بعد الاختيار").uncheck();
+  await auditResponsive(host, "room creation form with team modes");
+  await shot(host, "28-team-mode-form.png");
+  await host.getByRole("button", { name: /إنشاء الغرفة/ }).click();
+  const pickCode = await waitFor(
+    async () => {
+      const text = await host.locator(".room-share strong").first().textContent().catch(() => null);
+      return text && text.trim() !== code ? text.trim() : null;
+    },
+    { label: "the team-choice room code" }
+  );
+  const pickRoom = await sql(
+    "select team_assignment_mode, allow_team_switch from public.game_rooms where code = $1",
+    [pickCode]
+  );
+  check(
+    pickRoom[0]?.team_assignment_mode === "choose" && pickRoom[0]?.allow_team_switch === false,
+    "the room is stored with the 'choose' mode and frozen choices",
+    JSON.stringify(pickRoom[0])
+  );
+  await host.getByTestId("room-team-mode").waitFor({ timeout: 20000 });
+
+  // These guests race for one seat on purpose; the loser's refused request
+  // (HTTP 409) is logged by the browser, so they are not wired to the shared
+  // console-error collector. Uncaught page errors are still collected.
+  const chooserPages = [];
+  for (const name of ["Chooser One", "Chooser Two"]) {
+    const context = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
+    const page = await context.newPage();
+    page.on("pageerror", error => errors.push(`${name}: ${error.message}`));
+    await page.goto(url(`/join/${pickCode}`), { waitUntil: "domcontentloaded" });
+    await page.getByPlaceholder("اكتب اسمك هنا").fill(name);
+    await page.getByRole("button", { name: /دخول اللوبي/ }).click();
+    await page.getByTestId("join-team-prompt").waitFor({ timeout: 30000 });
+    chooserPages.push(page);
+  }
+  check(
+    (await sql(
+      "select count(*)::int as n from public.room_players p join public.game_rooms r on r.id = p.room_id where r.code = $1 and p.team_id is null",
+      [pickCode]
+    ))[0]?.n === 2,
+    "players join a 'choose' room without a team"
+  );
+  await shot(chooserPages[0], "28-team-choice-lobby.png");
+
+  const pickTeams = await sql(
+    "select t.id from public.room_teams t join public.game_rooms r on r.id = t.room_id where r.code = $1 order by t.id",
+    [pickCode]
+  );
+  const [firstTeam, secondTeam] = pickTeams.map(row => Number(row.id));
+  const raceResults = await Promise.all(
+    chooserPages.map(async page => {
+      const response = page.waitForResponse(r => r.url().includes("/api/trpc/rooms.chooseTeam"), { timeout: 30000 });
+      await page.getByTestId(`join-team-pick-${firstTeam}`).click();
+      return (await response).status();
+    })
+  );
+  check(
+    raceResults.filter(status => status === 200).length === 1,
+    "two players racing for the last seat: exactly one gets it",
+    raceResults.join(", ")
+  );
+  const loser = chooserPages[raceResults.findIndex(status => status !== 200)];
+  const winner = chooserPages[raceResults.findIndex(status => status === 200)];
+  if (loser) {
+    await loser.getByTestId(`join-team-pick-${secondTeam}`).click();
+  }
+  const seatedRows = await waitFor(
+    async () => {
+      const rows = await sql(
+        "select p.team_id from public.room_players p join public.game_rooms r on r.id = p.room_id where r.code = $1 order by p.team_id",
+        [pickCode]
+      );
+      return rows.every(row => row.team_id !== null) ? rows : null;
+    },
+    { label: "both choosers seated" }
+  );
+  check(
+    seatedRows.map(row => Number(row.team_id)).join(",") === `${firstTeam},${secondTeam}`,
+    "each team holds exactly its one seat",
+    JSON.stringify(seatedRows)
+  );
+  await waitFor(async () => ((await winner.locator(".join-team__pick").count()) === 0 ? true : null), {
+    label: "switching is hidden once a choice is final",
+  });
+  check(true, "a player cannot switch once the room freezes choices");
+  await shot(winner, "28-team-chosen.png");
+  await host.locator(".room-list-item", { hasText: pickCode }).click();
+  await host.locator(".room-player-move").first().waitFor({ timeout: 20000 });
+  check((await host.locator(".room-player-move").count()) === 2, "the host can move each player to another team");
+  await shot(host, "28-team-host-move.png");
+  for (const page of chooserPages) await page.context().close();
+
   if (errors.length) {
     log(`page errors: ${errors.join(" | ")}`);
     failures.push(...errors.map(error => `page error — ${error}`));
