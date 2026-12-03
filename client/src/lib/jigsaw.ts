@@ -71,6 +71,16 @@ export function jigsawShapes(
   if (!pieces.length) return [];
   const byCell = new Map(pieces.map(piece => [`${piece.rowIndex}:${piece.columnIndex}`, piece]));
   const has = (row: number, column: number) => byCell.has(`${row}:${column}`);
+  // A row may hold fewer pieces than the one above it (7 pieces: 4 + 3), so
+  // two pieces share a horizontal edge only when they span the same columns.
+  const stacked = (piece: JigsawPiece, row: number) => {
+    const other = byCell.get(`${row}:${piece.columnIndex}`);
+    return Boolean(
+      other &&
+        Math.abs(other.xPercent - piece.xPercent) < 0.01 &&
+        Math.abs(other.widthPercent - piece.widthPercent) < 0.01
+    );
+  };
   const rect = (piece: JigsawPiece) => ({
     left: (piece.xPercent / 100) * width,
     top: (piece.yPercent / 100) * height,
@@ -100,9 +110,9 @@ export function jigsawShapes(
     const bottomRight = { x: r.right, y: r.bottom };
     const bottomLeft = { x: r.left, y: r.bottom };
 
-    const top = has(row - 1, column) ? (downTab(row - 1, column) ? -1 : 1) : 0;
+    const top = stacked(piece, row - 1) ? (downTab(row - 1, column) ? -1 : 1) : 0;
     const right = has(row, column + 1) ? (rightTab(row, column) ? 1 : -1) : 0;
-    const bottom = has(row + 1, column) ? (downTab(row, column) ? 1 : -1) : 0;
+    const bottom = stacked(piece, row + 1) ? (downTab(row, column) ? 1 : -1) : 0;
     const left = has(row, column - 1) ? (rightTab(row, column - 1) ? -1 : 1) : 0;
 
     const path =

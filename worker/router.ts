@@ -1002,11 +1002,14 @@ export const appRouter = router({
           if (!workspace.stages.some(stage => stage.id === input.stageId)) {
             throw new TRPCError({ code: "NOT_FOUND", message: "Stage not found in this story" });
           }
-          const [config, pieces] = await Promise.all([
+          const [config, pieces, target] = await Promise.all([
             getPuzzleConfig(ctx.db, input.stageId),
             listPuzzlePieces(ctx.db, input.stageId),
+            rpc<number | null>(ctx.db, "sq_stage_target_pieces", { p_stage_id: input.stageId }),
           ]);
-          return { config, pieces };
+          // One piece per correct card: the picture is cut to this when a game
+          // starts (sq_activate_room), or now with cutPuzzle.
+          return { config, pieces, targetPieces: Number(target ?? pieces.length) };
         } catch (error) {
           return fail(error);
         }
@@ -1059,6 +1062,36 @@ export const appRouter = router({
             metadata: { storyId: input.storyId, pieceCount: pieces.length },
           });
           return result;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    /**
+     * Cut the stage's picture into one piece per correct card now, instead of
+     * waiting for the next game to start. Leaves a running game's board alone
+     * (deferred) and never deletes a piece a finished game discovered.
+     */
+    cutPuzzle: adminProcedure
+      .input(z.object({ storyId: z.number().int().positive(), stageId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const workspace = await assertStoryExists(ctx.db, input.storyId);
+          if (!workspace.stages.some(stage => stage.id === input.stageId)) {
+            throw new TRPCError({ code: "NOT_FOUND", message: "Stage not found in this story" });
+          }
+          const pieceCount = Number(await rpc<number>(ctx.db, "sq_sync_stage_puzzle", { p_stage_id: input.stageId }));
+          const targetPieces = Number(
+            await rpc<number>(ctx.db, "sq_stage_target_pieces", { p_stage_id: input.stageId })
+          );
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "stage.puzzle_cut",
+            entityType: "stage",
+            entityId: String(input.stageId),
+            metadata: { storyId: input.storyId, pieceCount, targetPieces },
+          });
+          return { pieceCount, targetPieces, deferred: pieceCount !== targetPieces };
         } catch (error) {
           return fail(error);
         }
@@ -1741,18 +1774,16 @@ export const appRouter = router({
             player.team_id ? listScoreLedger(ctx.db, session.id) : Promise.resolve([]),
           ]);
 
-        // Every team draws from its own copy of the stage's cards (see
-        // sq_draw_card): only this team's claims take cards out of its deck.
-        const teamClaims = claims.filter(claim => claim.teamId === player.team_id);
-        const placedCardIds = new Set(teamClaims.filter(claim => claim.status === "placed").map(claim => claim.cardId));
-        const claimedCardIds = new Set(teamClaims.filter(claim => claim.status === "claimed").map(claim => claim.cardId));
-        const deckCount = story.cards.filter(
-          card =>
-            card.active &&
-            !placedCardIds.has(card.id) &&
-            !claimedCardIds.has(card.id) &&
-            (!progress || card.stageId === null || card.stageId === progress.stageId)
-        ).length;
+        // One shared deck for the whole story (see sq_draw_card): a card held
+        // by any team is out of reach, and a card this team placed is gone
+        // from its deck; cards of every stage stay in it.
+        const placedCardIds = new Set(
+          claims.filter(claim => claim.teamId === player.team_id && claim.status === "placed").map(claim => claim.cardId)
+        );
+        const heldCardIds = new Set(claims.filter(claim => claim.status === "claimed").map(claim => claim.cardId));
+        const deckCount = progress
+          ? story.cards.filter(card => card.active && !placedCardIds.has(card.id) && !heldCardIds.has(card.id)).length
+          : 0;
 
         const activeTeamClaims = claims
           .filter(claim => claim.status === "claimed" && claim.teamId === player.team_id && claim.card)

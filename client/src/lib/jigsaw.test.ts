@@ -75,4 +75,31 @@ describe("jigsaw shapes", () => {
     expect(boardSize(0.5)).toEqual({ width: 1000, height: 2000 });
     expect(boardSize(Number.NaN)).toEqual({ width: 1000, height: 750 });
   });
+
+  it("keeps the seam straight above a shorter row (7 pieces: 4 + 3)", () => {
+    const pieces: JigsawPiece[] = [];
+    let id = 1;
+    for (const [row, columns] of [[0, 4], [1, 3]] as const) {
+      for (let column = 0; column < columns; column += 1) {
+        const x = Math.floor((100 * column) / columns);
+        pieces.push({
+          id: id++,
+          rowIndex: row,
+          columnIndex: column,
+          xPercent: x,
+          yPercent: row * 50,
+          widthPercent: Math.floor((100 * (column + 1)) / columns) - x,
+          heightPercent: 50,
+        });
+      }
+    }
+    const shapes = jigsawShapes(pieces, { width: 1000, height: 600 });
+    expect(shapes).toHaveLength(7);
+    // Every piece of the second row starts with a straight top edge.
+    for (const shape of shapes.slice(4)) expect(shape.path).toMatch(/^M\d+(\.\d+)? 300 L/);
+    // The bottom edges of the first row are straight as well.
+    const first = shapes[0].path;
+    expect(first).toContain("L0 300");
+    expect(first).not.toMatch(/250 300 C/);
+  });
 });

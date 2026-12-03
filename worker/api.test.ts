@@ -413,6 +413,35 @@ describe("authorisation", () => {
   });
 });
 
+describe("content: cutting a stage picture to its correct cards", () => {
+  const editor = (fake: FakeSupabase, role: "player" | "game_host" | "content_admin") =>
+    appRouter.createCaller({
+      db: fake as never,
+      user: { id: HOST_ID, name: role, email: `${role}@example.test`, role, lastSignedIn: null },
+    });
+
+  it("is refused to players and hosts", async () => {
+    for (const role of ["player", "game_host"] as const) {
+      const fake = new FakeSupabase(fixtures());
+      await expect(editor(fake, role).content.cutPuzzle({ storyId: 3, stageId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(fake.rpcCalls.map(call => call.name)).not.toContain("sq_sync_stage_puzzle");
+    }
+  });
+
+  it("cuts through the database, reports a deferred cut and records it", async () => {
+    const fake = new FakeSupabase({ ...fixtures(), audit_events: [] });
+    fake.rpcHandlers.sq_sync_stage_puzzle = args => {
+      expect(args).toEqual({ p_stage_id: 1 });
+      return 9;
+    };
+    fake.rpcHandlers.sq_stage_target_pieces = () => 15;
+    const result = await editor(fake, "content_admin").content.cutPuzzle({ storyId: 3, stageId: 1 });
+    expect(result).toEqual({ pieceCount: 9, targetPieces: 15, deferred: true });
+    expect(fake.tables.audit_events.at(-1)).toMatchObject({ action: "stage.puzzle_cut", metadata: { pieceCount: 9, targetPieces: 15 } });
+    await expect(editor(fake, "content_admin").content.cutPuzzle({ storyId: 3, stageId: 999 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+});
+
 describe("administration: audit log, users and roles", () => {
   const ADMIN_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const SECOND_ADMIN_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -977,6 +1006,34 @@ describe("team assignment modes", () => {
     const after = await callerFor(fake).game.state({ code: "ABC123", ...session });
     expect(cardIds.length).toBeGreaterThan(0);
     expect(after.deckCount).toBe(before.deckCount);
+  });
+
+  it("counts one deck shared by the room: every stage's cards, minus held and own placed cards", async () => {
+    const fake = new FakeSupabase(fixtures());
+    // Fixture: card 7 (stage 1) is held by this team. Add cards from stage 2 and a story-wide one.
+    fake.tables.cards.push(
+      { ...fake.tables.cards[0], id: 70, stage_id: 2, title: "Later" },
+      { ...fake.tables.cards[0], id: 71, stage_id: 2, title: "Later too" },
+      { ...fake.tables.cards[0], id: 72, stage_id: null, title: "Anywhere" }
+    );
+    const start = await callerFor(fake).game.state({ code: "ABC123", ...session });
+    expect(start.deckCount).toBe(3);
+    // Another team holds card 70: nobody else can draw it until it is returned.
+    fake.tables.card_claims.push({ id: 901, session_id: 2, card_id: 70, team_id: 2, player_id: 77, status: "claimed", claimed_at: "2026-11-30T09:21:00.000Z" });
+    expect((await callerFor(fake).game.state({ code: "ABC123", ...session })).deckCount).toBe(2);
+    // It comes back when they return it; a card this team placed stays out.
+    fake.tables.card_claims.at(-1)!.status = "returned";
+    fake.tables.card_claims.push({ id: 902, session_id: 2, card_id: 71, team_id: 1, player_id: 5, status: "placed", claimed_at: "2026-11-30T09:22:00.000Z" });
+    expect((await callerFor(fake).game.state({ code: "ABC123", ...session })).deckCount).toBe(2);
+  });
+
+  it("never sends the player a card's stage or decoy flag", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const state = await callerFor(fake).game.state({ code: "ABC123", ...session });
+    const card = state.activeTeamClaims[0]?.card as Record<string, unknown> | undefined;
+    expect(card?.title).toBeTruthy();
+    expect(card).not.toHaveProperty("stageId");
+    expect(card).not.toHaveProperty("isDistractor");
   });
 
   it("lets only the room's host move a player, with the host override and an audit entry", async () => {

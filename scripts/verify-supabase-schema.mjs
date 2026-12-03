@@ -241,6 +241,14 @@ try {
   );
   await db.exec(`update public.stories set status = 'published' where id = ${storyId}`);
   check("publishing a valid story succeeds", true);
+  // Four correct cards: the stage's picture is cut into four pieces.
+  for (const title of ["Card two", "Card three", "Card four"]) {
+    await db.query(`insert into public.cards (story_id, stage_id, title, body) values ($1, $2, $3, 'Body')`, [
+      storyId,
+      stageId,
+      title,
+    ]);
+  }
   await db.query(
     `insert into public.stage_puzzle_configs (stage_id, grid_rows, grid_columns, total_pieces) values ($1, 2, 2, 4)`,
     [stageId]
@@ -248,9 +256,9 @@ try {
   passes.push("puzzle config with matching grid is accepted");
   await expectRejected(
     db,
-    "puzzle config with a mismatched grid is blocked",
-    `insert into public.stage_puzzle_configs (stage_id, grid_rows, grid_columns, total_pieces) values (${stageId}, 3, 3, 8)`,
-    "total_matches_grid"
+    "puzzle config with more pieces than its grid is blocked",
+    `insert into public.stage_puzzle_configs (stage_id, grid_rows, grid_columns, total_pieces) values (${stageId}, 3, 3, 10)`,
+    "total_fits_grid"
   );
 
   const room = await db.query(
@@ -1078,6 +1086,210 @@ try {
     "submit_stage_card reports the settled card without scoring again",
     cardEntry.rows[0].result.alreadyProcessed === true
   );
+
+  // ---- Shared story deck and one piece per correct card -------------------
+  const deckStory = (
+    await db.query(
+      `insert into public.stories (slug, title, created_by) values ('shared-deck', 'Shared deck', $1) returning id`,
+      [adminId]
+    )
+  ).rows[0].id;
+  const deckStages = (
+    await db.query(
+      `insert into public.story_stages (story_id, stage_number, title)
+       values ($1, 1, 'First'), ($1, 2, 'Second') returning id, stage_number`,
+      [deckStory]
+    )
+  ).rows;
+  const firstStage = deckStages.find(row => Number(row.stage_number) === 1).id;
+  const secondStage = deckStages.find(row => Number(row.stage_number) === 2).id;
+  // Stage one: seven correct cards; stage two: two correct cards and a distractor.
+  await db.query(
+    `insert into public.cards (story_id, stage_id, title, body)
+     select $1, $2, 'First ' || n, 'Body' from generate_series(1, 7) as n`,
+    [deckStory, firstStage]
+  );
+  const secondCards = (
+    await db.query(
+      `insert into public.cards (story_id, stage_id, title, body, is_distractor)
+       values ($1, $2, 'Second 1', 'Body', false), ($1, $2, 'Second 2', 'Body', false),
+              ($1, $2, 'Second decoy', 'Body', true) returning id`,
+      [deckStory, secondStage]
+    )
+  ).rows.map(row => row.id);
+  // Stage two had a 3x3 grid that a finished game discovered a piece of.
+  for (let piece = 0; piece < 9; piece += 1) {
+    await db.query(
+      `insert into public.puzzle_pieces
+         (stage_id, piece_index, row_index, column_index, x_percent, y_percent, width_percent, height_percent)
+       values ($1, $2, $3, $4, 0, 0, 33, 33)`,
+      [secondStage, piece, Math.floor(piece / 3), piece % 3]
+    );
+  }
+  await db.query(
+    `insert into public.stage_puzzle_configs (stage_id, grid_rows, grid_columns, total_pieces) values ($1, 3, 3, 9)`,
+    [secondStage]
+  );
+  const oldRoom = (
+    await db.query(
+      `insert into public.game_rooms (code, name, story_id, host_id, status) values ('OLD001', 'Old', $1, $2, 'completed') returning id`,
+      [deckStory, hostId]
+    )
+  ).rows[0].id;
+  const oldTeam = (
+    await db.query(`insert into public.room_teams (room_id, name, color, max_players) values ($1, 'Old', 'gold', 4) returning id`, [oldRoom])
+  ).rows[0].id;
+  const oldSession = (
+    await db.query(`insert into public.game_sessions (room_id, status) values ($1, 'completed') returning id`, [oldRoom])
+  ).rows[0].id;
+  const lastPiece = (
+    await db.query(`select id from public.puzzle_pieces where stage_id = $1 and piece_index = 8`, [secondStage])
+  ).rows[0].id;
+  await db.query(
+    `insert into public.team_puzzle_discoveries (session_id, team_id, stage_id, piece_id, idempotency_key)
+     values ($1, $2, $3, $4, 'old-discovery')`,
+    [oldSession, oldTeam, secondStage, lastPiece]
+  );
+
+  check(
+    "a stage's correct-card count is its piece target",
+    Number((await db.query("select public.sq_stage_target_pieces($1::bigint) as n", [firstStage])).rows[0].n) === 7 &&
+      Number((await db.query("select public.sq_stage_target_pieces($1::bigint) as n", [secondStage])).rows[0].n) === 2
+  );
+
+  const deckRoom = (
+    await db.query(
+      `insert into public.game_rooms (code, name, story_id, host_id, status) values ('DECK01', 'Deck', $1, $2, 'lobby') returning id`,
+      [deckStory, hostId]
+    )
+  ).rows[0].id;
+  const deckTeams = (
+    await db.query(
+      `insert into public.room_teams (room_id, name, color, max_players) values ($1, 'Gold', 'gold', 4), ($1, 'Teal', 'teal', 4) returning id, name`,
+      [deckRoom]
+    )
+  ).rows;
+  const goldDeckTeam = deckTeams.find(row => row.name === "Gold").id;
+  const tealDeckTeam = deckTeams.find(row => row.name === "Teal").id;
+  const goldDeckPlayer = (
+    await db.query(
+      `insert into public.room_players (room_id, team_id, display_name, guest_session_hash) values ($1, $2, 'Gold', 'hash-gold-deck') returning id`,
+      [deckRoom, goldDeckTeam]
+    )
+  ).rows[0].id;
+  const tealDeckPlayer = (
+    await db.query(
+      `insert into public.room_players (room_id, team_id, display_name, guest_session_hash) values ($1, $2, 'Teal', 'hash-teal-deck') returning id`,
+      [deckRoom, tealDeckTeam]
+    )
+  ).rows[0].id;
+  const deckSession = (await db.query("select public.sq_activate_room($1::bigint, $2::uuid) as result", [deckRoom, hostId]))
+    .rows[0].result.sessionId;
+
+  const firstPieces = await db.query(
+    `select row_index, column_index, x_percent, width_percent from public.puzzle_pieces
+     where stage_id = $1 and retired_at is null order by piece_index`,
+    [firstStage]
+  );
+  const rowsOfFirst = new Map();
+  for (const row of firstPieces.rows) rowsOfFirst.set(row.row_index, (rowsOfFirst.get(row.row_index) ?? 0) + 1);
+  check(
+    "starting a game cuts each picture into one piece per correct card",
+    firstPieces.rows.length === 7 && [...rowsOfFirst.values()].join(",") === "4,3",
+    JSON.stringify([...rowsOfFirst])
+  );
+  const secondLive = await count(db, `select count(*) from public.puzzle_pieces where stage_id = ${secondStage} and retired_at is null`);
+  const secondRetired = await count(db, `select count(*) from public.puzzle_pieces where stage_id = ${secondStage} and retired_at is not null`);
+  check("surplus pieces are retired, never deleted", secondLive === 2 && secondRetired === 7);
+  check(
+    "a finished game keeps its discoveries",
+    (await count(db, `select count(*) from public.team_puzzle_discoveries where session_id = ${oldSession}`)) === 1
+  );
+  check(
+    "the progress counts the live pieces",
+    (await count(
+      db,
+      `select count(*) from public.team_stage_progress
+       where session_id = ${deckSession} and ((stage_id = ${firstStage} and total_pieces = 7) or (stage_id = ${secondStage} and total_pieces = 2))`
+    )) === 4
+  );
+  const config = await db.query("select grid_rows, grid_columns, total_pieces from public.stage_puzzle_configs where stage_id = $1", [
+    firstStage,
+  ]);
+  check(
+    "the stored grid describes the cut",
+    config.rows[0].grid_rows === 2 && config.rows[0].grid_columns === 4 && config.rows[0].total_pieces === 7
+  );
+
+  // A running game keeps its board even if an editor adds a card.
+  await db.query(`insert into public.cards (story_id, stage_id, title, body) values ($1, $2, 'First 8', 'Body')`, [
+    deckStory,
+    firstStage,
+  ]);
+  check(
+    "a running game's picture is not re-cut",
+    Number((await db.query("select public.sq_sync_stage_puzzle($1::bigint) as n", [firstStage])).rows[0].n) === 7 &&
+      (await count(db, `select count(*) from public.puzzle_pieces where stage_id = ${firstStage} and retired_at is null`)) === 7
+  );
+
+  // The deck holds every card of the story, from every stage.
+  const seenCards = new Set();
+  const drawFor = async (playerId, hash) =>
+    (await db.query("select public.sq_draw_card('DECK01', $1::bigint, $2) as result", [playerId, hash])).rows[0].result;
+  const returnClaim = claimId =>
+    db.query(
+      `update public.card_claims set status = 'returned', active_card_key = null, active_team_key = null, resolved_at = now()
+       where id = $1`,
+      [claimId]
+    );
+  let sample = null;
+  for (let attempt = 0; attempt < 80 && !secondCards.every(id => seenCards.has(String(id))); attempt += 1) {
+    const result = await drawFor(goldDeckPlayer, "hash-gold-deck");
+    sample = result.card;
+    seenCards.add(String(result.card.id));
+    await returnClaim(result.claimId);
+  }
+  check("the deck mixes the cards of every stage", secondCards.every(id => seenCards.has(String(id))), [...seenCards].join(","));
+  check(
+    "a drawn card does not reveal its stage or whether it is a decoy",
+    sample && !("stageId" in sample) && !("isDistractor" in sample) && !("answer" in sample),
+    JSON.stringify(sample)
+  );
+
+  // A card held by one team is out of everyone else's reach until returned.
+  const parkedDeck = await db.query(
+    `update public.cards set active = false where story_id = $1 and id <> $2 and active returning id`,
+    [deckStory, secondCards[0]]
+  );
+  const goldHolds = await drawFor(goldDeckPlayer, "hash-gold-deck");
+  check("the only card left is drawn", String(goldHolds.card.id) === String(secondCards[0]));
+  await expectRejected(
+    db,
+    "another team cannot draw a card that is being held",
+    `select public.sq_draw_card('DECK01', ${tealDeckPlayer}, 'hash-teal-deck')`,
+    "DECK_EMPTY"
+  );
+  await expectRejected(
+    db,
+    "the database refuses two holders of one card",
+    `insert into public.card_claims (session_id, card_id, team_id, player_id, status, active_card_key, active_team_key)
+     values (${deckSession}, ${secondCards[0]}, ${tealDeckTeam}, ${tealDeckPlayer}, 'claimed',
+             'session:${deckSession}:card:${secondCards[0]}', 'probe-shared')`,
+    "duplicate key"
+  );
+  await returnClaim(goldHolds.claimId);
+  const tealGets = await drawFor(tealDeckPlayer, "hash-teal-deck");
+  check("a returned card can be drawn by another team", String(tealGets.card.id) === String(secondCards[0]));
+
+  // A card of another stage is drawable, and placing it is a mistake.
+  const wrongStage = (
+    await db.query("select public.sq_place_card($1::bigint, $2::bigint, 'hash-teal-deck') as result", [
+      tealGets.claimId,
+      tealDeckPlayer,
+    ])
+  ).rows[0].result;
+  check("placing a card of another stage is scored as wrong", wrongStage.correct === false, JSON.stringify(wrongStage));
+  await db.query("update public.cards set active = true where id = any($1::bigint[])", [parkedDeck.rows.map(row => row.id)]);
 
   await resetRole(db);
 } finally {

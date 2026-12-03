@@ -34,14 +34,12 @@ export type CardRow = {
 export const PUBLIC_CARD_FIELDS = [
   "id",
   "storyId",
-  "stageId",
   "categoryId",
   "title",
   "body",
   "detail",
   "cardType",
   "difficulty",
-  "isDistractor",
   "biblicalReference",
   "question",
   "active",
@@ -60,14 +58,12 @@ export const HIDDEN_CARD_FIELDS = [
 export type PublicCard = {
   id: number;
   storyId: number;
-  stageId: number | null;
   categoryId: number | null;
   title: string;
   body: string;
   detail: string | null;
   cardType: string;
   difficulty: string;
-  isDistractor: boolean;
   biblicalReference: string | null;
   question: string | null;
   active: boolean;
@@ -79,7 +75,9 @@ const toNullableNumber = (value: number | string | null | undefined): number | n
   value === null || value === undefined ? null : Number(value);
 
 /**
- * Player-facing card. Never includes answers or explanations.
+ * Player-facing card. Never includes answers or explanations, nor the stage
+ * or the decoy flag: the deck mixes every stage, and those would give the
+ * answer away.
  *
  * Accepts both shapes it is fed in practice: PostgREST rows (snake_case) and the
  * camelCase JSON returned by the `sq_public_card` SQL projection.
@@ -89,14 +87,12 @@ export function publicCard(row: CardRow): PublicCard {
   return {
     id: toNumber(row.id),
     storyId: toNumber((source.story_id ?? source.storyId) as number),
-    stageId: toNullableNumber((source.stage_id ?? source.stageId) as number | null),
     categoryId: toNullableNumber((source.category_id ?? source.categoryId) as number | null),
     title: row.title,
     body: row.body,
     detail: row.detail ?? null,
     cardType: row.card_type,
     difficulty: row.difficulty,
-    isDistractor: row.is_distractor,
     biblicalReference: row.biblical_reference ?? null,
     question: row.question ?? null,
     active: row.active,
@@ -107,6 +103,8 @@ export function publicCard(row: CardRow): PublicCard {
 export function adminCard(row: CardRow) {
   return {
     ...publicCard(row),
+    stageId: toNullableNumber(row.stage_id),
+    isDistractor: row.is_distractor,
     puzzlePieceId: toNullableNumber(row.puzzle_piece_id),
     educationalExplanation: row.educational_explanation ?? null,
     answer: row.answer ?? null,

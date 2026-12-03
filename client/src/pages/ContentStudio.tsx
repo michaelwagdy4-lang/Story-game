@@ -115,12 +115,6 @@ type StageDraft = {
   blurredImageUrl: string;
 };
 
-type PuzzleDraft = {
-  rows: string;
-  columns: string;
-  totalPieces: string;
-};
-
 type CardDraft = {
   title: string;
   body: string;
@@ -737,83 +731,53 @@ function StageForm({
   );
 }
 
+/**
+ * The stage's picture is cut into one piece per correct card. A game cuts it
+ * when it starts; the editor can cut it now to preview the pieces.
+ */
 function PuzzleForm({
-  initial,
   pieceCount,
-  onSubmit,
+  targetPieces,
+  rows,
+  onCut,
   submitting,
 }: {
-  initial: PuzzleDraft;
   pieceCount: number;
-  onSubmit: (draft: PuzzleDraft) => void;
+  targetPieces: number | null;
+  rows: number | null;
+  onCut: () => void;
   submitting: boolean;
 }) {
-  const [draft, setDraft] = useState(initial);
-  useEffect(() => setDraft(initial), [initial]);
-  const updateGrid = (key: "rows" | "columns", value: string) => {
-    const next = { ...draft, [key]: value };
-    const rows = Number(next.rows);
-    const columns = Number(next.columns);
-    setDraft({
-      ...next,
-      totalPieces:
-        Number.isInteger(rows) && Number.isInteger(columns) && rows > 0 && columns > 0
-          ? String(rows * columns)
-          : "",
-    });
-  };
+  const inSync = targetPieces !== null && pieceCount === targetPieces;
   return (
-    <form
-      className="studio-form"
-      onSubmit={event => {
-        event.preventDefault();
-        onSubmit(draft);
-      }}
-    >
+    <section className="studio-form" data-testid="puzzle-cut">
       <div className="studio-modal__title">
         <span className="studio-icon studio-icon--blue">
           <ListChecks size={18} />
         </span>
         <div>
-          <h3>{tr("إعداد Puzzle")}</h3>
-          <p>{tr("يتم توليد شبكة القطع وحفظها تلقائيًا مع إعداد المرحلة.")}</p>
+          <h3>{tr("قطع الصورة")}</h3>
+          <p>{tr("تُقسَّم صورة المرحلة إلى قطعة لكل كارت صحيح، فتكتمل الصورة مع آخر كارت صحيح.")}</p>
         </div>
       </div>
       <div className="studio-form-grid">
-        <Field label={tr("عدد الصفوف *")} hint={tr("من 1 إلى 20 صفًا.")}>
-          <TextInput
-            type="number"
-            min="1"
-            max="20"
-            required
-            value={draft.rows}
-            onChange={event => updateGrid("rows", event.target.value)}
-          />
+        <Field label={tr("الكروت الصحيحة في المرحلة")} hint={tr("مجموع المطلوب من كل فئة إن وُجدت حدود للفئات.")}>
+          <TextInput value={targetPieces === null ? "" : String(targetPieces)} readOnly aria-readonly="true" data-testid="puzzle-target" />
         </Field>
-        <Field label={tr("عدد الأعمدة *")} hint={tr("من 1 إلى 20 عمودًا.")}>
-          <TextInput
-            type="number"
-            min="1"
-            max="20"
-            required
-            value={draft.columns}
-            onChange={event => updateGrid("columns", event.target.value)}
-          />
-        </Field>
-        <Field label={tr("إجمالي القطع")} hint={tr("يُحسب تلقائيًا: الصفوف × الأعمدة.")}>
-          <TextInput value={draft.totalPieces} readOnly aria-readonly="true" />
+        <Field label={tr("القطع الحالية")} hint={rows ? tr("في {rows} صفوف.", { rows }) : undefined}>
+          <TextInput value={String(pieceCount)} readOnly aria-readonly="true" data-testid="puzzle-count" />
         </Field>
       </div>
       <div className="studio-empty studio-empty--inline" style={{ marginTop: 16, padding: 14, alignItems: "start", textAlign: "start" }}>
-        <strong>{pieceCount ? tr("تم توليد {count} قطعة", { count: pieceCount }) : tr("لم يتم توليد قطع بعد")}</strong>
-        <span>{tr("عند الحفظ، تُستبدل القطع القديمة بالشبكة الجديدة داخل عملية واحدة.")}</span>
+        <strong>{inSync ? tr("الصورة مقسّمة بعدد الكروت الصحيحة.") : tr("ستُقسَّم الصورة من جديد عند بدء اللعبة التالية.")}</strong>
+        <span>{tr("لا تتغير صورة لعبة جارية، ولا تُحذف قطع اكتشفها لاعبون في ألعاب سابقة.")}</span>
       </div>
       <div className="studio-form-actions">
-        <Button type="submit" className="button-gold" disabled={submitting || !draft.totalPieces}>
+        <Button type="button" className="button-gold" onClick={onCut} disabled={submitting || inSync || targetPieces === null}>
           {submitting ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-          {tr("حفظ وتوليد القطع")}</Button>
+          {tr("قسّم الصورة الآن")}</Button>
       </div>
-    </form>
+    </section>
   );
 }
 
@@ -1190,9 +1154,13 @@ export default function ContentStudio() {
     },
     onError: error => toast.error(error.message),
   });
-  const savePuzzleMutation = trpc.content.savePuzzleConfig.useMutation({
+  const cutPuzzleMutation = trpc.content.cutPuzzle.useMutation({
     onSuccess: async result => {
-      toast.success(tr("تم حفظ إعداد Puzzle وتوليد {count} قطعة", { count: result.pieceCount }));
+      if (result.deferred) {
+        toast.info(tr("القصة تُلعب الآن؛ ستُقسَّم الصورة عند بدء اللعبة التالية."));
+      } else {
+        toast.success(tr("قُسِّمت الصورة إلى {count} قطعة", { count: result.pieceCount }));
+      }
       if (selectedId && editingStageId) {
         await utils.content.getPuzzleConfig.invalidate({
           storyId: selectedId,
@@ -1272,14 +1240,6 @@ export default function ContentStudio() {
           }
         : emptyStage,
     [stageForEdit]
-  );
-  const puzzleInitial = useMemo<PuzzleDraft>(
-    () => ({
-      rows: String(puzzleQuery.data?.config?.rows ?? 3),
-      columns: String(puzzleQuery.data?.config?.columns ?? 3),
-      totalPieces: String(puzzleQuery.data?.config?.totalPieces ?? 9),
-    }),
-    [puzzleQuery.data]
   );
   const cardInitial = useMemo<CardDraft>(
     () =>
@@ -1411,15 +1371,9 @@ export default function ContentStudio() {
       // The mutations already surfaced their own error toast.
     }
   };
-  const submitPuzzle = (draft: PuzzleDraft) => {
+  const cutPuzzle = () => {
     if (!selectedId || !editingStageId) return;
-    savePuzzleMutation.mutate({
-      storyId: selectedId,
-      stageId: editingStageId,
-      rows: Number(draft.rows),
-      columns: Number(draft.columns),
-      totalPieces: Number(draft.totalPieces),
-    });
+    cutPuzzleMutation.mutate({ storyId: selectedId, stageId: editingStageId });
   };
   const submitCard = (draft: CardDraft) => {
     if (!selectedId) return;
@@ -2070,10 +2024,11 @@ export default function ContentStudio() {
           />
           {stageForEdit && (
             <PuzzleForm
-              initial={puzzleInitial}
               pieceCount={puzzleQuery.data?.pieces.length ?? 0}
-              onSubmit={submitPuzzle}
-              submitting={savePuzzleMutation.isPending || puzzleQuery.isLoading}
+              targetPieces={puzzleQuery.data?.targetPieces ?? null}
+              rows={puzzleQuery.data?.config?.rows ?? null}
+              onCut={cutPuzzle}
+              submitting={cutPuzzleMutation.isPending || puzzleQuery.isLoading}
             />
           )}
         </Modal>
