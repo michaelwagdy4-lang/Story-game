@@ -1043,7 +1043,103 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     "the deck is a stack in the team's colour sized by the cards really left",
     JSON.stringify(deckBefore)
   );
-  await drawCard(hostLobby);
+
+  // The deck and its draw button: one connected unit, side by side, both on
+  // screen without scrolling on phones, mirrored between Arabic and English.
+  const measureDeck = page =>
+    page.evaluate(async () => {
+      window.scrollTo(0, 0);
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const box = selector => {
+        const rect = document.querySelector(selector).getBoundingClientRect();
+        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, height: rect.height };
+      };
+      const tabbar = document.querySelector(".game-tabbar");
+      const tabTop = tabbar && getComputedStyle(tabbar).display !== "none" ? tabbar.getBoundingClientRect().top : innerHeight;
+      return { dir: document.documentElement.dir, width: document.documentElement.clientWidth, tabTop, deck: box(".card-deck"), stack: box(".card-deck__table"), button: box(".card-deck__draw") };
+    });
+  const deckViewport = hostLobby.viewportSize();
+  const deckProblems = [];
+  for (const language of ["ar", "en"]) {
+    if (language === "en") {
+      await hostLobby.getByTestId("language-toggle").tap();
+      await hostLobby.waitForFunction(() => document.documentElement.dir === "ltr");
+    }
+    for (const [width, height] of [[320, 568], [360, 800], [412, 915], [1366, 768]]) {
+      await hostLobby.setViewportSize({ width, height });
+      const m = await measureDeck(hostLobby);
+      const where = `${language} ${width}x${height}`;
+      const onScreen = rect => rect.top >= 0 && rect.bottom <= m.tabTop && rect.left >= 0 && rect.right <= m.width;
+      if (!onScreen(m.stack) || !onScreen(m.button)) deckProblems.push(`${where}: not both visible without scrolling ${JSON.stringify(m)}`);
+      const buttonMiddle = (m.button.top + m.button.bottom) / 2;
+      if (buttonMiddle < m.stack.top || buttonMiddle > m.stack.bottom) deckProblems.push(`${where}: button not beside the deck`);
+      if (m.stack.left < m.deck.left - 1 || m.button.right > m.deck.right + 1) deckProblems.push(`${where}: not one connected unit`);
+      const buttonFollowsDeck = m.dir === "rtl" ? m.button.right <= m.stack.left + 1 : m.button.left >= m.stack.right - 1;
+      if (!buttonFollowsDeck) deckProblems.push(`${where}: wrong side for ${m.dir}`);
+      if (m.button.height < 48) deckProblems.push(`${where}: draw button only ${m.button.height}px tall`);
+    }
+  }
+  check(deckProblems.length === 0, "the draw button sits beside the deck, on screen without scrolling, in Arabic and English", deckProblems.join(" | "));
+  if (deckViewport) await hostLobby.setViewportSize(deckViewport);
+  await shot(hostLobby, "23-deck-english.png");
+  await hostLobby.getByTestId("language-toggle").tap();
+  await hostLobby.waitForFunction(() => document.documentElement.dir === "rtl");
+
+  // A deliberate deal: one request for a double tap, the card lands face down
+  // and turns over, and its actions wait until it is face up.
+  await dismissStoryMoments(hostLobby);
+  await hostLobby.evaluate(() => {
+    window.__dealLog = [];
+    const started = performance.now();
+    const record = () => {
+      const card = document.querySelector('[data-testid="held-card"]');
+      if (!card) return;
+      const button = card.querySelector(".claimed-card__actions button");
+      window.__dealLog.push({ at: Math.round(performance.now() - started), ready: card.dataset.ready, dealing: card.classList.contains("is-dealing"), disabled: button ? button.disabled : null });
+    };
+    new MutationObserver(record).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-ready", "disabled", "class"] });
+  });
+  let drawRequests = 0;
+  const countDraws = request => {
+    if (request.url().includes("game.drawCard")) drawRequests += 1;
+  };
+  hostLobby.on("request", countDraws);
+  await hostLobby.evaluate(() => {
+    const button = document.querySelector(".card-deck__draw");
+    button.click();
+    button.click();
+    document.querySelector(".card-deck__table").click();
+  });
+  await waitFor(async () => ((await readBoard(hostLobby)).claim ? true : null), { label: "the dealt card", timeout: 20000 });
+  await hostLobby.waitForFunction(() => document.querySelector('[data-testid="held-card"]')?.dataset.ready === "true", null, { timeout: 5000 });
+  hostLobby.off("request", countDraws);
+  const deal = await hostLobby.evaluate(() => ({ log: window.__dealLog, sounds: [...window.__elioraSoundLog] }));
+  const firstSeen = deal.log[0];
+  const readyAt = deal.log.find(entry => entry.ready === "true");
+  check(drawRequests === 1, "a double tap on the deck draws exactly one card", String(drawRequests));
+  check(
+    Boolean(firstSeen && firstSeen.dealing && firstSeen.ready === "false" && firstSeen.disabled === true),
+    "a dealt card arrives face down with its actions disabled",
+    JSON.stringify(deal.log.slice(0, 3))
+  );
+  check(
+    Boolean(readyAt && readyAt.at - firstSeen.at >= 900 && deal.log.at(-1).disabled === false),
+    "the card's actions unlock only once it has turned face up",
+    JSON.stringify({ first: firstSeen, ready: readyAt, last: deal.log.at(-1) })
+  );
+  const drawSound = deal.sounds.lastIndexOf("draw");
+  check(drawSound >= 0 && deal.sounds.indexOf("flip", drawSound) > drawSound, "the deal plays the draw, then the flip", JSON.stringify(deal.sounds));
+  const recordings = await hostLobby.evaluate(() =>
+    performance
+      .getEntriesByType("resource")
+      .filter(entry => entry.name.includes("/sounds/") && entry.name.endsWith(".mp3"))
+      .map(entry => ({ name: entry.name.split("/").pop(), status: entry.responseStatus }))
+  );
+  check(
+    recordings.length >= 11 && recordings.every(entry => !entry.status || entry.status === 200),
+    "the recorded sounds load from the app",
+    JSON.stringify(recordings)
+  );
   const held = await hostLobby.evaluate(() => ({
     count: Number(document.querySelector('[data-testid="deck-count"]')?.textContent ?? -1),
     flipping: Boolean(document.querySelector(".held-card .held-card__inner")),

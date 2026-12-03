@@ -17,18 +17,30 @@
 .card-back__team { max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 800 0.62rem/1.2 var(--eliora-display); color: rgba(255, 255, 255, 0.85); }
 
 /* --- the deck --------------------------------------------------------- */
+/* One connected unit: the stack and the draw button sit side by side on
+   every width (the grid follows the page direction, so RTL and LTR mirror),
+   and the stack itself is a second, larger tap target. */
 .card-deck {
   display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 16px;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 14px;
   align-items: center;
-  padding: 16px;
+  padding: 14px;
   border-radius: 18px;
   border: 1px solid rgba(255, 201, 77, 0.35);
   background: linear-gradient(160deg, color-mix(in srgb, var(--deck-team) 26%, transparent), rgba(26, 20, 66, 0.4));
+  transition: border-color .2s ease, box-shadow .2s ease;
 }
-.card-deck__table { perspective: 700px; width: 92px; height: 118px; display: grid; place-items: center; }
-.card-deck__stack { position: relative; width: 74px; height: 100px; transform-style: preserve-3d; transform: rotateX(28deg) rotateZ(-8deg); }
+.card-deck[data-ready="true"] { border-color: rgba(255, 201, 77, 0.7); box-shadow: 0 0 0 1px rgba(255, 201, 77, 0.25), 0 10px 30px rgba(255, 170, 40, 0.12); }
+.card-deck__table {
+  perspective: 700px; width: 92px; height: 118px; display: grid; place-items: center;
+  padding: 0; border: 0; background: none; color: inherit; cursor: pointer; border-radius: 14px;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.card-deck__table:disabled { cursor: default; }
+.card-deck__stack { position: relative; display: block; width: 74px; height: 100px; transform-style: preserve-3d; transform: rotateX(28deg) rotateZ(-8deg); transition: transform .25s ease; }
+.card-deck[data-ready="true"] .card-deck__table:hover .card-deck__stack,
+.card-deck[data-ready="true"] .card-deck__table:active .card-deck__stack { transform: rotateX(22deg) rotateZ(-6deg) translateY(-3px); }
 .card-deck__layer,
 .card-deck__top,
 .card-deck__flyer { position: absolute; inset: 0; border-radius: 10px; }
@@ -38,29 +50,50 @@
   border: 1px solid rgba(42, 22, 0, 0.35);
   box-shadow: 0 2px 3px rgba(3, 2, 15, 0.35);
 }
-.card-deck__top { transform: translateZ(2px); }
-.card-deck__flyer { transform: translateZ(3px); pointer-events: none; animation: card-draw 0.62s cubic-bezier(.2, .8, .25, 1) forwards; }
+.card-deck__top { transform: translateZ(2px); transition: transform .2s ease; }
+/* While the request is in flight the top card lifts: the tap was heard. */
+.card-deck[data-drawing="true"] .card-deck__top { transform: translate3d(0, -6px, 10px); }
+/* The drawn card leaves the deck towards the hand (below the deck), face
+   down; the hand then shows it landing and turning over. */
+.card-deck__flyer { transform: translateZ(3px); pointer-events: none; animation: card-draw 0.42s cubic-bezier(.3, .6, .3, 1) forwards; will-change: transform, opacity; }
 @keyframes card-draw {
   0%   { transform: translateZ(3px); opacity: 1; }
-  45%  { transform: translate3d(-10px, -60px, 60px) rotateY(80deg) rotateZ(6deg); opacity: 1; }
-  100% { transform: translate3d(-30px, -120px, 90px) rotateY(180deg) rotateZ(10deg); opacity: 0; }
+  35%  { transform: translate3d(0, -14px, 30px) rotateZ(2deg); opacity: 1; }
+  100% { transform: translate3d(8px, 70px, 40px) rotateZ(6deg) scale(1.05); opacity: 0; }
 }
-.card-deck[data-empty="true"] .card-deck__table::after { content: ""; width: 74px; height: 100px; border: 2px dashed var(--border); border-radius: 10px; transform: rotateX(28deg) rotateZ(-8deg); }
-.card-deck__info { display: grid; gap: 4px; min-width: 0; }
-.card-deck__info strong { font: 800 2.2rem/1 "DM Sans", sans-serif; }
-.card-deck__info span { color: var(--muted-foreground); font-size: 0.78rem; }
-.card-deck__draw { min-height: 52px; margin-top: 8px; font-size: 1.05rem; flex-shrink: 0; }
+.card-deck[data-empty="true"] .card-deck__stack::after { content: ""; position: absolute; inset: 0; border: 2px dashed var(--border); border-radius: 10px; }
+.card-deck__info { display: grid; gap: 8px; min-width: 0; }
+.card-deck__count { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.card-deck__count strong { font: 800 2.2rem/1 "DM Sans", sans-serif; }
+.card-deck__count span { color: var(--muted-foreground); font-size: 0.78rem; line-height: 1.3; }
+.card-deck__draw { width: 100%; min-height: 56px; font-size: 1.05rem; touch-action: manipulation; }
+/* Narrow screens: a compact row — smaller stack, count beside it. */
+@media (max-width: 480px) {
+  .card-deck { gap: 12px; padding: 12px; }
+  .card-deck__table { width: 70px; height: 92px; }
+  .card-deck__stack { width: 56px; height: 76px; }
+  .card-deck__count strong { font-size: 1.8rem; }
+  .card-deck__draw { min-height: 52px; }
+}
 
-/* --- the held card: arrives face down, turns over ---------------------- */
+/* --- the held card: lands face down, rests, turns over ------------------ */
 .held-card { perspective: 1200px; }
-.held-card__inner { display: grid; transform-style: preserve-3d; animation: card-turn 0.7s cubic-bezier(.3, .7, .2, 1.05) both; }
+.held-card__inner { display: grid; transform-style: preserve-3d; }
+.held-card.is-dealing .held-card__inner { animation: card-deal var(--deal-ms, 1100ms) cubic-bezier(.3, .7, .2, 1) both; }
 .held-card__back,
 .held-card__front { grid-area: 1 / 1; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .held-card__back { position: relative; min-height: 160px; border-radius: 18px; transform: rotateY(180deg); }
 .held-card__front.claimed-card { animation: none; }
-@keyframes card-turn {
-  0%   { transform: translateY(-26px) rotateY(180deg) rotateZ(-4deg); opacity: 0.4; }
-  55%  { transform: translateY(-6px) rotateY(80deg) rotateZ(-1deg); opacity: 1; }
+.held-card[data-ready="false"] .claimed-card__actions { opacity: 0.55; }
+.held-card[data-ready="true"] .claimed-card__actions { transition: opacity .2s ease; }
+@keyframes card-deal {
+  /* 0–30%: slides in from the deck, face down */
+  0%   { transform: translateY(-48px) rotateY(180deg) rotateZ(-5deg) scale(0.94); opacity: 0; }
+  30%  { transform: translateY(0) rotateY(180deg) rotateZ(-1deg) scale(1); opacity: 1; }
+  /* 30–47%: rests face down — a beat before the reveal */
+  47%  { transform: translateY(0) rotateY(180deg) rotateZ(0deg); }
+  /* 47–85%: turns over; 85–100%: settles */
+  85%  { transform: translateY(-4px) rotateY(-6deg); }
   100% { transform: none; opacity: 1; }
 }
 
@@ -104,6 +137,18 @@
 
 @media (prefers-reduced-motion: reduce) {
   .card-deck__flyer { display: none; animation: none; }
-  .held-card__inner { animation: none; }
-  .card-deck__stack { transform: none; }
+  .held-card__inner, .held-card.is-dealing .held-card__inner { animation: none; }
+  .card-deck__stack, .card-deck[data-ready="true"] .card-deck__table:hover .card-deck__stack { transform: none; }
+  .card-deck__top { transition: none; }
+}
+
+/* Phones: the player's hand (deck, draw button, held card) comes first, so
+   drawing never needs a scroll; the stage is named in the hand's header. */
+@media (max-width: 850px) {
+  .game-layout .game-side-card { order: -1; }
+  .game-side-card { scroll-margin-top: 12px; }
+}
+.game-team-head__stage { display: none; }
+@media (max-width: 850px) {
+  .game-team-head__stage { display: block; margin-top: 2px; color: var(--eliora-light, #ffc94d) !important; font-size: 0.78rem; font-weight: 700; }
 }
