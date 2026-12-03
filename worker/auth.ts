@@ -73,7 +73,7 @@ export async function resolveUser(request: Request, env: Env): Promise<AuthUser 
 
   return {
     id: profile.id,
-    name: profile.display_name ?? data.user.email?.split("@")[0] ?? "لاعب StoryQuest",
+    name: profile.display_name ?? data.user.email?.split("@")[0] ?? "لاعب إليورا",
     email: profile.email ?? data.user.email ?? "",
     role: profile.role,
     lastSignedIn: profile.last_signed_in,

@@ -31,6 +31,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
 import { tr, uiLanguage } from "@/lib/uiText";
+import { ElioraMark } from "@/components/brand/ElioraLogo";
 
 const statusLabels: Record<string, string> = {
   draft: "مسودة",
@@ -200,13 +201,10 @@ function ThemeControls() {
 function StudioBrand() {
   return (
     <div className="studio-brand">
-      <span className="studio-brand__mark">
-        <Sparkles size={17} />
-      </span>
+      <ElioraMark size={34} />
       <span>
-        <strong>Story</strong>
-        <em>Quest</em>
-        <small>CONTENT STUDIO</small>
+        <strong>ELIORA</strong>
+        <small>{tr("استوديو المحتوى")}</small>
       </span>
     </div>
   );
@@ -561,7 +559,7 @@ function StageForm({
       <section className="category-limit-editor" aria-label="Category Card Limits">
         <div className="studio-panel-heading">
           <div>
-            <span className="studio-kicker">CATEGORY CARD LIMITS</span>
+            <span className="studio-kicker">{tr("حدود كروت الفئات")}</span>
             <h4>{tr("حدود كروت الفئات")}</h4>
             <p className="category-limit-editor__hint">
               {tr("كل مرحلة لها حدودها المستقلة. «المطلوب» هو عدد الكروت لإكمال الفئة، و«الأقصى» هو سقف القبول.")}</p>
@@ -1349,7 +1347,7 @@ export default function ContentStudio() {
       <div className="studio-layout">
         <aside className="studio-sidebar">
           <div className="studio-sidebar__intro">
-            <span className="studio-kicker">CONTENT WORKSHOP</span>
+            <span className="studio-kicker">{tr("ورشة المحتوى")}</span>
             <h1>
               {tr("ابنِ القصة")}<br />
               <em>{tr("قطعةً قطعة.")}</em>
@@ -1394,15 +1392,15 @@ export default function ContentStudio() {
           </div>
           <div className="studio-sidebar__footer">
             <span>
-              <Sparkles size={13} /> {tr("المرحلة الثانية")}</span>
+              <Sparkles size={13} /> {tr("استوديو المحتوى")}</span>
             <Link href="/workspace">
-              <ArrowRight size={14} /> {tr("العودة للأساس")}</Link>
+              <ArrowRight size={14} /> {tr("المساحة الرئيسية")}</Link>
           </div>
         </aside>
         <main className="studio-main">
           <div className="studio-page-heading">
             <div>
-              <span className="studio-kicker">STORY BUILDER / 02</span>
+              <span className="studio-kicker">{tr("بناء القصة")}</span>
               <h2>{tr("القصص والمراحل")}</h2>
               <p>{tr("أنشئ المحتوى الذي سيحوّل المعلومة إلى رحلة لا تُنسى.")}</p>
             </div>
@@ -1419,7 +1417,7 @@ export default function ContentStudio() {
             <section className="studio-library">
               <div className="studio-library__header">
                 <div>
-                  <span className="studio-kicker">LIBRARY</span>
+                  <span className="studio-kicker">{tr("المكتبة")}</span>
                   <h3>{tr("قصصك")}</h3>
                 </div>
                 <span className="studio-count">
@@ -1658,7 +1656,7 @@ export default function ContentStudio() {
                     <div className="studio-tab-panel">
                       <div className="studio-panel-heading">
                         <div>
-                          <span className="studio-kicker">STORY STAGES</span>
+                          <span className="studio-kicker">{tr("مراحل القصة")}</span>
                           <h4>{tr("محطات الرحلة")}</h4>
                         </div>
                         <Button
@@ -1773,7 +1771,7 @@ export default function ContentStudio() {
                     <div className="studio-tab-panel">
                       <div className="studio-panel-heading">
                         <div>
-                          <span className="studio-kicker">LEARNING CARDS</span>
+                          <span className="studio-kicker">{tr("الكروت التعليمية")}</span>
                           <h4>{tr("الكروت التعليمية")}</h4>
                         </div>
                         <Button

@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import { Compass, Loader2, LockKeyhole, Mail } from "lucide-react";
+import { Loader2, LockKeyhole, Mail } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -13,6 +13,7 @@ import {
 import { resolveEmailConfirmationCallback } from "@/lib/emailConfirmation";
 import type { TranslationKey } from "@/lib/i18n";
 import { tr } from "@/lib/uiText";
+import { ElioraLogo } from "@/components/brand/ElioraLogo";
 
 /**
  * Maps a Supabase Auth failure to an accurate, translated message.
@@ -149,10 +150,10 @@ export default function Login() {
   };
 
   return (
-    <div className="join-shell">
+    <div className="join-shell eliora-night">
       <div className="join-card">
-        <Link href="/" className="join-brand">
-          <Compass size={18} /> StoryQuest
+        <Link href="/" className="join-brand" aria-label={t("action.backHome")}>
+          <ElioraLogo size={34} />
         </Link>
         <span className="studio-kicker">
           {mode === "signin" ? t("login.kickerSignIn") : t("login.kickerSignUp")}

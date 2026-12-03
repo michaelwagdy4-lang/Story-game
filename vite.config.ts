@@ -3,7 +3,12 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "node:path";
-import { defineConfig, type Plugin, type ViteDevServer } from "vite";
+import {
+  defineConfig,
+  type Plugin,
+  type UserConfig,
+  type ViteDevServer,
+} from "vite";
 import { publicPlatformScript } from "./server/_core/publicConfig";
 
 // =============================================================================
@@ -56,7 +61,7 @@ function writeToLogFile(source: LogSource, entries: unknown[]) {
   const logPath = path.join(LOG_DIR, `${source}.log`);
 
   // Format entries with timestamps
-  const lines = entries.map((entry) => {
+  const lines = entries.map(entry => {
     const ts = new Date().toISOString();
     return `[${ts}] ${JSON.stringify(entry)}`;
   });
@@ -131,7 +136,7 @@ function vitePluginManusDebugCollector(): Plugin {
         }
 
         let body = "";
-        req.on("data", (chunk) => {
+        req.on("data", chunk => {
           body += chunk.toString();
         });
 
@@ -166,59 +171,116 @@ function vitePluginPublicPlatformConfig(): Plugin {
       // so mirror it from the environment to keep Supabase Auth usable locally.
       // Only publishable values (URL + anon key) are exposed.
       server.middlewares.use("/api/config", (_req, res) => {
-        const supabaseUrl = process.env.VITE_SUPABASE_URL ?? process.env.SUPABASE_URL ?? "";
+        const supabaseUrl =
+          process.env.VITE_SUPABASE_URL ?? process.env.SUPABASE_URL ?? "";
         const supabaseAnonKey =
-          process.env.VITE_SUPABASE_ANON_KEY ?? process.env.SUPABASE_ANON_KEY ?? "";
+          process.env.VITE_SUPABASE_ANON_KEY ??
+          process.env.SUPABASE_ANON_KEY ??
+          "";
         res.setHeader("Content-Type", "application/json");
         res.setHeader("Cache-Control", "no-store");
         if (!supabaseUrl || !supabaseAnonKey) {
           res.statusCode = 503;
-          res.end(JSON.stringify({ error: "Supabase auth is not configured for local dev" }));
+          res.end(
+            JSON.stringify({
+              error: "Supabase auth is not configured for local dev",
+            })
+          );
           return;
         }
-        res.end(JSON.stringify({ supabaseUrl, supabaseAnonKey, realtimePath: "/api/ws/room" }));
+        res.end(
+          JSON.stringify({
+            supabaseUrl,
+            supabaseAnonKey,
+            realtimePath: "/api/ws/room",
+          })
+        );
       });
     },
     generateBundle() {
-      this.emitFile({ type: "asset", fileName: "api/platform/config.js", source: publicPlatformScript() });
+      this.emitFile({
+        type: "asset",
+        fileName: "api/platform/config.js",
+        source: publicPlatformScript(),
+      });
     },
   };
 }
 
-const plugins = [vitePluginPublicPlatformConfig(), react(), tailwindcss(), jsxLocPlugin(), vitePluginManusDebugCollector()];
-
-export default defineConfig({
-  plugins,
-  resolve: {
-    alias: {
-      "@": path.resolve(import.meta.dirname, "client", "src"),
-      "@shared": path.resolve(import.meta.dirname, "shared"),
-      "@assets": path.resolve(import.meta.dirname, "attached_assets"),
-    },
-  },
-  envDir: path.resolve(import.meta.dirname),
-  root: path.resolve(import.meta.dirname, "client"),
-  publicDir: path.resolve(import.meta.dirname, "client", "public"),
-  build: {
-    outDir: path.resolve(import.meta.dirname, "dist/public"),
-    emptyOutDir: true,
-  },
-  server: {
-    host: true,
-    allowedHosts: [
-      ".manuspre.computer",
-      ".manus.computer",
-      ".manus-asia.computer",
-      ".manuscomputer.ai",
-      ".manusvm.computer",
-      "localhost",
-      "127.0.0.1",
+/** Shared by `vite` and the legacy Express dev server (server/_core/vite.ts). */
+export function buildConfig(command: "serve" | "build"): UserConfig {
+  return {
+    // jsx-loc stamps every element with `data-loc="client/src/…:line"` and the
+    // debug collector forwards browser logs to disk. Both are development aids:
+    // in a production build they leaked source paths into the live DOM, so they
+    // only run under `vite` (serve).
+    plugins: [
+      vitePluginPublicPlatformConfig(),
+      react(),
+      tailwindcss(),
+      ...(command === "serve"
+        ? [jsxLocPlugin(), vitePluginManusDebugCollector()]
+        : []),
     ],
-    fs: {
-      strict: true,
-      // Setting deny replaces Vite's defaults, so they are repeated here first. Then dotfiles, and the
-      // browser debug logs: they can hold request data of the people testing the Preview.
-      deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/.*", "**/.manus-logs/**"],
+    resolve: {
+      alias: {
+        "@": path.resolve(import.meta.dirname, "client", "src"),
+        "@shared": path.resolve(import.meta.dirname, "shared"),
+        "@assets": path.resolve(import.meta.dirname, "attached_assets"),
+      },
     },
-  },
-});
+    envDir: path.resolve(import.meta.dirname),
+    root: path.resolve(import.meta.dirname, "client"),
+    publicDir: path.resolve(import.meta.dirname, "client", "public"),
+    build: {
+      outDir: path.resolve(import.meta.dirname, "dist/public"),
+      emptyOutDir: true,
+      rollupOptions: {
+        output: {
+          // Long-lived vendor chunks: a content change no longer invalidates the
+          // whole 900 kB bundle on every player's phone.
+          manualChunks(id: string) {
+            if (!id.includes("node_modules")) return undefined;
+            if (/[\\/](react|react-dom|scheduler)[\\/]/.test(id))
+              return "react";
+            if (id.includes("@supabase")) return "supabase";
+            if (
+              id.includes("@trpc") ||
+              id.includes("@tanstack") ||
+              id.includes("superjson")
+            )
+              return "data";
+            return undefined;
+          },
+        },
+      },
+    },
+    server: {
+      host: true,
+      allowedHosts: [
+        ".manuspre.computer",
+        ".manus.computer",
+        ".manus-asia.computer",
+        ".manuscomputer.ai",
+        ".manusvm.computer",
+        "localhost",
+        "127.0.0.1",
+      ],
+      fs: {
+        strict: true,
+        // Setting deny replaces Vite's defaults, so they are repeated here first. Then dotfiles, and the
+        // browser debug logs: they can hold request data of the people testing the Preview.
+        deny: [
+          ".env",
+          ".env.*",
+          "*.{crt,pem}",
+          "**/.git/**",
+          "**/.*",
+          "**/.manus-logs/**",
+        ],
+      },
+    },
+  };
+}
+
+export default defineConfig(({ command }) => buildConfig(command));

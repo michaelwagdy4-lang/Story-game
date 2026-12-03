@@ -188,7 +188,7 @@ const readBoard = page =>
         required: counts ? Number(counts[2]) : null,
         max: ceiling ? Number(ceiling[1]) : null,
         note,
-        full: note.includes("FULL"),
+        full: node.dataset.full === "true",
       };
     });
     const claim = document.querySelector(".claimed-card");
@@ -926,7 +926,11 @@ try {
   check(untrustedSqlResponse.status === 404, "test SQL endpoint rejects requests without the private token");
   if (untrustedSqlResponse.status !== 404) throw new Error("the local test SQL endpoint is not protected");
 
-  browser = await chromium.launch({ headless });
+  browser = await chromium.launch({
+    headless,
+    // Lets sandboxes with a preinstalled Chromium reuse it instead of downloading.
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
+  });
   log(`browser launched (${headless ? "headless" : "headed"} chromium)`);
 
   const result = await runScenario({

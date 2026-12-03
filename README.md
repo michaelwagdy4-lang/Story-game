@@ -1,4 +1,15 @@
-# StoryQuest — Educational Puzzle Game
+# ELIORA — إليورا
+
+**A Journey of Light & Knowledge · رحلة النور والمعرفة** — *Discover. Learn. Play.*
+
+ELIORA (formerly StoryQuest / Warsha 3amlna) is a bilingual (Arabic RTL /
+English LTR) multiplayer educational puzzle game for teens. Players need no
+account: they join with a room code and a name. Admins and game hosts sign in,
+and their roles are enforced server-side in the Worker.
+
+Internal identifiers (`storyquest` package name, Worker name, Android
+application IDs, the `storyquest-*` localStorage keys) are kept unchanged on
+purpose so existing installs, sessions and deployments keep working.
 
 An Arabic-first (RTL) multiplayer educational puzzle game. A host publishes a
 "story" made of stages and cards, opens a room, and teams of players join from

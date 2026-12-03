@@ -178,7 +178,7 @@ export default function RoomStudio() {
         <Link href="/workspace" className="room-back">
           <ArrowRight size={16} /> {tr("مساحة العمل")}</Link>
         <div>
-          <span className="studio-kicker">GAME HOST / PHASE 3</span>
+          <span className="studio-kicker">{tr("قائد اللعبة")}</span>
           <h1>{tr("غرف اللعب واللوبي")}</h1>
         </div>
         <Button className="button-gold" onClick={() => setShowForm(true)}>
@@ -187,7 +187,7 @@ export default function RoomStudio() {
       <main className="room-main">
         <section className="room-intro">
           <div>
-            <span className="studio-kicker">LIVE WORKSHOP</span>
+            <span className="studio-kicker">{tr("جلسة مباشرة")}</span>
             <h2>
               {tr("حوّل القصة إلى")} <em>{tr("جلسة مشتركة.")}</em>
             </h2>
@@ -203,7 +203,7 @@ export default function RoomStudio() {
           <section className="room-list-panel">
             <div className="room-panel-heading">
               <div>
-                <span className="studio-kicker">YOUR ROOMS</span>
+                <span className="studio-kicker">{tr("غرفك")}</span>
                 <h3>{tr("الغرف")}</h3>
               </div>
               <span className="studio-count">
@@ -257,7 +257,7 @@ export default function RoomStudio() {
                 </div>
                 <div className="room-share">
                   <div>
-                    <span className="studio-kicker">INVITE PLAYERS</span>
+                    <span className="studio-kicker">{tr("ادعُ اللاعبين")}</span>
                     <strong>{lobby.data.room.code}</strong>
                     <small>{joinUrl}</small>
                   </div>
@@ -379,7 +379,7 @@ export default function RoomStudio() {
             >
               <X size={18} />
             </button>
-            <span className="studio-kicker">CREATE ROOM</span>
+            <span className="studio-kicker">{tr("إعداد الغرفة")}</span>
             <h3>{tr("إنشاء غرفة لعب")}</h3>
             <p>{tr("اختر قصة منشورة وحدد مساحة الفرق.")}</p>
             <label>

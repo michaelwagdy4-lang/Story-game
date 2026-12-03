@@ -112,7 +112,7 @@ const readBoard = page =>
         required: counts ? Number(counts[2]) : null,
         max: ceiling ? Number(ceiling[1]) : null,
         note,
-        full: note.includes("FULL"),
+        full: node.dataset.full === "true",
       };
     });
     const claim = document.querySelector(".claimed-card");
@@ -410,7 +410,10 @@ try {
     { label: "the local stack to answer /api/config", timeout: 120000, interval: 500 }
   );
 
-  browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
+  });
   const errors = [];
   const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, isMobile: true, hasTouch: true });
   const page = await context.newPage();

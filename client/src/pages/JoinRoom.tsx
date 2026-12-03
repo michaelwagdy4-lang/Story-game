@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { useRoomChannel } from "@/lib/roomChannel";
 import { trpc } from "@/lib/trpc";
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   Crown,
@@ -22,6 +23,9 @@ import { Link, useLocation, useRoute } from "wouter";
 import { toast } from "sonner";
 import { tr } from "@/lib/uiText";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { teamSwatch } from "@/lib/teamColors";
+import { ElioraLogo } from "@/components/brand/ElioraLogo";
+import { JoinCodeForm } from "@/components/JoinCodeForm";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => {
@@ -30,16 +34,6 @@ const getGuestSession = () => {
   const value = `${crypto.randomUUID()}-${Date.now()}`;
   window.localStorage.setItem(guestKey, value);
   return value;
-};
-const colors: Record<string, string> = {
-  gold: "#d6a64a",
-  teal: "#2a9d8f",
-  blue: "#53799a",
-  coral: "#d95d5d",
-  purple: "#8b6db1",
-  green: "#5b9b6b",
-  orange: "#d8894a",
-  pink: "#c16c91",
 };
 
 const connectionLabel = (status: string) =>
@@ -55,13 +49,20 @@ const connectionLabel = (status: string) =>
 
 export default function JoinRoom() {
   // Re-renders this page when the interface language changes.
-  useLanguage();
+  const { direction } = useLanguage();
+  const BackArrow = direction === "rtl" ? ArrowRight : ArrowLeft;
   const [, params] = useRoute("/join/:code");
   const [, navigate] = useLocation();
   const code = (params?.code ?? "").toUpperCase();
   const lobby = trpc.rooms.getLobby.useQuery(
     { code },
-    { enabled: Boolean(code), refetchInterval: 2500 }
+    {
+      enabled: Boolean(code),
+      refetchInterval: 2500,
+      // A wrong code is final: show "room not found" at once instead of
+      // spinning through React Query's three back-off retries (~7 s).
+      retry: (failureCount, error) => error.data?.code !== "NOT_FOUND" && failureCount < 3,
+    }
   );
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -151,14 +152,14 @@ export default function JoinRoom() {
 
   if (lobby.isLoading)
     return (
-      <div className="loading-screen">
+      <div className="loading-screen eliora-night">
         <Loader2 className="animate-spin" />
         <span>{tr("نبحث عن الغرفة…")}</span>
       </div>
     );
   if (!lobby.data)
     return (
-      <div className="join-shell">
+      <div className="join-shell eliora-night">
         <div className="join-card join-card--center">
           {lobby.error?.data?.code === "NOT_FOUND" ? <DoorOpen size={38} /> : <WifiOff size={38} />}
           <h1>{lobby.error?.data?.code === "NOT_FOUND" ? tr("الغرفة غير موجودة") : tr("تعذّر الاتصال بالغرفة")}</h1>
@@ -172,7 +173,8 @@ export default function JoinRoom() {
               {lobby.isFetching ? <Loader2 className="animate-spin" size={16} /> : <Wifi size={16} />}
               {tr("إعادة المحاولة")}</Button>
           )}
-          <Link href="/workspace" className="join-back"><ArrowRight size={15} /> {tr("العودة")}</Link>
+          {lobby.error?.data?.code === "NOT_FOUND" && <JoinCodeForm autoFocus compact />}
+          <Link href="/" className="join-back"><BackArrow size={15} /> {tr("العودة")}</Link>
         </div>
       </div>
     );
@@ -180,19 +182,19 @@ export default function JoinRoom() {
   const room = lobby.data.room;
   if (!playerId)
     return (
-      <div className="join-shell">
+      <div className="join-shell eliora-night">
         <div className="join-card">
-          <Link href="/" className="join-brand">
-            <RadioTower size={18} /> StoryQuest
+          <Link href="/" className="join-brand" aria-label={tr("الصفحة الرئيسية")}>
+            <ElioraLogo size={34} showArabic={false} />
           </Link>
-          <span className="studio-kicker">JOIN WORKSHOP / {room.code}</span>
+          <span className="studio-kicker">{tr("الدخول إلى الغرفة")} · <span dir="ltr">{room.code}</span></span>
           <h1>{room.name}</h1>
           <p className="join-story">{lobby.data.storyTitle}</p>
           <div className="join-room-summary">
             <span>
-              <Users size={16} /> {presence.length}/{room.maxPlayers} {tr("لاعب")}</span>
+              <Users size={16} /> {tr("{count}/{max} لاعب", { count: presence.length, max: room.maxPlayers })}</span>
             <span>
-              <RadioTower size={16} /> {lobby.data.teams.length} {tr("فرق")}</span>
+              <RadioTower size={16} /> {tr("{count} فرق", { count: lobby.data.teams.length })}</span>
           </div>
           <form onSubmit={submit} className="join-form">
             <label>
@@ -228,10 +230,10 @@ export default function JoinRoom() {
   const readyCount = presence.filter(item => item.status === "online").length;
 
   return (
-    <div className="join-shell">
+    <div className="join-shell eliora-night">
       <header className="join-topbar">
-        <Link href="/" className="join-brand">
-          <RadioTower size={18} /> StoryQuest
+        <Link href="/" className="join-brand" aria-label={tr("الصفحة الرئيسية")}>
+          <ElioraLogo size={32} showArabic={false} />
         </Link>
         <div className="game-topbar__meta">
           <span
@@ -264,7 +266,7 @@ export default function JoinRoom() {
       {channel.countdown && (
         <section className="join-lobby__hero" aria-live="polite">
           <div>
-            <span className="studio-kicker">STARTING / {code}</span>
+            <span className="studio-kicker">{tr("استعدوا!")}</span>
             <h1>
               <Timer size={26} /> {tr("تبدأ الرحلة خلال {n}…", { n: channel.secondsLeft })}
             </h1>
@@ -280,7 +282,7 @@ export default function JoinRoom() {
       <main className="join-lobby">
         <section className="join-lobby__hero">
           <div>
-            <span className="studio-kicker">WAITING LOBBY / {room.code}</span>
+            <span className="studio-kicker">{tr("غرفة الانتظار")} · <span dir="ltr">{room.code}</span></span>
             <h1>
               {tr("أهلًا")} {me?.displayName}
               {me?.isHost && <Crown size={20} />}
@@ -302,7 +304,7 @@ export default function JoinRoom() {
           </div>
           <div className="join-ready-card">
             <span>{tr("فريقك")}</span>
-            <strong style={{ color: colors[team?.color ?? "gold"] }}>{team?.name ?? tr("جارٍ التوزيع")}</strong>
+            <strong style={{ color: teamSwatch(team?.color) }}>{team?.name ?? tr("جارٍ التوزيع")}</strong>
             <Button
               className={me?.status === "online" ? "ready-button ready-button--on" : "button-gold"}
               onClick={toggleReady}
@@ -329,7 +331,7 @@ export default function JoinRoom() {
         <section className="join-teams">
           <div className="room-panel-heading">
             <div>
-              <span className="studio-kicker">TEAM LOBBY</span>
+              <span className="studio-kicker">{tr("اختيار الفرق")}</span>
               <h2>{tr("الفرق")}</h2>
             </div>
             <span className="studio-count">
@@ -343,7 +345,7 @@ export default function JoinRoom() {
                 key={item.id}
               >
                 <div className="room-team__title">
-                  <span style={{ background: colors[item.color] ?? "#d6a64a" }} />
+                  <span style={{ background: teamSwatch(item.color) }} />
                   <strong>{item.name}</strong>
                   <small>
                     {presence.filter(playerItem => playerItem.teamId === item.id).length}/{item.maxPlayers}
