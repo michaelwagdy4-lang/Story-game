@@ -57,6 +57,10 @@ jobs:
     name: Android APK (player + admin)
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    # The release keystore secrets live in the MicEnv environment. Only a manual
+    # release build on main enters it; PR and push builds stay outside it (an
+    # empty name means no environment) and produce debug-signed APKs.
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_release && github.ref == 'refs/heads/main') && 'MicEnv' || '' }}
     steps:
       - uses: actions/checkout@v4
 
