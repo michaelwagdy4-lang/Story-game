@@ -12,6 +12,7 @@ import "./index.css";
 import "./styles/eliora.css";
 import "./styles/desktop.css";
 import "./styles/cards.css";
+import "./styles/dashboard.css";
 
 installStaleChunkRecovery();
 

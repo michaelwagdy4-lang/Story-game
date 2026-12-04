@@ -653,6 +653,36 @@ describe("administration: audit log, users and roles", () => {
   });
 });
 
+describe("admin dashboard", () => {
+  function as(fake: FakeSupabase, id: string, role: "player" | "game_host" | "content_admin" | "super_admin") {
+    return appRouter.createCaller({
+      db: fake as never,
+      user: { id, name: role, email: `${role}@example.test`, role, lastSignedIn: null },
+    });
+  }
+
+  it("is for staff only", async () => {
+    const fake = new FakeSupabase(fixtures());
+    await expect(callerFor(fake).foundation.dashboard()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(as(fake, "22222222-2222-4222-8222-222222222222", "player").foundation.dashboard()).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+  });
+
+  it("shows a host only their own rooms, and a super admin every room", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const own = await as(fake, HOST_ID, "game_host").foundation.dashboard();
+    expect(own.kpis.rooms).toBe(1);
+    expect(own.kpis.users).toBeNull();
+    const other = await as(fake, "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "game_host").foundation.dashboard();
+    expect(other.kpis.rooms).toBe(0);
+    expect(other.topPlayers).toEqual([]);
+    const all = await as(fake, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "super_admin").foundation.dashboard();
+    expect(all.kpis.rooms).toBe(1);
+    expect(typeof all.kpis.users).toBe("number");
+  });
+});
+
 describe("player avatar choice", () => {
   const session = { playerId: 5, guestSession: GUEST_TOKEN };
 

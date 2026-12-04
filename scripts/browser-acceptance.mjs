@@ -480,6 +480,8 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 412, height: 915 });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    // Let layout transitions (the workspace drawer slides off-canvas) settle.
+    await page.waitForTimeout(400);
     await page.screenshot({ path: path.join(screenshots, name.replace(/\.png$/, "-phone.png")) });
     if (viewport) await page.setViewportSize(viewport);
   };
@@ -1863,6 +1865,24 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   check(csvText.includes("Teal Player") && csvText.includes("Gold Mate"), "the CSV contains every player");
   await host.keyboard.press("Escape");
   await shot(hostLobby, "26-category-results.png");
+
+  // ---- Admin dashboard, after a real game -----------------------------------
+  log("admin dashboard: live numbers from the finished game");
+  await host.goto(url("/workspace"), { waitUntil: "domcontentloaded" });
+  const dashboard = host.getByTestId("admin-dashboard");
+  await dashboard.waitFor({ timeout: 30000 });
+  await waitFor(async () => (await dashboard.getByTestId("dash-leaderboard").locator("tbody tr").count()) > 0, {
+    label: "the dashboard leaderboard to list the players who scored",
+  });
+  const leaderboardText = await dashboard.getByTestId("dash-leaderboard").innerText();
+  check(
+    leaderboardText.includes("Teal Player") || leaderboardText.includes("Gold Mate"),
+    "the dashboard leaderboard shows real players from the finished game"
+  );
+  check((await dashboard.getByTestId("dash-kpi").count()) === 4, "the dashboard shows its four headline numbers");
+  await host.waitForTimeout(1200); // entrance animations
+  await shot(host, "27-admin-dashboard.png");
+  await auditResponsive(host, "admin dashboard with live data");
 
   // ---- Database agreement -------------------------------------------------
   log("database: checking the persisted outcome");
