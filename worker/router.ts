@@ -75,6 +75,7 @@ import {
   updateStoryRow,
   uploadArtwork,
   listScoreLedger,
+  findPlayerBySession,
 } from "./repo";
 import { buildTeamActivity } from "./activity";
 import { buildAchievements } from "./achievements";
@@ -82,6 +83,7 @@ import { buildGridPuzzlePieces, validateStoryForPublishing } from "./validation"
 import { ROLE_CAPABILITIES, can, hasRole } from "./auth";
 import type { Env } from "./env";
 import { loadDashboard } from "./dashboard";
+import { contentCache } from "./contentCache";
 import { notifyRoom, startRoomCountdown } from "./notify";
 import { AVATAR_KEY_MAX_LENGTH, isValidAvatarKey } from "../shared/avatar";
 import { publicCard, publicStage, publicStory } from "./dto";
@@ -1320,6 +1322,32 @@ export const appRouter = router({
       }
     }),
 
+    /**
+     * The seat this device already holds in a room, found by its guest session
+     * (only its hash is stored). Lets a player who refreshed, lost the play
+     * link or relaunched the app return to their own seat, even after the
+     * game started (a new join is refused then). Reveals nothing to a device
+     * without a seat: the answer is simply null.
+     */
+    mySeat: publicProcedure
+      .input(roomCodeInput.extend({ guestSession: z.string().trim().min(16).max(200) }))
+      .query(async ({ ctx, input }) => {
+        try {
+          const [room, hash] = await Promise.all([getRoomByCode(ctx.db, input.code), sha256(input.guestSession)]);
+          if (!room) return null;
+          const player = await findPlayerBySession(ctx.db, Number(room.id), hash);
+          if (!player || player.status === "removed") return null;
+          return {
+            playerId: Number(player.id),
+            roomCode: room.code,
+            roomStatus: room.status,
+            teamId: player.team_id === null ? null : Number(player.team_id),
+          };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
     create: hostProcedure.input(roomCreateInput).mutation(async ({ ctx, input }) => {
       try {
         const workspace = await assertStoryExists(ctx.db, input.storyId);
@@ -1903,32 +1931,52 @@ export const appRouter = router({
   game: router({
     state: publicProcedure.input(playerSessionInput).query(async ({ ctx, input }) => {
       try {
-        const room = await getRoomByCode(ctx.db, input.code);
+        // Every move of every player refetches this snapshot, so the reads run
+        // in as few sequential round trips to the database as possible:
+        // 1) room + player, 2) session + content + the room-wide reads,
+        // 3) the team's progress and the session's records, 4) the stage's
+        // pieces. Static content is memoised briefly (see contentCache).
+        const cache = ctx.env ? contentCache : null;
+        const [room, player, sessionHash] = await Promise.all([
+          getRoomByCode(ctx.db, input.code),
+          getPlayer(ctx.db, input.playerId),
+          sha256(input.guestSession),
+        ]);
         if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
-        const player = await getPlayer(ctx.db, input.playerId);
-        if (
-          !player ||
-          player.room_id !== room.id ||
-          player.guest_session_hash !== (await sha256(input.guestSession))
-        ) {
+        if (!player || player.room_id !== room.id || player.guest_session_hash !== sessionHash) {
           throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
         }
         if (player.status === "removed") {
           throw new TRPCError({ code: "FORBIDDEN", message: "PLAYER_REMOVED: The host removed you from this room" });
         }
-        const session = await getSessionByRoom(ctx.db, room.id);
+        const storyRead = cache
+          ? cache.get(`story:${room.story_id}`, () => getPlayableStory(ctx.db, room.story_id))
+          : getPlayableStory(ctx.db, room.story_id);
+        const categoriesRead = cache ? cache.get("categories", () => listCategories(ctx.db)) : listCategories(ctx.db);
+        const lobbyRead = getLobby(ctx.db, room.id);
+        const acceptedRead = player.team_id ? listAcceptedCards(ctx.db, room.id, player.team_id) : Promise.resolve([]);
+        // Started together; awaited below. A rejection is handled where awaited.
+        for (const pending of [storyRead, categoriesRead, lobbyRead, acceptedRead]) pending.catch(() => undefined);
+        const [session, story] = await Promise.all([getSessionByRoom(ctx.db, room.id), storyRead]);
         if (!session) throw new TRPCError({ code: "BAD_REQUEST", message: "The game has not started yet" });
-
-        const story = await getPlayableStory(ctx.db, room.story_id);
         if (!story) throw new TRPCError({ code: "NOT_FOUND", message: "Story not found" });
-
-        const [progress, completedStageIds] = player.team_id
-          ? await Promise.all([
-              getTeamProgress(ctx.db, session.id, player.team_id),
-              listCompletedStageIds(ctx.db, session.id, player.team_id),
-            ])
-          : [null, [] as number[]];
         const stageIds = story.stages.map(stage => stage.id);
+        const sessionRead = Promise.resolve(session);
+        const ledgerRead = listScoreLedger(ctx.db, session.id);
+        ledgerRead.catch(() => undefined);
+
+        const [progress, completedStageIds, claims, leaderboard, lobby, categories, categoryLimits, acceptedCards, sessionLedger] =
+          await Promise.all([
+            player.team_id ? getTeamProgress(ctx.db, session.id, player.team_id) : Promise.resolve(null),
+            player.team_id ? listCompletedStageIds(ctx.db, session.id, player.team_id) : Promise.resolve([] as number[]),
+            listSessionClaims(ctx.db, session.id),
+            buildLeaderboard(ctx.db, room.id, session.id, { lobby: lobbyRead, ledger: ledgerRead, session: sessionRead }),
+            lobbyRead,
+            categoriesRead,
+            listStageCategoryLimits(ctx.db, stageIds),
+            acceptedRead,
+            ledgerRead,
+          ]);
         // Discoveries and the ending are earned: only chapters this team
         // completed, and the ending once it completed every chapter.
         // A stage room: a group plays one stage, and the story ends for all
@@ -1937,23 +1985,17 @@ export const appRouter = router({
         const finishedStory = stageRoom
           ? room.status === "completed"
           : story.stages.length > 0 && story.stages.every(stage => completedStageIds.includes(stage.id));
-        const [claims, pieces, discoveries, leaderboard, lobby, categories, categoryLimits, categoryProgress, acceptedCards, ledger] =
-          await Promise.all([
-            listSessionClaims(ctx.db, session.id),
-            progress ? listPuzzlePieces(ctx.db, progress.stageId) : Promise.resolve([]),
-            progress && player.team_id
-              ? listDiscoveries(ctx.db, session.id, player.team_id, progress.stageId)
-              : Promise.resolve([]),
-            buildLeaderboard(ctx.db, room.id, session.id),
-            getLobby(ctx.db, room.id),
-            listCategories(ctx.db),
-            listStageCategoryLimits(ctx.db, stageIds),
-            progress && player.team_id
-              ? listCategoryProgress(ctx.db, room.id, player.team_id, progress.stageId)
-              : Promise.resolve([]),
-            player.team_id ? listAcceptedCards(ctx.db, room.id, player.team_id) : Promise.resolve([]),
-            player.team_id ? listScoreLedger(ctx.db, session.id) : Promise.resolve([]),
-          ]);
+        const [pieces, discoveries, categoryProgress] = await Promise.all([
+          progress ? listPuzzlePieces(ctx.db, progress.stageId) : Promise.resolve([]),
+          progress && player.team_id
+            ? listDiscoveries(ctx.db, session.id, player.team_id, progress.stageId)
+            : Promise.resolve([]),
+          progress && player.team_id
+            ? listCategoryProgress(ctx.db, room.id, player.team_id, progress.stageId)
+            : Promise.resolve([]),
+        ]);
+        // Team activity and achievements only concern a player on a team.
+        const ledger = player.team_id ? sessionLedger : [];
 
         // One shared deck for the whole story (see sq_draw_card): a card held
         // by any team is out of reach, and a card this team placed is gone
