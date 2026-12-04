@@ -31,6 +31,40 @@
   0% { stroke: #ffd36b; stroke-width: 4; }
   100% { stroke: rgba(255, 236, 179, 0.75); stroke-width: 1.5; }
 }
+/* The whole picture found: seams fade out, the image reads as one. */
+.puzzle-board[data-complete="true"] .puzzle-board__guide { opacity: 0; }
+.puzzle-board[data-complete="true"] .puzzle-board__edge { transition: stroke 1.2s ease 0.4s; stroke: transparent; }
+.puzzle-board[data-complete="true"] .puzzle-board__piece.is-new .puzzle-board__edge { animation: puzzle-edge-fade 1.4s ease-out both; }
+.puzzle-board[data-complete="true"] { box-shadow: 0 0 0 1px rgba(255, 201, 77, 0.55), 0 0 36px rgba(255, 201, 77, 0.28); }
+.puzzle-board__sweep {
+  position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden;
+  background: linear-gradient(105deg, transparent 30%, rgba(255, 236, 179, 0.55) 48%, rgba(255, 255, 255, 0.75) 50%, rgba(255, 236, 179, 0.55) 52%, transparent 70%);
+  background-size: 250% 100%;
+  animation: puzzle-sweep 1.1s ease-out 0.2s both;
+}
+/* A teammate's move, shown over the picture for a moment. */
+.puzzle-board__cue {
+  position: absolute; z-index: 4; inset-inline: 12px; inset-block-end: 22px; margin-inline: auto; width: fit-content; max-width: calc(100% - 24px);
+  padding: 7px 14px; border-radius: 999px; color: #1b1440; background: linear-gradient(90deg, #ffe08a, #ffc94d);
+  font-size: 0.85rem; font-weight: 800; text-align: center; box-shadow: 0 6px 22px rgba(0, 0, 0, 0.35);
+  animation: puzzle-cue 2.6s ease both; pointer-events: none;
+}
+@keyframes puzzle-edge-fade {
+  0% { stroke: #ffd36b; stroke-width: 4; }
+  100% { stroke: transparent; stroke-width: 1.5; }
+}
+@keyframes puzzle-sweep {
+  0% { background-position: 120% 0; opacity: 1; }
+  100% { background-position: -20% 0; opacity: 0; }
+}
+@keyframes puzzle-cue {
+  0% { opacity: 0; transform: translateY(8px); }
+  12%, 82% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
 @media (prefers-reduced-motion: reduce) {
   .puzzle-board__piece.is-new, .puzzle-board__piece.is-new .puzzle-board__edge { animation: none; }
+  .puzzle-board__sweep { display: none; }
+  .puzzle-board__cue { animation: puzzle-cue-still 2.6s step-end both; }
 }
+@keyframes puzzle-cue-still { 0% { opacity: 1; } 100% { opacity: 0; } }

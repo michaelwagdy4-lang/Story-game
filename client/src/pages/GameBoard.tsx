@@ -25,7 +25,7 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useLocation, useRoute } from "wouter";
 import { toast } from "sonner";
 import { tr } from "@/lib/uiText";
@@ -34,10 +34,12 @@ import { ElioraLogo } from "@/components/brand/ElioraLogo";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { PlayerAvatar } from "@/components/game/PlayerAvatar";
 import { PuzzleBoard } from "@/components/game/PuzzleBoard";
-import { DeckStack, HeldCard, PlacedPile, SoundControl } from "@/components/game/CardDeck";
+import { DeckStack, HeldCard, PlacedPile, PlayerCardFace, SoundControl } from "@/components/game/CardDeck";
 import { sound } from "@/lib/sound";
 import { StoryEnding, StoryMoments } from "@/components/game/StoryMoments";
 import { TeamActivityFeed } from "@/components/game/TeamActivityFeed";
+import { freshTeammateEvents } from "@/lib/teamCues";
+import { usePictureFinale, type BoardPicture } from "@/lib/pictureFinale";
 import { AchievementGallery, AchievementToasts } from "@/components/game/Achievements";
 import { StageGallery, StageWinners } from "@/components/game/StageResults";
 
@@ -63,6 +65,15 @@ export default function GameBoard() {
   const [faceUpClaimId, setFaceUpClaimId] = useState<number | null>(null);
   // A second tap before React re-renders must not send a second draw.
   const drawLock = useRef(false);
+  // Teammates' moves seen so far (null until the first snapshot), and when
+  // this player's own placement last completed a stage.
+  const knownActivity = useRef<Set<string> | null>(null);
+  const ownCompletionAt = useRef(0);
+  const [teammateCue, setTeammateCue] = useState<{ id: string; text: string } | null>(null);
+  // On phones the held card is a popup over the board; the player can tuck it
+  // away to look at the picture, and each new card opens it again.
+  const [minimizedClaimId, setMinimizedClaimId] = useState<number | null>(null);
+  const phone = usePhoneLayout();
 
   // Live channel to the room's Durable Object. It only signals *that* something
   // changed; every number below still comes from the authoritative API.
@@ -126,6 +137,12 @@ export default function GameBoard() {
   const place = trpc.game.placeCard.useMutation({
     onSuccess: result => {
       setFeedback(result.correct ? "correct" : "wrong");
+      // On phones the result shows on the picture (the feedback strip under
+      // it would push the deck off the first screen).
+      setTeammateCue({
+        id: `own:${Date.now()}`,
+        text: result.correct ? tr("صحيح! ظهرت قطعة جديدة من الصورة.") : wrongAnswerFeedback(state.data?.room.wrongPenalty ?? 0),
+      });
       if (result.correct) {
         // The piece snaps into the picture, then the chime.
         sound.play("snap");
@@ -133,7 +150,10 @@ export default function GameBoard() {
       } else {
         sound.play("wrong");
       }
-      if (result.completed) window.setTimeout(() => sound.play("reveal"), 450);
+      if (result.completed) {
+        ownCompletionAt.current = Date.now();
+        window.setTimeout(() => sound.play("reveal"), 450);
+      }
       void utils.game.state.invalidate();
       if (result.completed) toast.success(tr("اكتملت المرحلة! ننتقل إلى المرحلة التالية."));
     },
@@ -153,6 +173,33 @@ export default function GameBoard() {
     const names = new Map((state.data?.leaderboard.players ?? []).map(item => [item.id, item.displayName]));
     return (state.data?.teammateClaims ?? []).map(claim => names.get(claim.playerId ?? -1) ?? tr("زميل"));
   }, [state.data?.leaderboard.players, state.data?.teammateClaims]);
+  // A teammate placed a card or finished the stage: a soft tone and a moment
+  // on the picture, so the team feels each other's progress as it happens.
+  const teamActivity = state.data?.teamActivity;
+  useEffect(() => {
+    if (!teamActivity) return;
+    const fresh = freshTeammateEvents(knownActivity.current, teamActivity, playerId);
+    knownActivity.current = new Set(teamActivity.map(item => item.id));
+    const placed = fresh.find(item => item.kind === "correct");
+    const finished = fresh.find(item => item.kind === "stage");
+    const ownFinish = Date.now() - ownCompletionAt.current < 5000;
+    if (placed) {
+      sound.play("teammate");
+      setTeammateCue({
+        id: placed.id,
+        text: tr("{who} وضع «{card}» في مكانه", { who: placed.playerName ?? tr("زميل"), card: placed.cardTitle ?? "" }),
+      });
+    }
+    if (finished && !ownFinish) {
+      window.setTimeout(() => sound.play("reveal"), placed ? 450 : 0);
+      setTeammateCue({ id: finished.id, text: tr("أكمل فريقكم الفصل {n}!", { n: finished.stageNumber ?? "" }) });
+    }
+  }, [teamActivity, playerId]);
+  useEffect(() => {
+    if (!teammateCue) return;
+    const timer = window.setTimeout(() => setTeammateCue(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [teammateCue]);
   const progress = state.data?.progress;
   const stage = progress?.stage;
   const categories = useMemo(() => state.data?.categories ?? [], [state.data?.categories]);
@@ -175,6 +222,21 @@ export default function GameBoard() {
     [state.data?.leaderboard.teams]
   );
   const progressPercent = progress ? Math.round((progress.revealedPieces / Math.max(1, progress.totalPieces)) * 100) : 0;
+  // The finished picture stays on screen for a moment before the next stage.
+  const currentPicture = useMemo<BoardPicture | null>(
+    () =>
+      stage && state.data
+        ? {
+            stageId: stage.id,
+            imageUrl: stage.imageUrl,
+            blurredImageUrl: stage.blurredImageUrl,
+            pieces: state.data.puzzle.pieces ?? [],
+            discoveredIds: state.data.puzzle.discoveredPieceIds ?? [],
+          }
+        : null,
+    [stage, state.data]
+  );
+  const finale = usePictureFinale(currentPicture);
 
   useEffect(() => {
     if (state.data?.room.status === "completed") {
@@ -282,6 +344,29 @@ export default function GameBoard() {
       </div>
     );
 
+  const stageDescription =
+    stageRoom && stage?.description ? (
+      <p className="stage-description" data-testid="stage-description">{stage.description}</p>
+    ) : null;
+  const stageInfo = (
+    <>
+          <div className="game-heading">
+            <div><span className="studio-kicker">{tr("المرحلة {n}", { n: stage?.stageNumber ?? "—" })}</span><h1>{stage?.title ?? tr("في انتظار المرحلة التالية")}</h1><p>{stage?.hint || stage?.subtitle || tr("استخدم الكروت لاكتشاف الصورة خطوة بخطوة.")}</p>{stage?.objective && <p className="stage-objective" data-testid="stage-objective"><Target size={16} aria-hidden="true" /> <span><strong>{tr("مهمة الفصل:")}</strong> {stage.objective}</span></p>}</div>
+          </div>
+          {progress && (
+            <div className="stage-meter">
+              <div className="stage-meter__stars" role="img" aria-label={tr("{n} من 5 نجوم", { n: Math.floor(progressPercent / 20) })}>
+                {[0, 1, 2, 3, 4].map(index => (
+                  <Star key={index} size={20} className={progressPercent >= (index + 1) * 20 ? "is-lit" : ""} aria-hidden="true" />
+                ))}
+              </div>
+              <span className="stage-meter__count">{tr("{done} من {total} قطع", { done: progress.revealedPieces, total: progress.totalPieces })}</span>
+              <div className="stage-meter__bar" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
+            </div>
+          )}
+    </>
+  );
+
   return (
     <div className="game-shell eliora-night">
       <header className="game-topbar game-hud">
@@ -350,31 +435,29 @@ export default function GameBoard() {
       <div className="game-desktop">
       <main className="game-layout">
         <section className="game-main-card" id="board">
-          <div className="game-heading">
-            <div><span className="studio-kicker">{tr("المرحلة {n}", { n: stage?.stageNumber ?? "—" })}</span><h1>{stage?.title ?? tr("في انتظار المرحلة التالية")}</h1><p>{stage?.hint || stage?.subtitle || tr("استخدم الكروت لاكتشاف الصورة خطوة بخطوة.")}</p>{stage?.objective && <p className="stage-objective" data-testid="stage-objective"><Target size={16} aria-hidden="true" /> <span><strong>{tr("مهمة الفصل:")}</strong> {stage.objective}</span></p>}</div>
-          </div>
-          {progress && (
-            <div className="stage-meter">
-              <div className="stage-meter__stars" role="img" aria-label={tr("{n} من 5 نجوم", { n: Math.floor(progressPercent / 20) })}>
-                {[0, 1, 2, 3, 4].map(index => (
-                  <Star key={index} size={20} className={progressPercent >= (index + 1) * 20 ? "is-lit" : ""} aria-hidden="true" />
-                ))}
-              </div>
-              <span className="stage-meter__count">{tr("{done} من {total} قطع", { done: progress.revealedPieces, total: progress.totalPieces })}</span>
-              <div className="stage-meter__bar" aria-hidden="true"><span style={{ width: `${progressPercent}%` }} /></div>
-            </div>
+          {!phone && stageInfo}
+          {finale ? (
+            <PuzzleBoard
+              imageUrl={finale.imageUrl}
+              blurredImageUrl={finale.blurredImageUrl}
+              pieces={finale.pieces}
+              discoveredIds={new Set(finale.discoveredIds)}
+              progressPercent={100}
+              seed={finale.stageId}
+              cue={teammateCue ?? { id: `finale:${finale.stageId}`, text: tr("اكتملت الصورة! أنهى فريقكم هذا الفصل.") }}
+            />
+          ) : (
+            <PuzzleBoard
+              imageUrl={stage?.imageUrl}
+              blurredImageUrl={stage?.blurredImageUrl}
+              pieces={puzzlePieces}
+              discoveredIds={discoveredPieceIds}
+              progressPercent={progressPercent}
+              seed={stage?.id ?? 1}
+              cue={teammateCue}
+            />
           )}
-          <PuzzleBoard
-            imageUrl={stage?.imageUrl}
-            blurredImageUrl={stage?.blurredImageUrl}
-            pieces={puzzlePieces}
-            discoveredIds={discoveredPieceIds}
-            progressPercent={progressPercent}
-            seed={stage?.id ?? 1}
-          />
-          {stageRoom && stage?.description && (
-            <p className="stage-description" data-testid="stage-description">{stage.description}</p>
-          )}
+          {!phone && stageDescription}
           <div className={`game-feedback ${feedback ? `game-feedback--${feedback}` : ""}`}>
             {feedback === "correct" ? <><Check size={19} /> {tr("صحيح! ظهرت قطعة جديدة من الصورة.")}</> : feedback === "wrong" ? <><X size={19} /> {wrongAnswerFeedback(data.room.wrongPenalty)}</> : <><CircleHelp size={18} /> {tr("اسحب كارتًا ثم قرر: هل يشرح هذه المرحلة؟")}</>}
           </div>
@@ -390,7 +473,28 @@ export default function GameBoard() {
             drawing={draw.isPending}
             onDraw={startDraw}
           />
-          {activeClaim ? <HeldCard cardKey={activeClaim.id} teamColor={teamColor} teamName={myTeam?.name ?? "ELIORA"} style={categoryStyle(activeCategory?.color)} dealing={activeClaim.id === dealtClaimId} onFaceUp={() => sound.play("flip")} onReady={() => setFaceUpClaimId(activeClaim.id)}><span className="studio-kicker">{tr("كارتك")}</span>{activeCategory && (<span className="card-category-badge">{(() => { const Icon = categoryIcon(activeCategory); return <Icon size={13} aria-hidden="true" />; })()}{activeCategory ? categoryLabel(activeCategory) : null}</span>)}<h2>{activeClaim.card.title}</h2>{activeClaim.card.body !== activeClaim.card.title && <p>{activeClaim.card.body}</p>}{activeClaim.card.biblicalReference && <small>{activeClaim.card.biblicalReference}</small>}<div className="claimed-card__actions"><Button className="button-gold" onClick={() => { sound.play("place"); place.mutate({ claimId: activeClaim.id, playerId, guestSession }); }} disabled={paused || place.isPending || returnCard.isPending || !cardFaceUp}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} {tr("وضع على الصورة")}</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || returnCard.isPending || place.isPending || !cardFaceUp}><Undo2 size={16} /> {tr("إرجاع إلى المجموعة")}</Button></div></HeldCard> : <div className="empty-claim"><RotateCcw size={23} /><strong>{tr("لا يوجد كارت محجوز")}</strong><span>{tr("اسحب كارتًا ليظهر لك وحدك.")}</span></div>}
+          {phone && <div className="stage-info--phone">{stageInfo}{stageDescription}</div>}
+          {activeClaim ? (
+            <div className={`card-popup${minimizedClaimId === activeClaim.id ? " is-minimized" : ""}`} data-testid="card-popup">
+              <button type="button" className="card-popup__backdrop" tabIndex={-1} aria-hidden="true" onClick={() => setMinimizedClaimId(activeClaim.id)} />
+              <div className="card-popup__sheet">
+                <button
+                  type="button"
+                  className="card-popup__toggle"
+                  aria-expanded={minimizedClaimId !== activeClaim.id}
+                  onClick={() => setMinimizedClaimId(current => (current === activeClaim.id ? null : activeClaim.id))}
+                  data-testid="card-popup-toggle"
+                >
+                  {minimizedClaimId === activeClaim.id ? (
+                    <><Layers3 size={16} aria-hidden="true" /> {tr("اعرض كارتك")}: <b>{activeClaim.card.title}</b></>
+                  ) : (
+                    <><ImageIcon size={16} aria-hidden="true" /> {tr("أخفِ الكارت لرؤية الصورة")}</>
+                  )}
+                </button>
+                <HeldCard cardKey={activeClaim.id} teamColor={teamColor} teamName={myTeam?.name ?? "ELIORA"} style={categoryStyle(activeCategory?.color)} dealing={activeClaim.id === dealtClaimId} onFaceUp={() => sound.play("flip")} onReady={() => setFaceUpClaimId(activeClaim.id)}><PlayerCardFace title={activeClaim.card.title} body={activeClaim.card.body} reference={activeClaim.card.biblicalReference} category={activeCategory}><div className="claimed-card__actions"><Button className="button-gold" onClick={() => { sound.play("place"); place.mutate({ claimId: activeClaim.id, playerId, guestSession }); }} disabled={paused || place.isPending || returnCard.isPending || !cardFaceUp}>{place.isPending ? <Loader2 className="animate-spin" size={16} /> : <Check size={16} />} {tr("وضع على الصورة")}</Button><Button variant="outline" onClick={() => returnCard.mutate({ claimId: activeClaim.id, playerId, guestSession })} disabled={paused || returnCard.isPending || place.isPending || !cardFaceUp}><Undo2 size={16} /> {tr("إرجاع إلى المجموعة")}</Button></div></PlayerCardFace></HeldCard>
+              </div>
+            </div>
+          ) : <div className="empty-claim"><RotateCcw size={23} /><strong>{tr("لا يوجد كارت محجوز")}</strong><span>{tr("اسحب كارتًا ليظهر لك وحدك.")}</span></div>}
           {teammatesHolding.length > 0 && (<p className="teammates-holding" data-testid="teammates-holding"><Hand size={15} aria-hidden="true" />{teammatesHolding.length === 1 ? tr("{name} يحمل كارتًا الآن", { name: teammatesHolding[0] }) : tr("{count} من زملائك يحملون كروتًا الآن: {names}", { count: teammatesHolding.length, names: teammatesHolding.join("، ") })}</p>)}
           {categoryLimits.length > 0 && (
             <div className="category-panel" aria-label={tr("تقدم الفئات")}>
@@ -612,5 +716,19 @@ function Leaderboard({ data, teamNames, playerId, final = false }: { data: Leade
         </div>
       )}
     </section>
+  );
+}
+
+/** Phones and small tablets: the layout where the picture and deck share one screen. */
+function usePhoneLayout(): boolean {
+  return useSyncExternalStore(
+    listener => {
+      if (typeof window === "undefined" || !window.matchMedia) return () => {};
+      const query = window.matchMedia("(max-width: 850px)");
+      query.addEventListener?.("change", listener);
+      return () => query.removeEventListener?.("change", listener);
+    },
+    () => (typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(max-width: 850px)").matches : false),
+    () => false
   );
 }

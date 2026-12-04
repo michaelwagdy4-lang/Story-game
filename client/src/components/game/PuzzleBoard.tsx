@@ -19,6 +19,7 @@ export function PuzzleBoard({
   discoveredIds,
   progressPercent,
   seed,
+  cue = null,
 }: {
   imageUrl: string | null | undefined;
   blurredImageUrl?: string | null;
@@ -26,6 +27,8 @@ export function PuzzleBoard({
   discoveredIds: Set<number>;
   progressPercent: number;
   seed: number;
+  /** A teammate's move to show over the picture for a moment. */
+  cue?: { id: string; text: string } | null;
 }) {
   const source = imageUrl || blurredImageUrl || "";
   const [ratio, setRatio] = useState<number | null>(null);
@@ -66,12 +69,21 @@ export function PuzzleBoard({
   const fresh = new Set<number>();
   if (known) for (const id of discoveredIds) if (!known.ids.has(id)) fresh.add(id);
 
+  // Every piece found: the seams fade and the picture reads as one image. The
+  // moment it happens on screen (the last piece is still arriving), a light
+  // sweeps across it once.
+  const complete = pieces.length > 0 && pieces.every(piece => discoveredIds.has(piece.id));
+  const completing = complete && fresh.size > 0;
+
   const blurSource = blurredImageUrl || source;
   return (
     <div
       className="stage-art puzzle-board"
       style={{ "--board-ratio": String(ratio ?? 4 / 3) } as React.CSSProperties}
       data-ratio={ratio ? ratio.toFixed(3) : undefined}
+      data-complete={complete ? "true" : "false"}
+      data-completing={completing ? "true" : undefined}
+      data-testid="puzzle-board"
     >
       <svg
         className="puzzle-board__svg"
@@ -139,6 +151,12 @@ export function PuzzleBoard({
             {failed ? tr("تعذر تحميل صورة المرحلة") : `${progressPercent}${tr("% من الصورة مكتشف")}`}
           </span>
         </div>
+      )}
+      {completing && <span className="puzzle-board__sweep" aria-hidden="true" />}
+      {cue && (
+        <span key={cue.id} className="puzzle-board__cue" role="status" data-testid="teammate-cue">
+          {cue.text}
+        </span>
       )}
       {ratio && discoveredIds.size > 0 && (
         <span className="puzzle-board__badge">

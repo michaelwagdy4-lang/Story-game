@@ -142,13 +142,80 @@
   .card-deck__top { transition: none; }
 }
 
-/* Phones: the player's hand (deck, draw button, held card) comes first, so
-   drawing never needs a scroll; the stage is named in the hand's header. */
+/* The held card's popup frame: on desktop it is just the card in the side
+   column; on phones (below) it floats over the board. */
+.card-popup__backdrop, .card-popup__toggle { display: none; }
+
+/* Phones: one screen holds the picture and the deck (the picture first, sized
+   so the deck and its draw button stay above the tab bar), and a drawn card
+   opens as a popup over them. Everything else (category progress, the
+   stage's text, the team feed, the standings) follows below on scroll. */
 @media (max-width: 850px) {
-  .game-layout .game-side-card { order: -1; }
   .game-side-card { scroll-margin-top: 12px; }
+  .game-layout { gap: 10px !important; }
+  .game-layout .game-main-card { padding: 10px !important; }
+  /* The board's height leaves room for the header above it and the deck
+     below it, so both are on the first screen above the tab bar. */
+  .game-main-card .stage-art.puzzle-board { --board-max-height: clamp(150px, calc(100svh - 420px), 560px); margin-block: 0 !important; }
+  /* The result of a placement shows on the picture instead (PuzzleBoard cue). */
+  .game-main-card .game-feedback { display: none; }
+  .stage-info--phone { display: grid; gap: 10px; }
+  .stage-info--phone .stage-meter { margin: 0; }
+  .game-layout { padding-top: 10px !important; }
+  /* A backdrop filter would make the side card the popup's frame. */
+  .game-layout .game-side-card { padding: 10px !important; gap: 10px; backdrop-filter: none !important; }
+  .game-side-card .card-deck { order: -2; }
+  .game-side-card .empty-claim { display: none; }
+
+  .card-popup { position: fixed; inset: 0; z-index: 60; display: grid; align-items: end; justify-items: center; pointer-events: none; }
+  .card-popup__backdrop {
+    display: block; position: absolute; inset: 0; border: 0; padding: 0; pointer-events: auto;
+    background: rgba(5, 4, 20, 0.45); animation: card-popup-fade 0.25s ease both;
+  }
+  .card-popup__sheet {
+    position: relative; z-index: 1; display: grid; gap: 8px; justify-items: center; pointer-events: auto;
+    width: min(100% - 20px, 440px); max-height: calc(100svh - 120px - env(safe-area-inset-bottom));
+    margin-bottom: calc(86px + env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain;
+    animation: card-popup-rise 0.3s cubic-bezier(0.2, 0.9, 0.25, 1.1) both;
+  }
+  .card-popup__sheet .held-card { width: 100%; }
+  .card-popup__toggle {
+    display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 40px; padding: 8px 14px;
+    border: 1px solid rgba(255, 201, 77, 0.45); border-radius: 999px; color: #fff; background: rgba(22, 17, 55, 0.92);
+    font-size: 0.85rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  .card-popup__toggle b { overflow: hidden; text-overflow: ellipsis; }
+  /* Tucked away: only the pill stays, above the tab bar; the card keeps its
+     state (and its deal) underneath. */
+  .card-popup.is-minimized .card-popup__backdrop { display: none; }
+  .card-popup.is-minimized .held-card { display: none; }
+  .card-popup.is-minimized .card-popup__sheet { animation: none; }
+}
+@keyframes card-popup-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes card-popup-rise { from { opacity: 0; transform: translateY(40px) scale(0.96); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .card-popup__backdrop, .card-popup__sheet { animation: none; }
 }
 .game-team-head__stage { display: none; }
 @media (max-width: 850px) {
   .game-team-head__stage { display: block; margin-top: 2px; color: var(--eliora-light, #ffc94d) !important; font-size: 0.78rem; font-weight: 700; }
+}
+
+/* Admin Studio: the card as a player will hold it (ContentStudio CardForm). */
+.card-player-preview { grid-column: 1 / -1; display: grid; gap: 10px; justify-items: center; padding: 14px; border: 1px dashed rgba(255, 201, 77, 0.35); border-radius: 18px; }
+.card-player-preview__head { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; font-weight: 700; }
+.card-player-preview .held-card { width: min(100%, 380px); }
+.card-player-preview__note { display: block; margin-top: 8px; opacity: 0.7; }
+
+/* The mobile app's opening film (IntroSplash.tsx). */
+.intro-splash {
+  position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center;
+  background: #050a24; transition: opacity 0.45s ease;
+}
+.intro-splash.is-leaving { opacity: 0; pointer-events: none; }
+.intro-splash__video { width: 100%; height: 100%; object-fit: cover; }
+.intro-splash__skip {
+  position: absolute; inset-block-start: max(16px, env(safe-area-inset-top)); inset-inline-end: 16px;
+  min-height: 40px; padding: 8px 16px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #fff; background: rgba(5, 10, 36, 0.45); font-weight: 700; backdrop-filter: blur(6px);
 }
