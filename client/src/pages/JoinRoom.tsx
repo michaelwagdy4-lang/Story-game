@@ -33,6 +33,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { decodeAvatar, encodeAvatar, type AvatarLook } from "@shared/avatar";
 import { errorCode, playerErrorMessage } from "@/lib/playerErrors";
 import { LanguageToggle } from "@/components/LanguageToggle";
+import { RoomClosedNotice } from "@/components/rooms/RoomClosedNotice";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => {
@@ -358,14 +359,26 @@ export default function JoinRoom() {
               {tr("إعادة الاتصال")}</Button>
           )}
           <Badge>
-            {room.status === "active"
-              ? tr("الجلسة بدأت")
-              : room.status === "countdown"
-                ? tr("تبدأ الآن")
-                : tr("اللوبي مفتوح")}
+            {room.status === "closed"
+              ? tr("الغرفة مغلقة")
+              : room.status === "paused"
+                ? tr("الجلسة متوقفة مؤقتًا")
+                : room.status === "completed"
+                  ? tr("انتهت الجلسة.")
+                  : room.status === "active"
+                    ? tr("الجلسة بدأت")
+                    : room.status === "countdown"
+                      ? tr("تبدأ الآن")
+                      : tr("اللوبي مفتوح")}
           </Badge>
         </div>
       </header>
+
+      {room.status === "closed" && (
+        <div className="join-card join-card--center">
+          <RoomClosedNotice variant="player" closure={room.closure ?? null} />
+        </div>
+      )}
 
       {channel.lastError && (
         <div className="join-card join-card--center" role="alert">

@@ -18,6 +18,20 @@
 
 import type { DurableObjectState } from "@cloudflare/workers-types";
 import { hashGuestSession } from "./auth";
+import { closeRoomRecorded, recordAuditEvent } from "./repo";
+import {
+  SOCKET_STALE_MS,
+  decideClosure,
+  initialLifecycle,
+  isStale,
+  lifecycleTimings,
+  recordActivity,
+  recordConnections,
+  resetAfterReopen,
+  runClosureCheck,
+  type CloseReason,
+  type LifecycleState,
+} from "./roomLifecycle";
 import { adminClient } from "./supabase";
 import type { Env } from "./env";
 import {
@@ -41,7 +55,15 @@ type PlayerAttachment = {
   profileId: string | null;
   joinedAt: string | null;
   ready: boolean;
+  /** Last frame from this socket (pings included), epoch ms. */
+  lastSeenAt?: number;
 };
+
+/** The room this object coordinates, learnt from the first socket. */
+type RoomRef = { roomId: number; roomCode: string };
+
+/** After a failed close attempt, wait this long before trying again. */
+const CLOSE_RETRY_MS = 5 * 60_000;
 
 type PendingStart = {
   roomId: number;
@@ -63,6 +85,8 @@ const PLAYER_COLUMNS = "id, room_id, team_id, profile_id, display_name, status, 
 export class RoomCoordinator {
   /** In-memory only: a hibernation wake starts with an empty window. */
   private messageHistory = new Map<number, number[]>();
+  /** Sockets being authorised right now: a closure check counts them as present. */
+  private connecting = 0;
 
   constructor(
     private readonly ctx: DurableObjectState,
@@ -95,6 +119,16 @@ export class RoomCoordinator {
     if (!Number.isInteger(playerId) || playerId <= 0 || guestSession.length < 16 || !roomCode) {
       return json({ error: "playerId, guestSession and room code are required" }, 400);
     }
+
+    this.connecting += 1;
+    try {
+      return await this.acceptPlayerSocket(playerId, guestSession, roomCode);
+    } finally {
+      this.connecting -= 1;
+    }
+  }
+
+  private async acceptPlayerSocket(playerId: number, guestSession: string, roomCode: string): Promise<Response> {
 
     // Authorise the socket exactly like an HTTP call: stored guest hash + room.
     const hash = await hashGuestSession(guestSession);
@@ -129,7 +163,9 @@ export class RoomCoordinator {
       profileId: player.data.profile_id ?? null,
       joinedAt: player.data.joined_at ?? null,
       ready: player.data.status === "online",
+      lastSeenAt: Date.now(),
     };
+    const connectedBefore = this.connectedPlayerIds().size;
 
     // One live socket per player: a reconnect replaces the previous one.
     for (const existing of this.ctx.getWebSockets(`player:${attachment.playerId}`)) {
@@ -142,6 +178,19 @@ export class RoomCoordinator {
 
     this.ctx.acceptWebSocket(server, [`player:${attachment.playerId}`, `room:${roomCode}`]);
     server.serializeAttachment(attachment);
+
+    // Connecting (or reconnecting) is activity and cancels a pending
+    // "everyone left" closure. It never reopens a closed room.
+    await this.ctx.storage.put("roomRef", { roomId: Number(room.data.id), roomCode } satisfies RoomRef);
+    await this.ctx.storage.put("roomStatus", room.data.status);
+    const now = Date.now();
+    await this.updateLifecycle(state =>
+      recordConnections(recordActivity(state, now), {
+        before: connectedBefore,
+        after: this.connectedPlayerIds().size,
+        now,
+      })
+    );
 
     // Connecting is presence, not consent: the player is present but not ready
     // until they explicitly toggle it.
@@ -178,6 +227,7 @@ export class RoomCoordinator {
       protocolVersion: PROTOCOL_VERSION,
     });
     await this.emit({ type: "presence", presence });
+    await this.scheduleAlarm();
 
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -196,11 +246,18 @@ export class RoomCoordinator {
       return;
     }
     this.messageHistory.set(attachment.playerId, recordMessage(history, now));
+    // Any frame proves the client is alive (presence); only real actions
+    // below count as activity for the inactivity timer.
+    ws.serializeAttachment({ ...attachment, lastSeenAt: now });
 
     const parsed = parseClientMessage(raw);
     if (!parsed.ok) {
       this.sendError(ws, parsed.code, parsed.message);
       return;
+    }
+    if (parsed.message.type !== "ping" && parsed.message.type !== "snapshot") {
+      await this.updateLifecycle(state => recordActivity(state, now));
+      await this.scheduleAlarm();
     }
 
     switch (parsed.message.type) {
@@ -246,6 +303,25 @@ export class RoomCoordinator {
       // already closed
     }
     if (!attachment) return;
+    await this.handleDisconnect(ws, attachment);
+  }
+
+  /**
+   * One socket is gone (clean close, error, or found dead by the sweep).
+   * The player is offline only if no other tab or device of theirs is still
+   * connected; the room is "empty" only when no player is.
+   */
+  private async handleDisconnect(ws: WebSocket, attachment: PlayerAttachment): Promise<void> {
+    const remaining = this.connectedPlayerIds(ws);
+    const before = new Set(remaining).add(attachment.playerId).size;
+    const now = Date.now();
+    await this.updateLifecycle(state => recordConnections(state, { before, after: remaining.size, now }));
+
+    if (remaining.has(attachment.playerId)) {
+      // Another tab of this player is still here: nothing changed for the room.
+      await this.scheduleAlarm();
+      return;
+    }
 
     this.messageHistory.delete(attachment.playerId);
     await this.db
@@ -268,6 +344,7 @@ export class RoomCoordinator {
       type: "presence",
       presence: await this.computePresence(attachment.roomCode),
     });
+    await this.scheduleAlarm();
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
@@ -280,13 +357,13 @@ export class RoomCoordinator {
    */
   async alarm(): Promise<void> {
     const pending = await this.getPendingStart();
-    if (!pending) return;
+    if (pending && pending.endsAt <= Date.now()) await this.finishCountdown(pending);
+    await this.sweepStaleSockets();
+    await this.checkClosure();
+    await this.scheduleAlarm();
+  }
 
-    if (pending.endsAt > Date.now()) {
-      await this.ctx.storage.setAlarm(pending.endsAt);
-      return;
-    }
-
+  private async finishCountdown(pending: PendingStart): Promise<void> {
     await this.ctx.storage.delete("pendingStart");
 
     const room = await this.db
@@ -329,8 +406,151 @@ export class RoomCoordinator {
     }
 
     const sessionId = (data as { sessionId?: number } | null)?.sessionId ?? null;
+    await this.ctx.storage.put("roomStatus", "active");
     await this.emit({ type: "room:active", roomId: pending.roomId, sessionId });
     await this.emit({ type: "room:status", status: "active" });
+  }
+
+  // -------------------------------------------------------------------------
+  // Presence and automatic closure (rules: worker/roomLifecycle.ts)
+  // -------------------------------------------------------------------------
+
+  /** Distinct players with an open socket that has spoken recently. */
+  private connectedPlayerIds(exclude?: WebSocket): Set<number> {
+    const now = Date.now();
+    const ids = new Set<number>();
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exclude || ws.readyState !== 1) continue;
+      const attachment = ws.deserializeAttachment() as PlayerAttachment | null;
+      if (!attachment) continue;
+      if (isStale(attachment.lastSeenAt ?? now, now)) continue;
+      ids.add(attachment.playerId);
+    }
+    return ids;
+  }
+
+  private async loadLifecycle(): Promise<LifecycleState> {
+    return (await this.ctx.storage.get<LifecycleState>("lifecycle")) ?? initialLifecycle(Date.now());
+  }
+
+  private async updateLifecycle(change: (state: LifecycleState) => LifecycleState): Promise<void> {
+    await this.ctx.storage.put("lifecycle", change(await this.loadLifecycle()));
+  }
+
+  /**
+   * A crashed browser, a phone that lost its network or a tab killed without a
+   * close frame leaves a socket that never speaks again. The sweep ends it and
+   * handles it like any other disconnect.
+   */
+  private async sweepStaleSockets(): Promise<void> {
+    const now = Date.now();
+    for (const ws of this.ctx.getWebSockets()) {
+      const attachment = ws.deserializeAttachment() as PlayerAttachment | null;
+      if (!attachment || ws.readyState !== 1) continue;
+      if (!isStale(attachment.lastSeenAt ?? now, now)) continue;
+      try {
+        ws.close(4000, "heartbeat-timeout");
+      } catch {
+        // already closed
+      }
+      await this.handleDisconnect(ws, attachment);
+    }
+  }
+
+  private async checkClosure(): Promise<void> {
+    const ref = await this.ctx.storage.get<RoomRef>("roomRef");
+    if (!ref) return;
+    const retryAt = (await this.ctx.storage.get<number>("closeRetryAt")) ?? 0;
+    if (retryAt > Date.now()) return;
+
+    const outcome = await runClosureCheck({
+      now: () => Date.now(),
+      timings: lifecycleTimings(this.env),
+      exclusive: task => this.ctx.blockConcurrencyWhile(task),
+      loadState: () => this.loadLifecycle(),
+      // A socket still being authorised counts as present.
+      connectedPlayers: () => this.connectedPlayerIds().size + this.connecting,
+      readRoomStatus: async () => {
+        // Id and code together: a room object only ever acts on its own room.
+        const room = await this.db
+          .from("game_rooms")
+          .select("status")
+          .eq("id", ref.roomId)
+          .eq("code", ref.roomCode)
+          .maybeSingle();
+        if (room.error) return null;
+        if (!room.data) {
+          // The room is gone (or this object outlived it): stop watching it.
+          await this.ctx.storage.delete(["roomRef", "roomStatus", "lifecycle", "closeRetryAt"]);
+          return null;
+        }
+        await this.ctx.storage.put("roomStatus", room.data.status);
+        return room.data.status as string;
+      },
+      closeRoom: (from, reason) => this.closeRoom(ref, from, reason),
+    });
+    if (outcome.closed) {
+      await this.ctx.storage.delete("closeRetryAt");
+    }
+  }
+
+  private async closeRoom(ref: RoomRef, from: string, reason: CloseReason): Promise<boolean> {
+    console.info("[room] closing automatically", ref.roomCode, reason, "from", from);
+    let closed = false;
+    try {
+      closed = await closeRoomRecorded(this.db, ref.roomId, from, reason, null, ref.roomCode);
+    } catch (error) {
+      console.warn("[room] automatic close failed", ref.roomCode, (error as Error)?.message);
+    }
+    if (!closed) {
+      // The room changed meanwhile, or the database cannot record a closure
+      // yet: re-read it on the next check, and do not retry in a tight loop.
+      await this.ctx.storage.put("closeRetryAt", Date.now() + CLOSE_RETRY_MS);
+      return false;
+    }
+    // A countdown cannot outlive its room.
+    await this.ctx.storage.delete("pendingStart");
+    await this.ctx.storage.put("roomStatus", "closed");
+    await recordAuditEvent(this.db, {
+      actorId: null,
+      action: "room.auto_closed",
+      entityType: "room",
+      entityId: String(ref.roomId),
+      metadata: { from, reason },
+    });
+    await this.emit({ type: "room:status", status: "closed", reason });
+    return true;
+  }
+
+  /** One alarm per object: the earliest of the countdown, closure and sweep. */
+  private async scheduleAlarm(): Promise<void> {
+    const now = Date.now();
+    const candidates: number[] = [];
+    const pending = await this.getPendingStart();
+    if (pending) candidates.push(pending.endsAt);
+
+    const connected = this.connectedPlayerIds().size;
+    if (connected > 0) candidates.push(now + SOCKET_STALE_MS);
+
+    const status = await this.ctx.storage.get<string>("roomStatus");
+    if (status && (await this.ctx.storage.get<RoomRef>("roomRef"))) {
+      const decision = decideClosure({
+        state: await this.loadLifecycle(),
+        now,
+        status,
+        connectedPlayers: connected,
+        timings: lifecycleTimings(this.env),
+      });
+      const retryAt = (await this.ctx.storage.get<number>("closeRetryAt")) ?? 0;
+      const at = decision.close ? now : decision.nextCheckAt;
+      if (at !== null) candidates.push(Math.max(at, retryAt));
+    }
+
+    if (!candidates.length) {
+      await this.ctx.storage.deleteAlarm();
+      return;
+    }
+    await this.ctx.storage.setAlarm(Math.max(Math.min(...candidates), now + 1_000));
   }
 
   // -------------------------------------------------------------------------
@@ -480,7 +700,8 @@ export class RoomCoordinator {
 
     await this.db.from("game_rooms").update({ status: "countdown" }).eq("id", room.data.id);
     await this.ctx.storage.put("pendingStart", pending);
-    await this.ctx.storage.setAlarm(endsAt);
+    await this.ctx.storage.put("roomStatus", "countdown");
+    await this.scheduleAlarm();
 
     await this.emit({ type: "countdown", endsAt, seconds, startedBy: options.startedBy });
     await this.emit({ type: "room:status", status: "countdown" });
@@ -503,10 +724,11 @@ export class RoomCoordinator {
   private async cancelCountdown(reason: string): Promise<void> {
     const pending = await this.getPendingStart();
     await this.ctx.storage.delete("pendingStart");
-    await this.ctx.storage.deleteAlarm();
     if (pending) {
       await this.db.from("game_rooms").update({ status: "lobby" }).eq("id", pending.roomId);
+      await this.ctx.storage.put("roomStatus", "lobby");
     }
+    await this.scheduleAlarm();
     await this.emit({ type: "countdown:cancelled", reason });
     if (pending) await this.emit({ type: "room:status", status: "lobby" });
   }
@@ -521,6 +743,32 @@ export class RoomCoordinator {
 
     const parsed = gameUpdateSchema.safeParse(body);
     if (!parsed.success) return json({ error: "Invalid event" }, 400);
+
+    // Every game mutation is a player's (or the host's) activity. A status
+    // change or a reopen re-reads the room; a reopen starts the timers afresh.
+    const now = Date.now();
+    const ref = await this.ctx.storage.get<RoomRef>("roomRef");
+    if (parsed.data.reason === "room:reopen") {
+      await this.ctx.storage.put("lifecycle", resetAfterReopen(now));
+      await this.ctx.storage.delete("closeRetryAt");
+    } else {
+      await this.updateLifecycle(state => recordActivity(state, now));
+    }
+    let reopenedStatus: string | null = null;
+    if (ref && (parsed.data.reason === "room:status" || parsed.data.reason === "room:reopen")) {
+      const room = await this.db
+        .from("game_rooms")
+        .select("status")
+        .eq("id", ref.roomId)
+        .eq("code", ref.roomCode)
+        .maybeSingle();
+      if (!room.error && room.data) {
+        await this.ctx.storage.put("roomStatus", room.data.status);
+        if (parsed.data.reason === "room:reopen") reopenedStatus = room.data.status as string;
+      }
+    }
+    await this.scheduleAlarm();
+    if (reopenedStatus) await this.emit({ type: "room:status", status: reopenedStatus });
 
     // The host removed a player: end their live connection now, so they stop
     // receiving the room's events and drop out of everyone's presence list.

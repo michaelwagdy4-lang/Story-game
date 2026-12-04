@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { RoomReportDialog } from "@/components/rooms/RoomReportDialog";
+import { RoomClosedNotice } from "@/components/rooms/RoomClosedNotice";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import {
@@ -161,6 +162,13 @@ export default function RoomStudio() {
       setConfirm(null);
       toast.error(playerErrorMessage(error));
     },
+  });
+  const reopenRoom = trpc.rooms.reopen.useMutation({
+    onSuccess: result => {
+      if (result.changed) toast.success(tr("أُعيد فتح الغرفة واستُعيدت حالتها السابقة"));
+      void Promise.all([utils.rooms.list.invalidate(), lobby.refetch()]);
+    },
+    onError: error => toast.error(playerErrorMessage(error)),
   });
   const removePlayer = trpc.rooms.removePlayer.useMutation({
     onSuccess: () => {
@@ -363,8 +371,16 @@ export default function RoomStudio() {
                     <h3>{lobby.data.room.name}</h3>
                     <p>{lobby.data.storyTitle}</p>
                   </div>
-                  <Badge>{tr(statusLabels[lobby.data.room.status])}</Badge>
+                  <Badge data-testid="room-status-badge" data-status={lobby.data.room.status}>{tr(statusLabels[lobby.data.room.status])}</Badge>
                 </div>
+                {lobby.data.room.status === "closed" && (
+                  <RoomClosedNotice
+                    variant="admin"
+                    closure={lobby.data.room.closure ?? null}
+                    reopening={reopenRoom.isPending}
+                    onReopen={() => reopenRoom.mutate({ roomId: lobby.data!.room.id })}
+                  />
+                )}
                 <div className="room-share">
                   <div>
                     <span className="studio-kicker">{tr("ادعُ اللاعبين")}</span>

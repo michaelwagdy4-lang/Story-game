@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { TRPCError } from "@trpc/server";
 import { appCodeOf, appRouter } from "./router";
 import { verifyRoomPassword } from "./roomSecurity";
+import { closeRoomRecorded } from "./repo";
 import { FakeSupabase, type Tables } from "./testing/fake-supabase";
 
 const GUEST_TOKEN = "guest-session-token-1234567890";
@@ -806,6 +807,92 @@ describe("room controls: pause, end, remove players, results report", () => {
     expect(fake.tables.room_players.find(row => row.id === 5)?.status).toBe("playing");
 
     await expect(as(fake, SUPER_ID, "super_admin").rooms.updateStatus({ roomId: 9, status: "paused" })).resolves.toMatchObject({ changed: true });
+  });
+
+  it("records a manual close with the previous status, and only an admin can reopen it", async () => {
+    const fake = new FakeSupabase(controlFixtures("lobby"));
+    Object.assign(fake.tables.game_rooms[0], { closed_from_status: null, closed_at: null, closed_reason: null });
+    const host = as(fake, HOST_ID, "game_host");
+    await expect(host.rooms.updateStatus({ roomId: 9, status: "closed" })).resolves.toMatchObject({ changed: true });
+    expect(fake.tables.game_rooms[0]).toMatchObject({
+      status: "closed",
+      closed_reason: "manual",
+      closed_by: HOST_ID,
+      closed_from_status: "lobby",
+    });
+
+    // Players and other hosts cannot reopen, whatever the interface shows.
+    await expect(callerFor(fake).rooms.reopen({ roomId: 9 })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(as(fake, "22222222-2222-4222-8222-222222222222", "player").rooms.reopen({ roomId: 9 })).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(as(fake, OTHER_HOST_ID, "game_host").rooms.reopen({ roomId: 9 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(fake.tables.game_rooms[0].status).toBe("closed");
+
+    await expect(host.rooms.reopen({ roomId: 9 })).resolves.toMatchObject({ changed: true, status: "lobby" });
+    expect(fake.tables.game_rooms[0]).toMatchObject({ status: "lobby", reopened_by: HOST_ID });
+    expect(fake.tables.game_rooms[0].reopened_at).toBeTruthy();
+    expect(fake.tables.audit_events.map(event => event.action)).toEqual(["room.status.closed", "room.reopened"]);
+    expect(fake.tables.audit_events[1]).toMatchObject({ actor_id: HOST_ID, metadata: { to: "lobby", closedReason: "manual" } });
+
+    // Idempotent: reopening an open room changes nothing.
+    await expect(host.rooms.reopen({ roomId: 9 })).resolves.toMatchObject({ changed: false, status: "lobby" });
+    expect(fake.tables.audit_events).toHaveLength(2);
+  });
+
+  it("reopens an automatically closed game exactly where it was, keeping players, scores and the session", async () => {
+    const fake = new FakeSupabase(controlFixtures("closed"));
+    Object.assign(fake.tables.game_rooms[0], {
+      closed_from_status: "active",
+      closed_reason: "inactivity",
+      closed_at: "2026-11-30T10:00:00.000Z",
+      closed_by: null,
+    });
+    const before = JSON.stringify({
+      players: fake.tables.room_players,
+      ledger: fake.tables.score_ledger,
+      sessions: fake.tables.game_sessions,
+      teams: fake.tables.room_teams,
+    });
+
+    // While closed, players see why and cannot play.
+    const lobby = await callerFor(fake).rooms.getLobby({ code: "ABC123" });
+    expect(lobby.room.closure).toEqual({ reason: "inactivity", closedAt: "2026-11-30T10:00:00.000Z", reopenable: true });
+    expect(JSON.stringify(lobby)).not.toContain("closed_by");
+    fake.rpcHandlers.sq_place_card = () => ({ alreadyProcessed: false, correct: true, score: 1, completed: false });
+    await expect(
+      callerFor(fake).game.placeCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringMatching(/GAME_ROOM_CLOSED/) });
+
+    await expect(as(fake, SUPER_ID, "super_admin").rooms.reopen({ roomId: 9 })).resolves.toMatchObject({ changed: true, status: "active" });
+    expect(fake.tables.game_rooms[0].status).toBe("active");
+    expect(
+      JSON.stringify({
+        players: fake.tables.room_players,
+        ledger: fake.tables.score_ledger,
+        sessions: fake.tables.game_sessions,
+        teams: fake.tables.room_teams,
+      })
+    ).toBe(before);
+  });
+
+  it("an automatic close only touches the room object's own room (id and code must both match)", async () => {
+    const fake = new FakeSupabase(controlFixtures("active"));
+    Object.assign(fake.tables.game_rooms[0], { closed_from_status: null });
+    await expect(closeRoomRecorded(fake as never, 9, "active", "all_players_left", null, "OTHER1")).resolves.toBe(false);
+    expect(fake.tables.game_rooms[0].status).toBe("active");
+    await expect(closeRoomRecorded(fake as never, 9, "active", "all_players_left", null, "ABC123")).resolves.toBe(true);
+    expect(fake.tables.game_rooms[0]).toMatchObject({ status: "closed", closed_reason: "all_players_left", closed_by: null });
+    // Idempotent: a second closer finds it closed and changes nothing.
+    await expect(closeRoomRecorded(fake as never, 9, "active", "inactivity", null, "ABC123")).resolves.toBe(false);
+    expect(fake.tables.game_rooms[0].closed_reason).toBe("all_players_left");
+  });
+
+  it("does not reopen a room closed before closures were recorded", async () => {
+    const fake = new FakeSupabase(controlFixtures("closed"));
+    Object.assign(fake.tables.game_rooms[0], { closed_from_status: null, closed_at: null });
+    await expect(as(fake, HOST_ID, "game_host").rooms.reopen({ roomId: 9 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fake.tables.game_rooms[0].status).toBe("closed");
   });
 
   it("blocks every gameplay action while the host has paused the game", async () => {
