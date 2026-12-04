@@ -59,6 +59,9 @@ import {
   getProfileRole,
   updateProfileRole,
   canHostTransition,
+  closeRoomRecorded,
+  reopenRoomRecorded,
+  roomClosureDto,
   transitionRoom,
   completeSession,
   removeRoomPlayer,
@@ -431,6 +434,9 @@ async function assertPlayerRoomActive(db: Db, playerId: number) {
   const room = await getRoomById(db, Number(player.room_id));
   if (room?.status === "paused") {
     throw new TRPCError({ code: "BAD_REQUEST", message: "GAME_PAUSED: The host paused the game" });
+  }
+  if (room?.status === "closed") {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "GAME_ROOM_CLOSED: The room is closed" });
   }
   if (room && room.status !== "active") {
     throw new TRPCError({ code: "BAD_REQUEST", message: "GAME_NOT_ACTIVE: The game is not active" });
@@ -1387,7 +1393,11 @@ export const appRouter = router({
               message: `A host cannot move a room from ${room.status} to ${input.status}`,
             });
           }
-          if (!(await transitionRoom(ctx.db, input.roomId, room.status, input.status))) {
+          const moved =
+            input.status === "closed"
+              ? await closeRoomRecorded(ctx.db, input.roomId, room.status, "manual", ctx.user.id)
+              : await transitionRoom(ctx.db, input.roomId, room.status, input.status);
+          if (!moved) {
             throw new TRPCError({ code: "CONFLICT", message: "The room changed meanwhile. Reload and try again." });
           }
           if (input.status === "completed") await completeSession(ctx.db, input.roomId);
@@ -1400,6 +1410,54 @@ export const appRouter = router({
           });
           await notifyRoom(ctx.env, room.code, { type: "game:update", reason: "room:status" });
           return { success: true, status: input.status, changed: true } as const;
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    /**
+     * Reopens a closed room in the status it was closed from. Only the room's
+     * host or a super admin: the same rule as every other room control, checked
+     * here, not by hiding the button. Players never reopen a room, and a
+     * reconnect never does either.
+     */
+    reopen: hostProcedure
+      .input(z.object({ roomId: z.number().int().positive() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const room = await getRoomById(ctx.db, input.roomId);
+          if (!room) throw new TRPCError({ code: "NOT_FOUND", message: "Room not found" });
+          if (!canManageRoom(ctx.user, room.host_id)) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "You do not own this room" });
+          }
+          // Idempotent: a room that is already open again is a success.
+          if (room.status !== "closed") return { success: true, status: room.status, changed: false } as const;
+          const result = await reopenRoomRecorded(ctx.db, room, ctx.user.id);
+          if (!result.reopened) {
+            if (result.code === "CONFLICT") {
+              const latest = await getRoomById(ctx.db, input.roomId);
+              if (latest && latest.status !== "closed") {
+                return { success: true, status: latest.status, changed: false } as const;
+              }
+              throw new TRPCError({ code: "CONFLICT", message: "The room changed meanwhile. Reload and try again." });
+            }
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                result.code === "UNSUPPORTED"
+                  ? "ROOM_REOPEN_UNAVAILABLE: Reopening needs the room-closure database update"
+                  : "ROOM_NOT_REOPENABLE: This room was closed before reopening was recorded",
+            });
+          }
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "room.reopened",
+            entityType: "room",
+            entityId: String(room.id),
+            metadata: { to: result.status, closedReason: result.from.reason, closedAt: result.from.closedAt },
+          });
+          await notifyRoom(ctx.env, room.code, { type: "game:update", reason: "room:reopen" });
+          return { success: true, status: result.status, changed: true } as const;
         } catch (error) {
           return fail(error);
         }
@@ -1936,6 +1994,7 @@ export const appRouter = router({
             wrongPenalty: room.wrong_penalty,
             completionBonus: room.completion_bonus,
             playMode: normalizePlayMode(room.play_mode),
+            closure: roomClosureDto(room),
           },
           story: story.story,
           stages: story.stages,

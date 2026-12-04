@@ -360,6 +360,10 @@ async function main() {
       "SUPABASE_ANON_KEY:local-anon-key",
       "--var",
       "ENVIRONMENT:test",
+      // Automatic closure: a 3 s reconnect grace instead of 90 s, so the
+      // check below runs in seconds. Only honoured when ENVIRONMENT is "test".
+      "--var",
+      "ROOM_EMPTY_GRACE_MS:3000",
     ],
     { cwd: ROOT, env: { ...process.env, BROWSER: "none" }, stdio: ["ignore", "pipe", "pipe"] }
   );
@@ -964,6 +968,57 @@ async function main() {
     const ping = await host.waitFor(ofType("pong"), 8_000, "pong");
     check(typeof ping.serverTime === "number", "ping/pong carries a server timestamp for clock offset");
     check(typeof hostHello.seq === "number" && hostHello.seq > 0, "events carry monotonic sequence numbers");
+
+    // ---- A player leaving never closes a room someone is still in ------------
+    const passerBy = await new Client("guest-3", workerPort, playerB, GUEST_SESSION).connect();
+    await passerBy.waitFor(ofType("hello"), 8_000, "hello for the passer-by");
+    passerBy.close();
+    await sleep(4_500); // longer than the 3 s test grace
+    host.send({ v: 2, type: "ping", at: Date.now() });
+    check(
+      (await supabase.query("select status from public.game_rooms where code = $1", [ROOM_CODE])).rows[0].status === "active",
+      "the room stays open past the grace period while one player is still connected"
+    );
+
+    // ---- Automatic closure when everyone has left ---------------------------
+    const progressQuery = `select (select count(*) from public.card_claims)::int as claims,
+                                  (select count(*) from public.score_ledger)::int as ledger,
+                                  (select count(*) from public.room_players where status <> 'removed')::int as players,
+                                  (select count(*) from public.team_puzzle_discoveries)::int as pieces`;
+    const progressBefore = (await supabase.query(progressQuery)).rows[0];
+    const roomState = async () =>
+      (
+        await supabase.query(
+          "select status, closed_reason, closed_from_status, closed_at from public.game_rooms where code = $1",
+          [ROOM_CODE]
+        )
+      ).rows[0];
+    host.close();
+    await sleep(1_000);
+    check((await roomState()).status === "active", "the room stays open right after the last player leaves (reconnect grace)");
+    let closedRoom = await roomState();
+    for (let waited = 0; closedRoom.status !== "closed" && waited < 15_000; waited += 500) {
+      await sleep(500);
+      closedRoom = await roomState();
+    }
+    check(closedRoom.status === "closed", "the room closes by itself once every player has left", closedRoom.status);
+    check(
+      closedRoom.closed_reason === "all_players_left" && closedRoom.closed_from_status === "active" && Boolean(closedRoom.closed_at),
+      "the closure records its reason and the status to restore",
+      JSON.stringify(closedRoom)
+    );
+    const progressAfter = (await supabase.query(progressQuery)).rows[0];
+    check(
+      JSON.stringify(progressAfter) === JSON.stringify(progressBefore),
+      "closing keeps every claim, score, player and discovered piece",
+      `${JSON.stringify(progressBefore)} -> ${JSON.stringify(progressAfter)}`
+    );
+    const returning = await new Client("host-back", workerPort, playerA, HOST_SESSION).connect();
+    const backHello = await returning.waitFor(ofType("hello"), 8_000, "hello after closure");
+    check(backHello.room.status === "closed", "a returning player sees the room closed", backHello.room.status);
+    await sleep(1_500);
+    check((await roomState()).status === "closed", "reconnecting never reopens a closed room");
+    returning.close();
   } catch (error) {
     log("--- worker output (tail) ---");
     log(output.join("").split("\n").slice(-40).join("\n"));

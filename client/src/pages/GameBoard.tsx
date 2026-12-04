@@ -33,6 +33,7 @@ import { teamSwatch } from "@/lib/teamColors";
 import { ElioraLogo } from "@/components/brand/ElioraLogo";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { PlayerAvatar } from "@/components/game/PlayerAvatar";
+import { RoomClosedNotice } from "@/components/rooms/RoomClosedNotice";
 import { PuzzleBoard } from "@/components/game/PuzzleBoard";
 import { DeckStack, HeldCard, PlacedPile, PlayerCardFace, SoundControl } from "@/components/game/CardDeck";
 import { sound } from "@/lib/sound";
@@ -278,6 +279,19 @@ export default function GameBoard() {
     stageRoom && !progress
       ? data.stages.find(item => (data.narrative?.completedStageIds ?? []).includes(item.id))
       : undefined;
+  // Closed (by the host, or by itself when everyone left or nobody played for
+  // 15 minutes): nothing is lost, and a reopen brings this screen back to the
+  // game through the room's realtime status event.
+  if (data.room.status === "closed")
+    return (
+      <div className="game-shell eliora-night">
+        <main className="results-shell">
+          <RoomClosedNotice variant="player" closure={data.room.closure ?? null}>
+            <Link href={`/join/${code}`} className="join-back"><ArrowRight size={15} /> {tr("العودة إلى الغرفة")}</Link>
+          </RoomClosedNotice>
+        </main>
+      </div>
+    );
   if (data.room.status === "completed")
     return (
       <div className="game-shell eliora-night">

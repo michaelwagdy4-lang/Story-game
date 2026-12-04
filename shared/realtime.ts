@@ -60,6 +60,7 @@ export const gameUpdateSchema = z.object({
     "room:start",
     "room:activate",
     "room:status",
+    "room:reopen",
     "player:join",
     "player:remove",
     "player:team",
@@ -128,6 +129,8 @@ export type ServerEvent =
       serverTime: number;
       type: "room:status";
       status: string;
+      /** Set when the room closed by itself: "all_players_left" | "inactivity". */
+      reason?: string;
     }
   | {
       v: typeof PROTOCOL_VERSION;
