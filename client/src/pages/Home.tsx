@@ -37,6 +37,7 @@ import { tr } from "@/lib/uiText";
 import { ElioraLogo, ElioraMark } from "@/components/brand/ElioraLogo";
 import { JoinCodeForm } from "@/components/JoinCodeForm";
 import { LanguageToggle } from "@/components/LanguageToggle";
+import { AdminDashboard } from "@/components/dashboard/AdminDashboard";
 
 const roleInfo: Record<
   string,
@@ -269,8 +270,10 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
     );
   }
 
+  const isStaff = bootstrap.data.permissions.canManageContent || bootstrap.data.permissions.canManageRooms;
+
   return (
-    <div className="workspace-shell">
+    <div className={`workspace-shell${isStaff ? " workspace-shell--gaming" : ""}`}>
       <aside
         className={`workspace-sidebar ${sidebarOpen ? "workspace-sidebar--open" : ""}`}
       >
@@ -421,6 +424,14 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
           </div>
         </header>
 
+        {isStaff ? (
+          <AdminDashboard
+            canManageContent={bootstrap.data.permissions.canManageContent}
+            canManageRooms={bootstrap.data.permissions.canManageRooms}
+            userName={user?.name || ""}
+          />
+        ) : (
+          <>
         <section className="workspace-intro">
           <div>
             <span className="eyebrow eyebrow--dark">
@@ -586,6 +597,8 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
           </div>
         </section>
 
+          </>
+        )}
         {!bootstrap.data.permissions.canManageContent && !bootstrap.data.permissions.canManageRooms && (
           <section className="workspace-panel workspace-join">
             <div>

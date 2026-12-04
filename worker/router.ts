@@ -78,6 +78,7 @@ import { buildAchievements } from "./achievements";
 import { buildGridPuzzlePieces, validateStoryForPublishing } from "./validation";
 import { ROLE_CAPABILITIES, can, hasRole } from "./auth";
 import type { Env } from "./env";
+import { loadDashboard } from "./dashboard";
 import { notifyRoom, startRoomCountdown } from "./notify";
 import { AVATAR_KEY_MAX_LENGTH, isValidAvatarKey } from "../shared/avatar";
 import { publicCard, publicStage, publicStory } from "./dto";
@@ -510,6 +511,24 @@ export const appRouter = router({
           stats,
           roles: ROLE_DIRECTORY,
         };
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+    /**
+     * The admin dashboard. Content admins and hosts only; rooms, players and
+     * scores are limited to the viewer's own rooms unless they may manage
+     * every room, and the user count needs the user-management capability.
+     */
+    dashboard: protectedProcedure.query(async ({ ctx }) => {
+      try {
+        if (!can(ctx.user, "manageContent") && !can(ctx.user, "hostRooms")) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "You do not have required permission" });
+        }
+        return await loadDashboard(ctx.db, {
+          hostId: can(ctx.user, "manageAllRooms") ? undefined : ctx.user.id,
+          includeUsers: can(ctx.user, "manageUsers"),
+        });
       } catch (error) {
         return fail(error);
       }
