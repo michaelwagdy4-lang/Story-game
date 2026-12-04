@@ -22,3 +22,19 @@
 ## Status definitions
 
 `NOT STARTED` means no implementation has begun. `IN PROGRESS` means active work exists but is not stable. `IMPLEMENTED` means source behavior is present. `TESTED` means relevant automated checks passed. `VERIFIED` means the behavior and delivery evidence are complete for the area.
+
+
+## GitHub integration and staged publication (2026-12-01)
+
+| Area | Status | Evidence |
+|---|---|---|
+| Manus/GitHub tree audit | VERIFIED | `docs/MANUS_INTEGRATION.md`; 149 common files, 55 GitHub-only files, 2 local-only superseded migrations; no blind overwrite |
+| GitHub staged migration branch | IMPLEMENTED | `integration/manus-staged-migration` created from fresh `main` at `09f9bcaa7e8d60ff996398c609c434a59649686e` |
+| Worker/Supabase/Durable Object migration candidate | TESTED | `pnpm check`, `pnpm db:verify` (47/47), `pnpm worker:dry-run`, and `pnpm realtime:verify` passed |
+| Realtime two-client local acceptance | TESTED | Workerd/Durable Object harness passed; live authenticated preview multiplayer remains NOT VERIFIED |
+| Cloudflare Pages proxy layer | TESTED | `pnpm cf:verify` passed 19/19 locally; no Pages/Worker deployment performed |
+| Cloudflare account access | IMPLEMENTED | Read-only connector account inventory succeeded for account `671eaa38da26e52364be52b41f1bb179`; deployment target/secrets still require explicit configuration |
+| GitHub PR publication | IN PROGRESS | Branch and integration record prepared; checks and authenticated push/PR creation remain |
+| Cloudflare/Supabase publication | NOT VERIFIED | No production runtime/database cutover; preview credentials, auth acceptance, and deployment approval remain required |
+
+The active published Manus site and its database remain authoritative during review. See `docs/MANUS_INTEGRATION.md` for the full boundary and status definitions.
