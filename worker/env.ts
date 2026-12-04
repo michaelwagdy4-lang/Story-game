@@ -28,6 +28,12 @@ export type Env = {
   /** Public origin of this deployment. */
   APP_ORIGIN?: string;
   ENVIRONMENT?: string;
+  /**
+   * Test-only overrides for the automatic-closure timers (milliseconds).
+   * Ignored unless ENVIRONMENT is "test" (see lifecycleTimings).
+   */
+  ROOM_EMPTY_GRACE_MS?: string;
+  ROOM_INACTIVITY_CLOSE_MS?: string;
 };
 
 export type PublicConfig = {

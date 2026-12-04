@@ -1378,6 +1378,59 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     "drawing is available again after the host resumes"
   );
 
+  // ---- Automatic closure and admin reopening ------------------------------
+  // The Durable Object's closure itself is exercised in realtime:verify (real
+  // workerd, real timers). Here the database is put in exactly the state that
+  // closure writes, to check what players and the admin see, and that the
+  // admin's reopen brings everyone back to the game in realtime.
+  log("room lifecycle: a closed room and the admin's reopen");
+  const progressQuery = `select (select count(*) from public.card_claims)::int as claims,
+                                (select count(*) from public.score_ledger)::int as ledger,
+                                (select count(*) from public.team_puzzle_discoveries)::int as pieces`;
+  const progressBeforeClose = (await sql(progressQuery))[0];
+  await sql(
+    `update public.game_rooms
+        set status = 'closed', closed_reason = 'inactivity', closed_from_status = 'active',
+            closed_at = now(), closed_by = null
+      where code = $1 and status = 'active'`,
+    [code]
+  );
+  await guestOne.reload({ waitUntil: "domcontentloaded" });
+  const playerNotice = guestOne.getByTestId("room-closed-notice");
+  await playerNotice.waitFor({ timeout: 20000 });
+  check(
+    (await playerNotice.getAttribute("data-reason")) === "inactivity" &&
+      /١٥ دقيقة/.test(await playerNotice.innerText()),
+    "a player sees that the room closed automatically after 15 minutes without activity"
+  );
+  check((await guestOne.getByTestId("room-reopen").count()) === 0, "players are not offered a reopen action");
+  await shot(guestOne, "23b-room-closed-player.png");
+  const adminNotice = host.getByTestId("room-closed-notice");
+  await adminNotice.waitFor({ timeout: 20000 });
+  check(
+    (await host.getByTestId("room-status-badge").getAttribute("data-status")) === "closed",
+    "the admin console shows the room as closed"
+  );
+  await shot(host, "23b-room-closed-admin.png");
+  await host.getByTestId("room-reopen").click();
+  await guestOne.getByTestId("room-closed-notice").waitFor({ state: "detached", timeout: 20000 });
+  await dismissStoryMoments(guestOne);
+  await guestOne.getByRole("button", { name: /سحب كارت/ }).waitFor({ timeout: 20000 });
+  const reopenedRoom = await sql("select status, reopened_by, reopened_at from public.game_rooms where code = $1", [code]);
+  check(
+    reopenedRoom[0]?.status === "active" && Boolean(reopenedRoom[0]?.reopened_by) && Boolean(reopenedRoom[0]?.reopened_at),
+    "the admin's reopen restores the active game and records who reopened it and when",
+    JSON.stringify(reopenedRoom[0])
+  );
+  check(
+    JSON.stringify((await sql(progressQuery))[0]) === JSON.stringify(progressBeforeClose),
+    "closing and reopening keep every claim, score and discovered piece"
+  );
+  check(
+    await guestOne.getByRole("button", { name: /سحب كارت/ }).isEnabled(),
+    "the reopened game is playable again for players, live"
+  );
+
   const hostTeam = (await readBoard(hostLobby)).team;
   check(Boolean(hostTeam), "the board shows the host's team", String(hostTeam));
 

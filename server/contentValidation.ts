@@ -51,7 +51,8 @@ export function validateStoryForPublishing(
     if (!config) {
       issues.push({ code: "NO_PUZZLE_CONFIG", scope: "puzzle", stageId: stage.id, message: `لم يتم إعداد Puzzle للمرحلة «${stage.title}».` });
     } else {
-      const validDimensions = config.rows > 0 && config.columns > 0 && config.totalPieces === config.rows * config.columns;
+      // A synced grid may end with a shorter last row (stage_puzzle_configs_total_fits_grid).
+      const validDimensions = config.rows > 0 && config.columns > 0 && config.totalPieces > 0 && config.totalPieces <= config.rows * config.columns;
       if (!validDimensions) {
         issues.push({ code: "INVALID_PUZZLE_CONFIG", scope: "puzzle", stageId: stage.id, message: `إعداد Puzzle للمرحلة «${stage.title}» غير صالح.` });
       }

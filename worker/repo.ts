@@ -20,6 +20,7 @@ import {
   type StoryRow,
 } from "./dto";
 import { DbError, toDbError, unwrap } from "./supabase";
+import { reopenTarget, type ClosedReason } from "./roomLifecycle";
 import type { Role } from "./auth";
 import { RoomCodeCollisionError } from "./roomSecurity";
 
@@ -46,6 +47,13 @@ export type RoomRow = {
   allow_team_switch?: boolean | null;
   /** Added by 20261209120000: 'teams' (default) or 'stages'. */
   play_mode?: string | null;
+  /** Added by 20261211120000 (automatic closure); absent until applied. */
+  closed_at?: string | null;
+  closed_reason?: string | null;
+  closed_by?: string | null;
+  closed_from_status?: string | null;
+  reopened_at?: string | null;
+  reopened_by?: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -151,9 +159,23 @@ export function roomDto(row: RoomRow, storyTitle?: string | null) {
     teamAssignmentMode: normalizeTeamMode(row.team_assignment_mode),
     allowTeamSwitch: row.allow_team_switch ?? true,
     playMode: normalizePlayMode(row.play_mode),
+    closure: roomClosureDto(row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(storyTitle ? { storyTitle } : {}),
+  };
+}
+
+/**
+ * Why a closed room is closed, for the UI. Never includes who closed it:
+ * players see the reason and time only.
+ */
+export function roomClosureDto(row: Pick<RoomRow, "status" | "closed_at" | "closed_reason" | "closed_from_status">) {
+  if (row.status !== "closed") return null;
+  return {
+    reason: (row.closed_reason ?? null) as "all_players_left" | "inactivity" | "manual" | null,
+    closedAt: row.closed_at ?? null,
+    reopenable: reopenTarget(row.closed_from_status) !== null,
   };
 }
 
@@ -1064,6 +1086,91 @@ export async function transitionRoom(db: Db, roomId: number, from: string, to: s
     db.from("game_rooms").update({ status: to }).eq("id", roomId).eq("status", from).select("id")
   );
   return rows.length > 0;
+}
+
+function isMissingClosureColumn(error: unknown) {
+  const { code, message } = (error ?? {}) as { code?: string; message?: string };
+  return (
+    code === "PGRST204" ||
+    code === "42703" ||
+    /(closed_at|closed_reason|closed_by|closed_from_status|reopened_at|reopened_by).*(column|schema cache)|column.*closed_/i.test(
+      message ?? ""
+    )
+  );
+}
+
+/**
+ * Closes a room, keeping everything, and records why and from which status.
+ * Compare-and-set on `from`: returns false when the room changed meanwhile (or
+ * was already closed), so a second closer is a no-op.
+ *
+ * Without migration 20261211120000 a manual close still works (status only,
+ * as before) and an automatic one does nothing: a room that could not be
+ * reopened must not be closed by the system.
+ */
+export async function closeRoomRecorded(
+  db: Db,
+  roomId: number,
+  from: string,
+  reason: ClosedReason,
+  actorId: string | null,
+  /** When given, the row must also carry this code (the room object's own room). */
+  expectedCode?: string
+): Promise<boolean> {
+  if (from === "closed") return false;
+  let query = db
+    .from("game_rooms")
+    .update({
+      status: "closed",
+      closed_at: new Date().toISOString(),
+      closed_reason: reason,
+      closed_by: actorId,
+      closed_from_status: from,
+    })
+    .eq("id", roomId)
+    .eq("status", from);
+  if (expectedCode) query = query.eq("code", expectedCode);
+  const { data, error } = await query.select("id");
+  if (!error) return ((data as unknown[] | null) ?? []).length > 0;
+  if (isMissingClosureColumn(error)) {
+    if (reason !== "manual") return false;
+    return transitionRoom(db, roomId, from, "closed");
+  }
+  throw toDbError(error);
+}
+
+export type ReopenResult =
+  | { reopened: true; status: string; from: { reason: string | null; closedAt: string | null } }
+  | { reopened: false; code: "NOT_CLOSED" | "NOT_REOPENABLE" | "CONFLICT" | "UNSUPPORTED" };
+
+/**
+ * Puts a closed room back in the status it was closed from and records who
+ * reopened it. Compare-and-set on status and closed_at, so two admins pressing
+ * "reopen" at once reopen it once. Nothing else changes: players, teams,
+ * scores, claims, pieces and the session are exactly as they were.
+ */
+export async function reopenRoomRecorded(db: Db, room: RoomRow, actorId: string): Promise<ReopenResult> {
+  if (room.status !== "closed") return { reopened: false, code: "NOT_CLOSED" };
+  if (room.closed_from_status === undefined) return { reopened: false, code: "UNSUPPORTED" };
+  const target = reopenTarget(room.closed_from_status);
+  if (!target) return { reopened: false, code: "NOT_REOPENABLE" };
+  let query = db
+    .from("game_rooms")
+    .update({ status: target, reopened_at: new Date().toISOString(), reopened_by: actorId })
+    .eq("id", room.id)
+    .eq("status", "closed");
+  if (room.closed_at) query = query.eq("closed_at", room.closed_at);
+  const { data, error } = await query.select("id");
+  if (error) {
+    if (isMissingClosureColumn(error)) return { reopened: false, code: "UNSUPPORTED" };
+    throw toDbError(error);
+  }
+  if (!((data as unknown[] | null) ?? []).length) return { reopened: false, code: "CONFLICT" };
+  return {
+    reopened: true,
+    status: target,
+    from: { reason: room.closed_reason ?? null, closedAt: room.closed_at ?? null },
+  };
 }
 
 export async function completeSession(db: Db, roomId: number) {

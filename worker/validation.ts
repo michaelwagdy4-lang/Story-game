@@ -56,6 +56,24 @@ export type ValidatableConfig = {
   totalPieces: number;
 };
 
+// Mirrors the database check stage_puzzle_configs_total_fits_grid
+// (20261208120000_shared_story_deck): sq_sync_stage_puzzle sizes a stage's
+// picture to its card count, so a grid may end with a shorter last row
+// (7 cards → 3 × 3 grid holding 7 pieces). Requiring a full grid here made
+// every synced stage fail the publish check.
+export function isValidPuzzleGeometry(config: Pick<ValidatableConfig, "rows" | "columns" | "totalPieces">): boolean {
+  const { rows, columns, totalPieces } = config;
+  return (
+    Number.isInteger(rows) &&
+    Number.isInteger(columns) &&
+    Number.isInteger(totalPieces) &&
+    rows > 0 &&
+    columns > 0 &&
+    totalPieces > 0 &&
+    totalPieces <= rows * columns
+  );
+}
+
 export function validateStoryForPublishing(
   workspace: { stages: readonly ValidatableStage[]; cards: readonly ValidatableCard[] },
   configs: readonly ValidatableConfig[],
@@ -162,9 +180,7 @@ export function validateStoryForPublishing(
         message: `لم يتم إعداد Puzzle للمرحلة «${stage.title}».`,
       });
     } else {
-      const validDimensions =
-        config.rows > 0 && config.columns > 0 && config.totalPieces === config.rows * config.columns;
-      if (!validDimensions) {
+      if (!isValidPuzzleGeometry(config)) {
         issues.push({
           code: "INVALID_PUZZLE_CONFIG",
           scope: "puzzle",
