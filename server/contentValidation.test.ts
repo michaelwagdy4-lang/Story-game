@@ -28,6 +28,16 @@ const workspace = (overrides: Partial<StoryWorkspace> = {}): StoryWorkspace => (
 });
 
 describe("story publishing validation", () => {
+  it("accepts a synced grid whose last row is shorter than the others", () => {
+    const result = validateStoryForPublishing(workspace(), [{ stageId: 10, rows: 1, columns: 2, totalPieces: 1 }], "published");
+    expect(result.issues.filter(issue => issue.code === "INVALID_PUZZLE_CONFIG")).toEqual([]);
+  });
+
+  it("rejects a grid with more pieces than cells", () => {
+    const result = validateStoryForPublishing(workspace(), [{ stageId: 10, rows: 1, columns: 1, totalPieces: 2 }], "published");
+    expect(result.issues.map(issue => issue.code)).toContain("INVALID_PUZZLE_CONFIG");
+  });
+
   it("accepts a playable stage with a valid puzzle configuration", () => {
     const result = validateStoryForPublishing(
       workspace(),
