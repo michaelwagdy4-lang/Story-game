@@ -1009,6 +1009,47 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     await page.locator(".game-main-card").waitFor({ timeout: 30000 });
   }
   log(`all three players are on the board (room ${code})`);
+  if (has("pause-only")) {
+    await dismissStoryMoments(hostLobby).catch(() => {});
+    await dismissStoryMoments(guestOne).catch(() => {});
+    const checkHostLanguage = async (lang, dir, label) => {
+      await waitFor(async () => (await host.locator("html").getAttribute("lang")) === lang && (await host.locator("html").getAttribute("dir")) === dir, { label, timeout: 10000 });
+      check((await host.locator("body").innerText()).includes(lang === "ar" ? "إيقاف مؤقت" : "Pause"), `${label}: host text`);
+      check((await host.locator("html").getAttribute("dir")) === dir, `${label}: host direction ${dir}`);
+    };
+    const pauseCycle = async (lang, sequence) => {
+      const pause = host.getByRole("button", { name: lang === "ar" ? /إيقاف مؤقت/ : /Pause/ });
+      await pause.waitFor({ state: "visible", timeout: 10000 });
+      const box = await pause.boundingBox();
+      const viewport = host.viewportSize();
+      check(Boolean(box && box.width > 0 && box.height > 0), `${sequence}: pause visible`);
+      check(Boolean(box && viewport && box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height), `${sequence}: pause positioned`);
+      check(await pause.isEnabled(), `${sequence}: pause enabled`);
+      await shot(hostLobby, `${sequence}-game-tab-before.png`);
+      await shot(host, `${sequence}-host-tab-before.png`);
+      await pause.click();
+      await host.getByRole("button", { name: lang === "ar" ? /استئناف/ : /Resume/ }).waitFor({ state: "visible", timeout: 15000 });
+      await guestOne.locator(".game-paused-banner").waitFor({ timeout: 15000 });
+      check((await sql("select status from public.game_rooms where code = $1", [code]))[0]?.status === "paused", `${sequence}: paused state stored`);
+      await shot(hostLobby, `${sequence}-game-tab-paused.png`);
+      await shot(host, `${sequence}-host-tab-paused.png`);
+      await host.getByRole("button", { name: lang === "ar" ? /استئناف/ : /Resume/ }).click();
+      await guestOne.locator(".game-paused-banner").waitFor({ state: "detached", timeout: 15000 });
+      check((await sql("select status from public.game_rooms where code = $1", [code]))[0]?.status === "active", `${sequence}: resumed state stored`);
+    };
+    await hostLobby.getByTestId("language-toggle").click();
+    await checkHostLanguage("en", "ltr", "game tab English repaints host");
+    await hostLobby.getByTestId("language-toggle").click();
+    await checkHostLanguage("ar", "rtl", "game tab Arabic repaints host");
+    await pauseCycle("ar", "pause-ar-after-en-ar");
+    await hostLobby.getByTestId("language-toggle").click();
+    await checkHostLanguage("en", "ltr", "opposite sequence English repaints host");
+    await pauseCycle("en", "pause-en-after-ar-en");
+    await hostLobby.getByTestId("language-toggle").click();
+    await checkHostLanguage("ar", "rtl", "Arabic restored after opposite sequence");
+    log("pause-only: completed both language sequences and pause/resume cycles");
+    return { code, players: players.length };
+  }
   const mission = hostLobby.getByTestId("story-moment-mission");
   await mission.waitFor({ timeout: 15000 });
   check((await mission.textContent())?.includes(MISSION_BRIEF), "the story mission briefing opens when the game starts");
@@ -1252,27 +1293,84 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await hostLobby.getByLabel("تشغيل أصوات اللعبة").check();
   await hostLobby.keyboard.press("Escape");
 
-  // ---- Host pauses and resumes the game ------------------------------------
-  log("room controls: host pauses the session");
-  await host.getByRole("button", { name: /إيقاف مؤقت/ }).click();
-  await guestOne.locator(".game-paused-banner").waitFor({ timeout: 20000 });
-  check(
-    await guestOne.getByRole("button", { name: /سحب كارت/ }).isDisabled(),
-    "players cannot draw while the host has paused the game"
-  );
-  const pausedRoom = await sql("select status from public.game_rooms where code = $1", [code]);
-  check(pausedRoom[0]?.status === "paused", "the paused status is stored", pausedRoom[0]?.status);
-  await shot(guestOne, "23-paused-board.png");
-  await shot(host, "23-host-controls-paused.png");
-  await host.getByRole("button", { name: /استئناف/ }).click();
-  await guestOne.locator(".game-paused-banner").waitFor({ state: "detached", timeout: 20000 });
-  // This guest has not read the mission yet; it opens again once play resumes.
-  await guestOne.getByTestId("story-moment-mission").waitFor({ timeout: 10000 });
-  await dismissStoryMoments(guestOne);
-  check(
-    await guestOne.getByRole("button", { name: /سحب كارت/ }).isEnabled(),
-    "drawing is available again after the host resumes"
-  );
+  // ---- Host pauses and resumes the game, after cross-tab language switches -
+  // This is intentionally end-to-end: the game tab changes language, the
+  // storage event repaints the host tab, and the host must still expose a
+  // correctly placed, enabled pause control that can mutate the room.
+  const assertHostLanguage = async (language, direction, label) => {
+    await waitFor(
+      async () =>
+        (await host.locator("html").getAttribute("lang")) === language &&
+        (await host.locator("html").getAttribute("dir")) === direction,
+      { label: `${label} document language and direction`, timeout: 10000 }
+    );
+    const text = (await host.locator("body").innerText()).replace(/\s+/g, " ");
+    const expected = language === "ar" ? "إيقاف مؤقت" : "Pause";
+    check(text.includes(expected), `${label} host text is present`, expected);
+    check(
+      (await host.locator("html").getAttribute("dir")) === direction,
+      `${label} host direction is ${direction}`
+    );
+  };
+
+  const pauseFromHost = async ({ language, sequence }) => {
+    const pauseName = language === "ar" ? /إيقاف مؤقت/ : /Pause/;
+    const resumeName = language === "ar" ? /استئناف/ : /Resume/;
+    const pause = host.getByRole("button", { name: pauseName });
+    await pause.waitFor({ state: "visible", timeout: 10000 });
+    const box = await pause.boundingBox();
+    const viewport = host.viewportSize();
+    check(Boolean(box && viewport && box.width > 0 && box.height > 0), `${sequence}: host pause button has a visible box`);
+    check(
+      Boolean(box && viewport && box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height),
+      `${sequence}: host pause button is positioned inside the viewport`,
+      JSON.stringify({ box, viewport })
+    );
+    check(await pause.isEnabled(), `${sequence}: host pause button is enabled`);
+    await shot(hostLobby, `${sequence}-before-pause-game-tab.png`);
+    await shot(host, `${sequence}-before-pause-host-tab.png`);
+    await pause.click();
+    await host.getByRole("button", { name: resumeName }).waitFor({ state: "visible", timeout: 20000 });
+    await guestOne.locator(".game-paused-banner").waitFor({ timeout: 20000 });
+    check(
+      await guestOne.getByRole("button", { name: /سحب كارت|Draw card/ }).isDisabled(),
+      `${sequence}: players cannot draw while the host has paused the game`
+    );
+    const pausedRoom = await sql("select status from public.game_rooms where code = $1", [code]);
+    check(pausedRoom[0]?.status === "paused", `${sequence}: the paused status is stored`, pausedRoom[0]?.status);
+    await shot(hostLobby, `${sequence}-paused-game-tab.png`);
+    await shot(host, `${sequence}-paused-host-tab.png`);
+    await host.getByRole("button", { name: resumeName }).click();
+    await host.getByRole("button", { name: pauseName }).waitFor({ state: "visible", timeout: 20000 });
+    await guestOne.locator(".game-paused-banner").waitFor({ state: "detached", timeout: 20000 });
+    const resumedRoom = await sql("select status from public.game_rooms where code = $1", [code]);
+    check(resumedRoom[0]?.status === "active", `${sequence}: the active status is restored`, resumedRoom[0]?.status);
+    if (await guestOne.getByTestId("story-moment-mission").isVisible().catch(() => false)) {
+      await dismissStoryMoments(guestOne);
+    }
+    check(
+      await guestOne.getByRole("button", { name: /سحب كارت|Draw card/ }).isEnabled(),
+      `${sequence}: drawing is available again after the host resumes`
+    );
+  };
+
+  log("room controls: game tab switches English then Arabic; host remains Arabic RTL and pauses/resumes");
+  await hostLobby.getByRole("button", { name: /Switch to English layout/ }).click();
+  await assertHostLanguage("en", "ltr", "after game-tab English switch");
+  await hostLobby.getByRole("button", { name: /Switch to Arabic/ }).click();
+  await assertHostLanguage("ar", "rtl", "after game-tab Arabic switch");
+  await pauseFromHost({ language: "ar", sequence: "23-language-ar-after-en-ar" });
+
+  log("room controls: opposite sequence, game tab switches Arabic then English; host pauses/resumes in English LTR");
+  await hostLobby.getByRole("button", { name: /Switch to English layout/ }).click();
+  await assertHostLanguage("en", "ltr", "after opposite game-tab English switch");
+  await pauseFromHost({ language: "en", sequence: "23-language-en-after-ar-en" });
+  await hostLobby.getByRole("button", { name: /Switch to Arabic/ }).click();
+  await assertHostLanguage("ar", "rtl", "restored Arabic after opposite sequence");
+  if (has("pause-only")) {
+    log("pause-only: completed both language-switch sequences and pause/resume cycles");
+    return { code, players: players.length };
+  }
 
   const hostTeam = (await readBoard(hostLobby)).team;
   check(Boolean(hostTeam), "the board shows the host's team", String(hostTeam));
