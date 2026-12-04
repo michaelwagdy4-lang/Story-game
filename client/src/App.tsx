@@ -9,6 +9,7 @@ import { Suspense } from "react";
 import { lazyWithReload } from "./lib/chunkReload";
 import { ElioraMark } from "./components/brand/ElioraLogo";
 import { IntroSplash } from "./components/IntroSplash";
+import { SeatResume } from "./components/game/SeatResume";
 import Home from "./pages/Home";
 import JoinRoom from "./pages/JoinRoom";
 import GameBoard from "./pages/GameBoard";
@@ -60,6 +61,7 @@ function App() {
           <TooltipProvider>
             <Toaster />
             <Router />
+            <SeatResume />
             <IntroSplash />
           </TooltipProvider>
         </ThemeProvider>

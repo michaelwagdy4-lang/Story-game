@@ -43,6 +43,7 @@ import { freshTeammateEvents } from "@/lib/teamCues";
 import { usePictureFinale, type BoardPicture } from "@/lib/pictureFinale";
 import { AchievementGallery, AchievementToasts } from "@/components/game/Achievements";
 import { StageGallery, StageWinners } from "@/components/game/StageResults";
+import { rememberSeat } from "@/lib/seat";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => window.localStorage.getItem(guestKey) ?? "";
@@ -102,13 +103,46 @@ export default function GameBoard() {
   // Each `game:update` / `room:active` from the room channel refetches the
   // authoritative snapshot. `gameRevision` increments once per event, so a
   // duplicate or out-of-order frame cannot cause a second update.
+  // A burst of moves (every player of every team) arrives as a burst of
+  // events; they are folded into one refetch instead of one each.
+  const refetchTimer = useRef<number | null>(null);
   useEffect(() => {
-    if (channel.gameRevision === 0) return;
-    void utils.game.state.invalidate();
+    if (channel.gameRevision === 0 || refetchTimer.current !== null) return;
+    refetchTimer.current = window.setTimeout(() => {
+      refetchTimer.current = null;
+      void utils.game.state.invalidate();
+    }, 120);
   }, [channel.gameRevision, utils]);
+  useEffect(
+    () => () => {
+      if (refetchTimer.current !== null) window.clearTimeout(refetchTimer.current);
+    },
+    []
+  );
+  // Remembered so a refresh, a closed tab or a relaunched app returns here.
+  const seatConfirmed = Boolean(state.data);
+  useEffect(() => {
+    if (seatConfirmed) rememberSeat(code, playerId);
+  }, [code, playerId, seatConfirmed]);
   const draw = trpc.game.drawCard.useMutation({
     onSuccess: result => {
       setFeedback(null);
+      // The drawn card is in the answer: show it at once instead of waiting
+      // for the next snapshot, which then confirms it.
+      utils.game.state.setData({ code, playerId, guestSession }, previous =>
+        previous && !previous.activeClaim
+          ? {
+              ...previous,
+              activeClaim: {
+                id: result.claimId,
+                card: result.card as NonNullable<typeof previous.activeClaim>["card"],
+                playerId,
+                claimedAt: new Date().toISOString(),
+              },
+              deckCount: Math.max(0, previous.deckCount - 1),
+            }
+          : previous
+      );
       setDealtClaimId(result.claimId);
       setDrawToken(value => value + 1);
       sound.play("draw");

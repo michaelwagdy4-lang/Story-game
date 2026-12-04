@@ -54,6 +54,8 @@ export const UI_TEXT_EN: Record<string, string> = {
   "إعداد Puzzle": "Puzzle setup",
   "إعداد الغرف وقيادة الجلسات": "Set up rooms and lead sessions",
   "إغلاق": "Close",
+  "لديك لعبة جارية في الغرفة {code}.": "You have a game in progress in room {code}.",
+  "ارجع إلى اللعبة": "Back to your game",
   "إغلاق الغرفة": "Close room",
   "إكمال دقيق": "Exact completion",
   "إكمال دقيق (حتى العدد المطلوب)": "Exact completion (up to the required count)",

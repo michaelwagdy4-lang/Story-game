@@ -401,7 +401,21 @@ async function drawCard(page) {
     .then(() => true)
     .catch(() => false);
   if (!enabled) throw new Error(`the deck draw button never became enabled (${JSON.stringify(await readBoard(page))})`);
-  await button.tap();
+  // A story moment (another player's move completed a chapter) can open just
+  // as the player reaches for the deck; close it first, as a player would.
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      await button.tap({ timeout: 5000 });
+      break;
+    } catch (error) {
+      // The other team's last move can end the story in the meantime: then
+      // there is nothing left to draw.
+      const board = await readBoard(page);
+      if (board.results) return board;
+      if (attempt === 3) throw error;
+      await dismissStoryMoments(page);
+    }
+  }
   return waitFor(
     async () => {
       const board = await readBoard(page);
@@ -419,7 +433,16 @@ async function drawCard(page) {
 async function resolveHeldCard(page, buttonText, label) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     await dismissStoryMoments(page);
-    await page.locator(`.claimed-card button:has-text("${buttonText}")`).tap();
+    // A story moment opening at that instant covers the card: retry the tap.
+    const tapped = await page
+      .locator(`.claimed-card button:has-text("${buttonText}")`)
+      .tap({ timeout: attempt < 3 ? 5000 : 30000 })
+      .then(() => true)
+      .catch(error => {
+        if (attempt === 3) throw error;
+        return false;
+      });
+    if (!tapped) continue;
     const resolved = await waitFor(async () => !(await readBoard(page)).claim, { label, timeout: attempt < 3 ? 6000 : 20000 })
       .then(() => true)
       .catch(error => {
@@ -1077,6 +1100,28 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     !(await hostLobby.locator('[data-testid^="story-moment-"]').isVisible().catch(() => false)),
     "a story moment already seen does not reopen after a reload"
   );
+  // The host plays in their own room. Leaving the game (a relaunched app opens
+  // on the home page; a shared link opens the lobby) must lead back to the
+  // same seat, although the room no longer accepts new players.
+  log("rejoin: the playing host leaves the board and comes back");
+  const boardUrl = hostLobby.url();
+  await hostLobby.goto(url(`/join/${code}`), { waitUntil: "domcontentloaded" });
+  await hostLobby.waitForURL(url => url.toString() === boardUrl, { timeout: 30000 }).catch(() => {
+    throw new Error("the room link did not return the playing host to their seat");
+  });
+  await hostLobby.locator(".game-main-card").waitFor({ timeout: 30000 });
+  check(true, "the room link returns a player to their seat in a running game");
+  await hostLobby.goto(url("/"), { waitUntil: "domcontentloaded" });
+  const resumeBar = hostLobby.getByTestId("seat-resume");
+  await resumeBar.waitFor({ timeout: 30000 });
+  check((await resumeBar.textContent())?.includes(code), "the home page offers the way back to the game in progress");
+  await shot(hostLobby, "23-seat-resume.png");
+  await auditResponsive(hostLobby, "back to your game bar");
+  await resumeBar.getByTestId("seat-resume-go").click();
+  await hostLobby.waitForURL(url => url.toString() === boardUrl, { timeout: 30000 });
+  await hostLobby.locator(".game-main-card").waitFor({ timeout: 30000 });
+  check(true, "the back-to-your-game bar returns the player to the same seat");
+
   await shot(guestOne, "23-guest-board.png");
   await auditResponsive(hostLobby, "game board");
 
@@ -1727,6 +1772,7 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
       }
       if (teamWaiting(board) || board.deckCount <= 0) continue;
       const drawn = await drawCard(page);
+      if (!drawn.claim) continue;
       if (await shouldPlace(drawn)) await placeCard(page);
       else await returnCard(page);
       if (label === "guest-one") {
@@ -1734,6 +1780,7 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
         const next = await readBoard(page);
         if (!next.results && !teamFinished(next) && !teamWaiting(next) && !next.claim && next.deckCount > 0) {
           const second = await drawCard(page);
+          if (!second.claim) continue;
           if (await shouldPlace(second)) await placeCard(page);
           else await returnCard(page);
         }

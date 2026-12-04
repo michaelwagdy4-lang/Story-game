@@ -653,6 +653,60 @@ describe("administration: audit log, users and roles", () => {
   });
 });
 
+describe("game snapshot speed", () => {
+  it("loads in four sequential round trips (the old snapshot chained about eight) to the database", async () => {
+    // Every read waits LATENCY ms, as a real database across the network does;
+    // reads that run together overlap. The old snapshot chained about eight.
+    const LATENCY = 40;
+    const fake = new FakeSupabase(fixtures());
+    const proto = Object.getPrototypeOf(fake.from("stories")) as Record<string, (...args: unknown[]) => unknown>;
+    const original = { then: proto.then, maybeSingle: proto.maybeSingle, single: proto.single };
+    const later = <T,>(value: T) => new Promise<T>(resolve => setTimeout(() => resolve(value), LATENCY));
+    proto.maybeSingle = function (this: unknown) {
+      return later(original.maybeSingle.call(this)).then(result => result);
+    };
+    proto.single = function (this: unknown) {
+      return later(original.single.call(this)).then(result => result);
+    };
+    proto.then = function (this: unknown, onfulfilled?: (value: unknown) => unknown, onrejected?: (reason: unknown) => unknown) {
+      const settle = (original.then as (...args: unknown[]) => Promise<unknown>).bind(this);
+      return later(null).then(() => settle(onfulfilled, onrejected));
+    };
+    try {
+      const started = performance.now();
+      const state = await callerFor(fake).game.state({ code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN });
+      const elapsed = performance.now() - started;
+      expect(state.player.id).toBe(5);
+      expect(elapsed).toBeLessThan(LATENCY * 5);
+    } finally {
+      Object.assign(proto, original);
+    }
+  });
+});
+
+describe("returning to a seat (rooms.mySeat)", () => {
+  it("gives a device its own seat back, also once the game is running", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const seat = await callerFor(fake).rooms.mySeat({ code: "abc123", guestSession: GUEST_TOKEN });
+    expect(seat).toEqual({ playerId: 5, roomCode: "ABC123", roomStatus: expect.any(String), teamId: 1 });
+  });
+
+  it("tells another device nothing", async () => {
+    const fake = new FakeSupabase(fixtures());
+    expect(
+      await callerFor(fake).rooms.mySeat({ code: "ABC123", guestSession: "someone-else-entirely-0000" })
+    ).toBeNull();
+    expect(await callerFor(fake).rooms.mySeat({ code: "ZZZ999", guestSession: GUEST_TOKEN })).toBeNull();
+  });
+
+  it("does not return a seat the host removed", async () => {
+    const tables = fixtures();
+    tables.room_players[0].status = "removed";
+    const fake = new FakeSupabase(tables);
+    expect(await callerFor(fake).rooms.mySeat({ code: "ABC123", guestSession: GUEST_TOKEN })).toBeNull();
+  });
+});
+
 describe("admin dashboard", () => {
   function as(fake: FakeSupabase, id: string, role: "player" | "game_host" | "content_admin" | "super_admin") {
     return appRouter.createCaller({

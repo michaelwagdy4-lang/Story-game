@@ -515,17 +515,15 @@ export async function getStoryWorkspace(db: Db, storyId: number) {
 
 /** Player-facing story workspace: no answers, no explanations, published only. */
 export async function getPlayableStory(db: Db, storyId: number) {
-  const story = await unwrap<StoryRow | null>(
-    db.from("stories").select("*").eq("id", storyId).maybeSingle()
-  );
-  if (!story) return null;
-
-  const [stages, cards] = await Promise.all([
+  // One round trip: the stages and cards only need the story's id.
+  const [story, stages, cards] = await Promise.all([
+    unwrap<StoryRow | null>(db.from("stories").select("*").eq("id", storyId).maybeSingle()),
     unwrap<StageRow[]>(
       db.from("story_stages").select("*").eq("story_id", storyId).order("stage_number")
     ),
     unwrap<CardRow[]>(db.from("cards").select("*").eq("story_id", storyId)),
   ]);
+  if (!story) return null;
 
   return {
     story: publicStory(story),
@@ -868,6 +866,18 @@ export async function getPlayer(db: Db, playerId: number) {
   return unwrap<PlayerRow | null>(db.from("room_players").select("*").eq("id", playerId).maybeSingle());
 }
 
+/** The player row a guest session holds in a room (the session's hash). */
+export async function findPlayerBySession(db: Db, roomId: number, guestSessionHash: string) {
+  return unwrap<PlayerRow | null>(
+    db
+      .from("room_players")
+      .select("*")
+      .eq("room_id", roomId)
+      .eq("guest_session_hash", guestSessionHash)
+      .maybeSingle()
+  );
+}
+
 /**
  * Stores a player's chosen avatar. Returns false (instead of throwing) when the
  * database does not have the avatar_key column yet, so a Worker deployed ahead
@@ -954,12 +964,22 @@ export async function listScoreLedger(db: Db, sessionId: number) {
  * authoritative record), falling back to player rows for sessions created
  * before the ledger existed.
  */
-export async function buildLeaderboard(db: Db, roomId: number, sessionId: number) {
+export async function buildLeaderboard(
+  db: Db,
+  roomId: number,
+  sessionId: number,
+  /** Reads the caller already started (game.state), so they are not repeated. */
+  preloaded: {
+    lobby?: Promise<Awaited<ReturnType<typeof getLobby>>>;
+    ledger?: Promise<LedgerRow[]>;
+    session?: Promise<SessionRow | null>;
+  } = {}
+) {
   const [lobby, sessionProgress, ledger, session] = await Promise.all([
-    getLobby(db, roomId),
+    preloaded.lobby ?? getLobby(db, roomId),
     listTeamProgress(db, sessionId),
-    listScoreLedger(db, sessionId),
-    getSessionByRoom(db, roomId),
+    preloaded.ledger ?? listScoreLedger(db, sessionId),
+    preloaded.session ?? getSessionByRoom(db, roomId),
   ]);
   if (!lobby) return { teams: [], players: [], stages: [] };
 

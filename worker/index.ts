@@ -14,6 +14,7 @@
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import type { DurableObjectNamespace } from "@cloudflare/workers-types";
 import { resolveUser } from "./auth";
+import { trpcPathNeedsUser } from "./trpcPaths";
 import { adminClient } from "./supabase";
 import { assertConfigured, publicConfig, type Env } from "./env";
 import { appRouter } from "./router";
@@ -188,7 +189,7 @@ export default {
             assertConfigured(env);
             return {
               db: adminClient(env),
-              user: await resolveUser(request, env),
+              user: trpcPathNeedsUser(url.pathname) ? await resolveUser(request, env) : null,
               env,
               clientIp: clientKey(request),
               joinRateLimiter,

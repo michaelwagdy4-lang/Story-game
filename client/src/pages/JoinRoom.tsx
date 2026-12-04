@@ -34,6 +34,7 @@ import { decodeAvatar, encodeAvatar, type AvatarLook } from "@shared/avatar";
 import { errorCode, playerErrorMessage } from "@/lib/playerErrors";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { RoomClosedNotice } from "@/components/rooms/RoomClosedNotice";
+import { rememberSeat } from "@/lib/seat";
 
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => {
@@ -87,9 +88,24 @@ export default function JoinRoom() {
   const navigatedRef = useRef(false);
   const [removedByHost, setRemovedByHost] = useState(false);
 
+  // A device that already has a seat here (a refresh, a lost link, the app
+  // relaunched) gets it back without joining again; this also works once the
+  // game started, when new joins are refused.
+  const seat = trpc.rooms.mySeat.useQuery(
+    { code, guestSession: getGuestSession() },
+    { enabled: Boolean(code), retry: 1, staleTime: Infinity, refetchOnWindowFocus: false }
+  );
+  useEffect(() => {
+    if (playerId || !seat.data) return;
+    setPlayerId(seat.data.playerId);
+    setSelectedTeam(seat.data.teamId ?? undefined);
+    rememberSeat(code, seat.data.playerId);
+  }, [code, playerId, seat.data]);
+
   const join = trpc.rooms.join.useMutation({
     onSuccess: (result, variables) => {
       setPlayerId(result.playerId);
+      rememberSeat(code, result.playerId);
       setSelectedTeam(result.teamId ?? undefined);
       if (result.avatarSaved && variables.avatarKey) setMyAvatarKey(variables.avatarKey);
       void lobby.refetch();
@@ -192,7 +208,8 @@ export default function JoinRoom() {
   // The authoritative transition: the Durable Object broadcasts `room:active`
   // after its alarm fires. Navigate exactly once.
   useEffect(() => {
-    const active = channel.roomStatus === "active" || lobby.data?.room.status === "active";
+    const active =
+      channel.roomStatus === "active" || lobby.data?.room.status === "active" || lobby.data?.room.status === "paused";
     if (!playerId || !active || navigatedRef.current) return;
     navigatedRef.current = true;
     navigate(`/play/${code}/${playerId}`);
@@ -220,7 +237,7 @@ export default function JoinRoom() {
     });
   };
 
-  if (lobby.isLoading)
+  if (lobby.isLoading || (!playerId && seat.isLoading))
     return (
       <div className="loading-screen eliora-night">
         <Loader2 className="animate-spin" />
