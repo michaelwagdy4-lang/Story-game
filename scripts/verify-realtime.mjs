@@ -634,8 +634,10 @@ async function main() {
       "a teammate only learns that player A is holding a card",
       stateB.ok ? JSON.stringify(stateB.data.teammateClaims) : ""
     );
+    // The card's body is unique to it; its title is not (a "Prayer" card shares
+    // its title with the Prayer category, which every player legitimately sees).
     check(
-      stateB.ok && !JSON.stringify(stateB.data).includes(String(ownClaim?.card?.title ?? "§none§")),
+      stateB.ok && Boolean(ownClaim?.card?.body) && !JSON.stringify(stateB.data).includes(String(ownClaim.card.body)),
       "the teammate's state never contains player A's card text"
     );
     for (const [label, state] of [
