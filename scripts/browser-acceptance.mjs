@@ -408,10 +408,11 @@ async function drawCard(page) {
       await button.tap({ timeout: 5000 });
       break;
     } catch (error) {
-      // The other team's last move can end the story in the meantime: then
-      // there is nothing left to draw.
+      // A teammate's or the other team's last move can finish this team's
+      // stages (or the whole story) in the meantime: then there is nothing
+      // left to draw, and the caller moves on.
       const board = await readBoard(page);
-      if (board.results) return board;
+      if (board.results || teamFinished(board) || teamWaiting(board)) return board;
       if (attempt === 3) throw error;
       await dismissStoryMoments(page);
     }
@@ -1401,27 +1402,71 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await hostLobby.getByLabel("تشغيل أصوات اللعبة").check();
   await hostLobby.keyboard.press("Escape");
 
-  // ---- Host pauses and resumes the game ------------------------------------
-  log("room controls: host pauses the session");
-  await host.getByRole("button", { name: /إيقاف مؤقت/ }).click();
-  await guestOne.locator(".game-paused-banner").waitFor({ timeout: 20000 });
-  check(
-    await guestOne.getByRole("button", { name: /سحب كارت/ }).isDisabled(),
-    "players cannot draw while the host has paused the game"
-  );
-  const pausedRoom = await sql("select status from public.game_rooms where code = $1", [code]);
-  check(pausedRoom[0]?.status === "paused", "the paused status is stored", pausedRoom[0]?.status);
-  await shot(guestOne, "23-paused-board.png");
-  await shot(host, "23-host-controls-paused.png");
-  await host.getByRole("button", { name: /استئناف/ }).click();
-  await guestOne.locator(".game-paused-banner").waitFor({ state: "detached", timeout: 20000 });
-  // This guest has not read the mission yet; it opens again once play resumes.
-  await guestOne.getByTestId("story-moment-mission").waitFor({ timeout: 10000 });
-  await dismissStoryMoments(guestOne);
-  check(
-    await guestOne.getByRole("button", { name: /سحب كارت/ }).isEnabled(),
-    "drawing is available again after the host resumes"
-  );
+  // ---- Host pauses and resumes the game, after cross-tab language switches --
+  // The game tab and the host console share one browser profile. A language
+  // picked in the game tab must repaint the host console (storage event), and
+  // the console must still offer a visible, enabled pause control that really
+  // changes the room, in both languages and both switch orders.
+  const assertHostLanguage = async (language, direction, label) => {
+    await waitFor(
+      async () =>
+        (await host.locator("html").getAttribute("lang")) === language &&
+        (await host.locator("html").getAttribute("dir")) === direction,
+      { label: `${label}: host document language and direction`, timeout: 10000 }
+    );
+    const expected = language === "ar" ? "إيقاف مؤقت" : "Pause";
+    const text = (await host.locator("body").innerText()).replace(/\s+/g, " ");
+    check(text.includes(expected), `${label}: the host console repaints its controls`, expected);
+  };
+  const pauseFromHost = async ({ language, sequence, missionPending }) => {
+    const pauseName = language === "ar" ? /إيقاف مؤقت/ : /Pause/;
+    const resumeName = language === "ar" ? /استئناف/ : /Resume/;
+    const pause = host.getByRole("button", { name: pauseName });
+    await pause.waitFor({ state: "visible", timeout: 10000 });
+    const box = await pause.boundingBox();
+    const viewport = host.viewportSize();
+    check(
+      Boolean(box && viewport && box.width > 0 && box.height > 0 && box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height),
+      `${sequence}: the pause control sits inside the viewport`,
+      JSON.stringify({ box, viewport })
+    );
+    check(await pause.isEnabled(), `${sequence}: the pause control is enabled`);
+    log(`room controls: host pauses the session (${sequence})`);
+    await pause.click();
+    await guestOne.locator(".game-paused-banner").waitFor({ timeout: 20000 });
+    check(
+      await guestOne.getByRole("button", { name: /سحب كارت/ }).isDisabled(),
+      `${sequence}: players cannot draw while the host has paused the game`
+    );
+    const pausedRoom = await sql("select status from public.game_rooms where code = $1", [code]);
+    check(pausedRoom[0]?.status === "paused", `${sequence}: the paused status is stored`, pausedRoom[0]?.status);
+    await shot(guestOne, `${sequence}-paused-board.png`);
+    await shot(host, `${sequence}-host-controls-paused.png`);
+    await host.getByRole("button", { name: resumeName }).click();
+    await guestOne.locator(".game-paused-banner").waitFor({ state: "detached", timeout: 20000 });
+    const resumedRoom = await sql("select status from public.game_rooms where code = $1", [code]);
+    check(resumedRoom[0]?.status === "active", `${sequence}: the active status is restored`, resumedRoom[0]?.status);
+    if (missionPending) {
+      // This guest has not read the mission yet; it opens again once play resumes.
+      await guestOne.getByTestId("story-moment-mission").waitFor({ timeout: 10000 });
+      await dismissStoryMoments(guestOne);
+    }
+    check(
+      await guestOne.getByRole("button", { name: /سحب كارت/ }).isEnabled(),
+      `${sequence}: drawing is available again after the host resumes`
+    );
+  };
+  const languageToggle = hostLobby.getByTestId("language-toggle");
+  await languageToggle.click();
+  await assertHostLanguage("en", "ltr", "game tab English");
+  await languageToggle.click();
+  await assertHostLanguage("ar", "rtl", "game tab back to Arabic");
+  await pauseFromHost({ language: "ar", sequence: "23-pause-ar", missionPending: true });
+  await languageToggle.click();
+  await assertHostLanguage("en", "ltr", "game tab English again");
+  await pauseFromHost({ language: "en", sequence: "23-pause-en", missionPending: false });
+  await languageToggle.click();
+  await assertHostLanguage("ar", "rtl", "Arabic restored");
 
   // ---- Automatic closure and admin reopening ------------------------------
   // The Durable Object's closure itself is exercised in realtime:verify (real
