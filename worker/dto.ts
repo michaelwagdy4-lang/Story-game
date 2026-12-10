@@ -165,6 +165,22 @@ export function publicStage(row: StageRow) {
   };
 }
 
+/**
+ * A stage's original picture is the puzzle's answer. Players get it only for
+ * a stage they are playing or have finished (or every stage once the story is
+ * over); every other stage keeps only its blurred picture, so the original
+ * cannot be opened from the payload before that stage's gameplay starts.
+ */
+export function maskUnrevealedStageImages<T extends { id: number; imageUrl: string | null }>(
+  stages: T[],
+  revealedStageIds: Iterable<number>,
+  revealAll = false
+): T[] {
+  if (revealAll) return stages;
+  const revealed = new Set(revealedStageIds);
+  return stages.map(stage => (revealed.has(stage.id) ? stage : { ...stage, imageUrl: null }));
+}
+
 export function adminStage(row: StageRow) {
   return {
     ...publicStage(row),

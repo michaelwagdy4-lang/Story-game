@@ -77,6 +77,59 @@ export async function prepareImageForUpload(image: ReadImage): Promise<PreparedI
   };
 }
 
+/**
+ * The lobby's blurred picture, made from the original in the browser.
+ *
+ * The original is first shrunk to a few dozen pixels, which throws away its
+ * detail for good (no un-blurring is possible from the result), then scaled up
+ * smoothly with a blur so it reads as soft colour shapes. Returns null when the
+ * browser cannot decode or encode the image; the lobby then shows a neutral
+ * placeholder, never the original.
+ */
+export const BLUR_SAMPLE_EDGE = 24;
+export const BLUR_OUTPUT_EDGE = 480;
+
+export async function makeBlurredImage(image: ReadImage): Promise<ReadImage | null> {
+  if (typeof createImageBitmap !== "function" || typeof document === "undefined") return null;
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(new Blob([image.bytes as BlobPart], { type: image.contentType }));
+  } catch {
+    return null;
+  }
+  const sample = targetSize(bitmap.width, bitmap.height, BLUR_SAMPLE_EDGE);
+  const output = targetSize(bitmap.width, bitmap.height, BLUR_OUTPUT_EDGE);
+  const small = document.createElement("canvas");
+  small.width = sample.width;
+  small.height = sample.height;
+  const smallContext = small.getContext("2d");
+  const canvas = document.createElement("canvas");
+  canvas.width = output.width;
+  canvas.height = output.height;
+  const context = canvas.getContext("2d");
+  if (!smallContext || !context) {
+    bitmap.close();
+    return null;
+  }
+  smallContext.imageSmoothingQuality = "high";
+  smallContext.drawImage(bitmap, 0, 0, sample.width, sample.height);
+  bitmap.close();
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  // Where supported, a blur pass smooths the enlarged pixels further; the
+  // shrinking above already removed the detail either way.
+  if ("filter" in context) context.filter = `blur(${Math.round(BLUR_OUTPUT_EDGE / 60)}px)`;
+  context.drawImage(small, 0, 0, output.width, output.height);
+  const blob = await canvasToBlob(canvas, "image/jpeg", 0.8);
+  if (!blob || blob.type !== "image/jpeg") return null;
+  const baseName = image.fileName.replace(/\.[^.]+$/, "") || "image";
+  return {
+    bytes: new Uint8Array(await blob.arrayBuffer()),
+    contentType: "image/jpeg",
+    fileName: `${baseName}-blurred.jpg`,
+  };
+}
+
 /** True when an API failure was a non-JSON (HTML) error page from the platform. */
 export function isNonJsonServerError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error ?? "");

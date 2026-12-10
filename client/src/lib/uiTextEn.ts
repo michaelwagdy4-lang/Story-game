@@ -131,6 +131,13 @@ export const UI_TEXT_EN: Record<string, string> = {
   "الصورة الأصلية": "Original image",
   "الصورة الكاملة": "The whole picture",
   "الصورة المشوشة (اختياري)": "Blurred image (optional)",
+  "الصورة المشوشة (تُنشأ تلقائيًا)": "Blurred image (made automatically)",
+  "جارٍ إنشاء الصورة المشوشة…": "Making the blurred image…",
+  "يرى اللاعبون في اللوبي الصورة المشوشة فقط، ولا تظهر الصورة الأصلية قبل بدء اللعب.":
+    "In the lobby players see only the blurred image; the original is never shown before play starts.",
+  "إنشاء الصورة المشوشة من الصورة الأصلية": "Make the blurred image from the original",
+  "تعذّر إنشاء الصورة المشوشة تلقائيًا. سيعرض اللوبي خلفية بديلة حتى ترفع واحدة.":
+    "Couldn't make the blurred image automatically. The lobby shows a plain background until you upload one.",
   "العد التنازلي يدار من الخادم؛ كل اللاعبين يرون نفس الوقت.":
     "The countdown runs on the server, so every player sees the same time.",
   "العربية": "Arabic",
