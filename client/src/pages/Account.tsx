@@ -45,7 +45,7 @@ export default function Account() {
     setSaving(true);
     try {
       await changeOwnPassword(current, next);
-      toast.success(tr("تم تغيير كلمة المرور."));
+      toast.success(tr("تم تغيير كلمة المرور، وتم تسجيل الخروج من أجهزتك الأخرى."));
       setCurrent("");
       setNext("");
       setConfirm("");

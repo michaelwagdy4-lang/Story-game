@@ -186,8 +186,12 @@ export function ResetPasswordDialog({
   const utils = trpc.useUtils();
   const [password, setPassword] = useState(() => generatePassword());
   const setPasswordMutation = trpc.users.setPassword.useMutation({
-    onSuccess: () => {
-      toast.success(tr("تم تعيين كلمة المرور الجديدة. أرسلها للمستخدم."));
+    onSuccess: result => {
+      toast.success(
+        result.signedOut
+          ? tr("تم تعيين كلمة المرور الجديدة وتسجيل خروج المستخدم من كل أجهزته. أرسلها للمستخدم.")
+          : tr("تم تعيين كلمة المرور الجديدة. أرسلها للمستخدم.")
+      );
       void utils.admin.auditLog.invalidate();
       setPassword(generatePassword());
       onClose();

@@ -738,13 +738,31 @@ describe("administration: audit log, users and roles", () => {
   it("resets another user's password, but not one's own", async () => {
     const fake = new FakeSupabase(adminFixtures());
     const caller = as(fake, ADMIN_ID, "super_admin");
-    expect(await caller.users.setPassword({ userId: PLAYER_ID, password: "fresh-password" })).toEqual({ success: true });
+    // Before migration 20261212150000 the sign-out function is missing: the
+    // password still changes, and the answer says nobody was signed out.
+    expect(await caller.users.setPassword({ userId: PLAYER_ID, password: "fresh-password" })).toEqual({
+      success: true,
+      signedOut: false,
+    });
     expect(fake.authUsers.find(user => user.id === PLAYER_ID)?.password).toBe("fresh-password");
     expect(fake.tables.audit_events.at(-1)).toMatchObject({ action: "user.password_reset", entity_id: PLAYER_ID });
     await expect(caller.users.setPassword({ userId: ADMIN_ID, password: "fresh-password" })).rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(
       caller.users.setPassword({ userId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", password: "fresh-password" })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  it("signs the user out on every device after a reset", async () => {
+    const fake = new FakeSupabase(adminFixtures());
+    const revoked: unknown[] = [];
+    fake.rpcHandlers.sq_revoke_user_sessions = args => {
+      revoked.push(args.p_user_id);
+      return 2;
+    };
+    const result = await as(fake, ADMIN_ID, "super_admin").users.setPassword({ userId: PLAYER_ID, password: "fresh-password" });
+    expect(result).toEqual({ success: true, signedOut: true });
+    expect(revoked).toEqual([PLAYER_ID]);
+    expect(fake.tables.audit_events.at(-1)).toMatchObject({ action: "user.password_reset", metadata: { signedOut: true } });
   });
 
   it("exposes the enforced permission matrix", async () => {

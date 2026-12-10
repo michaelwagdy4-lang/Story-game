@@ -1051,4 +1051,6 @@ export const UI_TEXT_EN: Record<string, string> = {
   "الوصف طويل جدًا.": "The description is too long.",
   "البريد الإلكتروني غير صالح.": "The e-mail address is not valid.",
   "بعض البيانات غير صحيحة. راجعها وحاول مرة أخرى.": "Some details are not valid. Check them and try again.",
+  "تم تعيين كلمة المرور الجديدة وتسجيل خروج المستخدم من كل أجهزته. أرسلها للمستخدم.": "New password set, and the user was signed out on all their devices. Send it to them.",
+  "تم تغيير كلمة المرور، وتم تسجيل الخروج من أجهزتك الأخرى.": "Password changed, and your other devices were signed out.",
 };

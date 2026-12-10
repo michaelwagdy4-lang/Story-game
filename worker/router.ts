@@ -732,13 +732,22 @@ export const appRouter = router({
           if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
           const { error } = await ctx.db.auth.admin.updateUserById(input.userId, { password: input.password });
           if (error) throw new TRPCError({ code: "BAD_REQUEST", message: "Could not set the password" });
+          // Sign the user out everywhere, so a reset locks out whoever had the
+          // old password. Before migration 20261212150000 the function is
+          // missing; the password is still changed.
+          const revoked = await ctx.db.rpc("sq_revoke_user_sessions", { p_user_id: input.userId });
+          if (revoked.error && !isMissingFunction(revoked.error)) {
+            console.error("[worker] could not sign the user out after a password reset", revoked.error.code ?? "");
+          }
+          const signedOut = !revoked.error;
           await recordAuditEvent(ctx.db, {
             actorId: ctx.user.id,
             action: "user.password_reset",
             entityType: "user",
             entityId: input.userId,
+            metadata: { signedOut },
           });
-          return { success: true as const };
+          return { success: true as const, signedOut };
         } catch (error) {
           return fail(error);
         }

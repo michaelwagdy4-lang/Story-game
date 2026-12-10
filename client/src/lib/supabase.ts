@@ -127,6 +127,9 @@ export async function changeOwnPassword(currentPassword: string, newPassword: st
   if (check.error) throw new Error("WRONG_CURRENT_PASSWORD");
   const { error } = await client.auth.updateUser({ password: newPassword });
   if (error) throw error;
+  // Other phones and browsers signed in with the old password are signed
+  // out; this device stays signed in. A failure here must not undo the change.
+  await client.auth.signOut({ scope: "others" }).catch(() => undefined);
   await primeAuth();
 }
 
