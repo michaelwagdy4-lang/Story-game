@@ -701,6 +701,8 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     buffer: stageImage,
   });
   await host.locator(".studio-upload-field__success").first().waitFor({ timeout: 30000 });
+  // The lobby's blurred picture is made from the original automatically.
+  await host.locator(".studio-upload-field__success").nth(1).waitFor({ timeout: 30000 });
   await shot(host, "18-stage-image-uploaded.png");
   // Desktop: the picture sits beside the text, visible without scrolling.
   {
@@ -743,6 +745,41 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     "Storage serves the exact uploaded bytes (no thumbnail or re-encode for a small image)",
     `${storedImage.status} ${storedImage.headers.get("content-type")} ${storedBytes.length}/${stageImage.length}`
   );
+
+  const blurredUrl = (await sql("select blurred_image_path from public.story_stages where title = $1", ["السور"]))[0]
+    ?.blurred_image_path;
+  const blurredImage = blurredUrl ? await fetch(blurredUrl) : null;
+  const blurredBytes = blurredImage ? Buffer.from(await blurredImage.arrayBuffer()) : Buffer.alloc(0);
+  check(
+    Boolean(blurredUrl) &&
+      blurredUrl !== stageImageUrl &&
+      blurredImage.ok &&
+      blurredImage.headers.get("content-type") === "image/jpeg" &&
+      blurredBytes.length > 0 &&
+      blurredBytes.length < storedBytes.length,
+    "saving a stage image also stores an automatically made blurred picture for the lobby",
+    `${blurredUrl} ${blurredImage?.headers.get("content-type")} ${blurredBytes.length}`
+  );
+  // The numbers drawn on the original must be gone: neighbouring pixels of the
+  // blurred picture differ only slightly (no sharp white digit edges remain).
+  const sharpEdges = await host.evaluate(async source => {
+    const bitmap = await createImageBitmap(await (await fetch(source)).blob());
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d");
+    context.drawImage(bitmap, 0, 0);
+    const { data, width, height } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+    let worst = 0;
+    for (let y = 0; y < height; y += 1)
+      for (let x = 1; x < width; x += 1) {
+        const a = (y * width + x) * 4;
+        const b = a - 4;
+        worst = Math.max(worst, Math.abs(data[a] - data[b]) + Math.abs(data[a + 1] - data[b + 1]) + Math.abs(data[a + 2] - data[b + 2]));
+      }
+    return worst;
+  }, blurredUrl);
+  check(sharpEdges < 120, "the blurred picture keeps no sharp detail of the original", `max neighbour step ${sharpEdges}`);
 
   // ---- Admin Studio: a card previewed as a player will hold it -----------
   log("content: previewing a card as the player sees it");
@@ -1663,8 +1700,12 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
       JSON.stringify(geometry)
     );
     check(
-      geometry.images.length > 0 && geometry.images.every(href => href === stageImageUrl),
-      `${label}: every layer uses the uploaded original image URL`,
+      // The hidden picture is the stage's blurred picture (made from the
+      // original when it was uploaded); found pieces show the original.
+      geometry.images.length > 1 &&
+        geometry.images[0] === blurredUrl &&
+        geometry.images.slice(1).every(href => href === stageImageUrl),
+      `${label}: the hidden layer uses the blurred picture and every found piece the uploaded original`,
       JSON.stringify(geometry.images.slice(0, 3))
     );
     const revealed = await sql(
@@ -2387,6 +2428,9 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     if (await gate.getByTestId("stage-waiting").isVisible().catch(() => false)) break;
     const drawn = await drawCard(gate);
+    // The last placement finished the stage: nothing was drawn, and the next
+    // pass finds the waiting screen.
+    if (!drawn.claim) continue;
     const fits = await fitsGate(drawn.claim);
     // The deck is drawn in random order: until the wrong answer has been
     // played, a fitting card goes back to the deck, so the stage cannot

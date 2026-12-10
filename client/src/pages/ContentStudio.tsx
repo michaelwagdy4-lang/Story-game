@@ -34,7 +34,7 @@ import { toast } from "sonner";
 import { tr, uiLanguage } from "@/lib/uiText";
 import { ElioraMark } from "@/components/brand/ElioraLogo";
 import { bytesToBase64, ImageReadError, readImageFile, type ReadImage } from "@/lib/imageFile";
-import { isNonJsonServerError, prepareImageForUpload } from "@/lib/imagePrepare";
+import { isNonJsonServerError, makeBlurredImage, prepareImageForUpload } from "@/lib/imagePrepare";
 import { playerErrorMessage } from "@/lib/playerErrors";
 import { HeldCard, PlayerCardFace } from "@/components/game/CardDeck";
 import { sound } from "@/lib/sound";
@@ -530,6 +530,43 @@ function StageForm({
   useEffect(() => setMode(initialMode), [initialMode]);
   const update = (key: keyof StageDraft, value: string) =>
     setDraft(current => ({ ...current, [key]: value }));
+  // The lobby shows only the blurred picture, so one is made automatically from
+  // the original. A blurred picture the admin uploaded themselves is kept; one
+  // made here is remade when the original changes.
+  const [autoBlurUrl, setAutoBlurUrl] = useState("");
+  const [blurring, setBlurring] = useState(false);
+  const generateBlur = async (original: ReadImage) => {
+    setBlurring(true);
+    try {
+      const blurred = await makeBlurredImage(original);
+      if (!blurred) throw new Error("unsupported");
+      const url = await onUpload(blurred);
+      setAutoBlurUrl(url);
+      update("blurredImageUrl", url);
+    } catch {
+      toast.warning(tr("تعذّر إنشاء الصورة المشوشة تلقائيًا. سيعرض اللوبي خلفية بديلة حتى ترفع واحدة."));
+    } finally {
+      setBlurring(false);
+    }
+  };
+  const uploadOriginal = async (image: ReadImage) => {
+    const url = await onUpload(image);
+    if (!draft.blurredImageUrl || draft.blurredImageUrl === autoBlurUrl) void generateBlur(image);
+    return url;
+  };
+  const blurFromCurrentOriginal = async () => {
+    if (!draft.imageUrl) return;
+    try {
+      const response = await fetch(draft.imageUrl);
+      if (!response.ok) throw new Error(String(response.status));
+      const blob = await response.blob();
+      const contentType = (["image/jpeg", "image/png", "image/webp", "image/gif"] as const).find(type => type === blob.type);
+      if (!contentType) throw new Error("type");
+      await generateBlur({ bytes: new Uint8Array(await blob.arrayBuffer()), contentType, fileName: "stage" });
+    } catch {
+      toast.warning(tr("تعذّر إنشاء الصورة المشوشة تلقائيًا. سيعرض اللوبي خلفية بديلة حتى ترفع واحدة."));
+    }
+  };
   const updateLimit = (categoryId: number, key: "required" | "max", value: string) =>
     setLimits(current => ({
       ...current,
@@ -661,15 +698,25 @@ function StageForm({
           label={tr("الصورة الأصلية")}
           value={draft.imageUrl}
           onChange={value => update("imageUrl", value)}
-          onUpload={onUpload}
+          onUpload={uploadOriginal}
         />
         <ImageUploadField
-          label={tr("الصورة المشوشة (اختياري)")}
+          label={tr("الصورة المشوشة (تُنشأ تلقائيًا)")}
           value={draft.blurredImageUrl}
           onChange={value => update("blurredImageUrl", value)}
           onUpload={onUpload}
         />
       </div>
+      <p className="category-limit-editor__hint" data-testid="stage-blur-status">
+        {blurring
+          ? tr("جارٍ إنشاء الصورة المشوشة…")
+          : tr("يرى اللاعبون في اللوبي الصورة المشوشة فقط، ولا تظهر الصورة الأصلية قبل بدء اللعب.")}
+      </p>
+      {draft.imageUrl && !draft.blurredImageUrl && !blurring && (
+        <button type="button" className="studio-upload-field__button" data-testid="stage-generate-blur" onClick={() => void blurFromCurrentOriginal()}>
+          {tr("إنشاء الصورة المشوشة من الصورة الأصلية")}
+        </button>
+      )}
 
       <section className="category-limit-editor" aria-label="Category Card Limits">
         <div className="studio-panel-heading">
@@ -732,7 +779,7 @@ function StageForm({
       </div>
 
       <div className="studio-form-actions">
-        <Button type="submit" className="button-gold" disabled={submitting}>
+        <Button type="submit" className="button-gold" disabled={submitting || blurring}>
           {submitting ? (
             <Loader2 className="animate-spin" size={16} />
           ) : (
