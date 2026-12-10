@@ -108,3 +108,26 @@ After both fixes, with rooms of 10:
   until that run exists.**
 - A stage cut into 400 pieces is the maximum allowed, so this is the worst case for snapshot
   size.
+
+### A longer session: does `game.state` slow down as a game goes on?
+
+The report splits `game.state` latency into the first and the last quarter of play. Setup: rooms of 10 players, 180 s of play. By the end, each room holds about 400 claims and 400 ledger rows.
+
+| Players | First quarter p50 / p95 / p99 | Last quarter p50 / p95 / p99 | Moves | Errors | Integrity |
+|---|---|---|---|---|---|
+| 25 | 13 / 31 / 61 | 28 / 68 / 97 | 1193 | none | 1193 / 1193 / 1193 |
+| 50 | 70 / 258 / 445 | 84 / 331 / 548 | 2325 | none | 2325 / 2325 / 2325 |
+
+(The 50-player row comes from the run in which the card join below had been removed; that change made no measurable difference.)
+
+**Finding: `game.state` grows with the number of moves in a session, and the database is not the cause.**
+- Every call reads the session's whole `score_ledger` and all of its `card_claims`. Their mean time stays at 0.17–0.22 ms per statement throughout (`pg_stat_statements`).
+- What grows is the number of rows that the Worker receives, parses and walks on every call: leaderboard, team activity and achievements.
+
+**Tried and dropped:** reading the claims without the `cards(*)` join, attaching each card from the cached story instead. Measured at 25 players, the last quarter was still 28 / 78 / 225 ms, so the change was reverted.
+
+**Next step (needs a migration):**
+- Aggregate scores in SQL instead of shipping the whole ledger.
+- Read only the team's recent activity, which is a bounded number of rows.
+
+This matters for long games with many moves. A typical classroom session ends well before a room reaches a thousand moves.

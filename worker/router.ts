@@ -51,7 +51,6 @@ import {
   listPuzzlePieces,
   listRooms,
   listSessionClaims,
-  listSessionClaimRows,
   listStories,
   recordAuditEvent,
   listAuditEvents,
@@ -2110,11 +2109,11 @@ export const appRouter = router({
         const ledgerRead = listScoreLedger(ctx.db, session.id);
         ledgerRead.catch(() => undefined);
 
-        const [progress, completedStageIds, claimRows, leaderboard, lobby, categories, categoryLimits, acceptedCards, sessionLedger] =
+        const [progress, completedStageIds, claims, leaderboard, lobby, categories, categoryLimits, acceptedCards, sessionLedger] =
           await Promise.all([
             player.team_id ? getTeamProgress(ctx.db, session.id, player.team_id) : Promise.resolve(null),
             player.team_id ? listCompletedStageIds(ctx.db, session.id, player.team_id) : Promise.resolve([] as number[]),
-            listSessionClaimRows(ctx.db, session.id),
+            listSessionClaims(ctx.db, session.id),
             buildLeaderboard(ctx.db, room.id, session.id, { lobby: lobbyRead, ledger: ledgerRead, session: sessionRead }),
             lobbyRead,
             categoriesRead,
@@ -2122,13 +2121,6 @@ export const appRouter = router({
             acceptedRead,
             ledgerRead,
           ]);
-        // Attach each claim's card from the story already in hand. A card the
-        // (briefly cached) story does not know yet, say one added a moment ago,
-        // falls back to reading the claims with their cards.
-        const storyCards = new Map(story.cards.map(card => [card.id, card]));
-        const claims = claimRows.every(claim => storyCards.has(claim.cardId))
-          ? claimRows.map(claim => ({ ...claim, card: storyCards.get(claim.cardId) ?? null }))
-          : await listSessionClaims(ctx.db, session.id);
         // Discoveries and the ending are earned: only chapters this team
         // completed, and the ending once it completed every chapter.
         // A stage room: a group plays one stage, and the story ends for all

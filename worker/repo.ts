@@ -981,21 +981,6 @@ export async function listSessionClaims(db: Db, sessionId: number) {
   return rows.map(claimWithCard);
 }
 
-/**
- * The session's claims without their cards. A session with many moves makes
- * the `cards(*)` join the largest part of game.state, and the caller usually
- * holds every card of the story already (see game.state).
- */
-export async function listSessionClaimRows(db: Db, sessionId: number) {
-  const rows = await unwrap<ClaimRow[]>(
-    db
-      .from("card_claims")
-      .select("id, session_id, card_id, team_id, player_id, status, claimed_at, resolved_at")
-      .eq("session_id", sessionId)
-  );
-  return rows.map(claimWithCard);
-}
-
 export async function listDiscoveries(db: Db, sessionId: number, teamId: number, stageId: number) {
   return unwrap<{ id: number; piece_id: number; discovered_at: string }[]>(
     db
