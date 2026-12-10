@@ -22,6 +22,7 @@
     "worker:deploy": "node scripts/prepare-worker-assets.mjs && wrangler deploy --config wrangler.worker.jsonc",
     "worker:dry-run": "node scripts/prepare-worker-assets.mjs && wrangler deploy --config wrangler.worker.jsonc --dry-run --outdir .wrangler/dry-run",
     "realtime:verify": "node scripts/verify-realtime.mjs",
+    "load:test": "node scripts/load-test.mjs",
     "browser:install": "playwright install chromium",
     "browser:accept": "node scripts/browser-acceptance.mjs",
     "nahumia:accept": "node scripts/nahumia-acceptance.mjs",
