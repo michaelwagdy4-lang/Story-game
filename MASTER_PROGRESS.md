@@ -1,5 +1,9 @@
 # StoryQuest Master Progress
 
+> **Outdated.** This describes the legacy Express/MySQL/Manus backend. The
+> live app runs on a Cloudflare Worker with Supabase: see
+> `docs/DEPLOYMENT_ROLLBACK.md`, `docs/WORKER_API.md` and `CHANGELOG.md`.
+
 | Area | Status | Evidence |
 |---|---|---|
 | Foundation, authentication, roles, theme | VERIFIED | Phase 1 checkpoint `7c3b460d87e8a6e9970694f19560a6a5a2f7a9e8`; existing checks passed |

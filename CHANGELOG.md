@@ -6,6 +6,34 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### ELIORA — gameplay integrity, security and admin fixes (PRs #44–#49)
+
+Database migrations in this group must be applied to production with
+`npx supabase db push` (see `docs/DEPLOYMENT_ROLLBACK.md`):
+`20261212120000_gameplay_concurrency`, `20261212130000_security_hardening`,
+`20261212140000_puzzle_config_safety`. The Worker works before and after.
+
+- **Added — accounts with a password (#44).** A super admin can add a user
+  with a password and role, and reset another user's password; every
+  signed-in user can change their own password under My account.
+- **Fixed — card races (#45).** Placing, answering and returning a card are
+  judged under the team lock, so two moves can no longer score the same card
+  or return a card that was just placed. A team's next stage is the lowest
+  stage number left, and a game completes exactly once.
+- **Security (#46).** Players can no longer read claims or score rows
+  directly; only super admins move stories in or out of published/archived;
+  decoy cards are shown as information cards; a room is started only from
+  open, lobby or countdown.
+- **Fixed — creating a room (#47).** The form checks the name (2+ characters)
+  and password (empty or 4+), the error names the field at fault instead of
+  "an unexpected error", and a failed room leaves no half-made room behind.
+- **Fixed — saving a stage's puzzle erased game history (#48).** Old pieces
+  are retired, not deleted, in one transaction, and the layout cannot change
+  while a game of the story is running.
+- **Fixed — publish check (#49).** A stage's category requirement counts only
+  the stage's own cards, which are the only ones the game accepts on it.
+  Creating a user removes the login again if its profile cannot be saved.
+
 ### ELIORA — recover from a deploy in an open tab
 
 - **Fixed — "Failed to fetch dynamically imported module"** on the admin

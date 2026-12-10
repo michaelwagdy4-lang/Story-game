@@ -1,5 +1,9 @@
 # StoryQuest — Deployment Plan
 
+> **Outdated.** This describes the legacy Express/MySQL/Manus backend. The
+> live app runs on a Cloudflare Worker with Supabase: see
+> `docs/DEPLOYMENT_ROLLBACK.md`, `docs/WORKER_API.md` and `CHANGELOG.md`.
+
 ## 1. Environments
 
 | Environment | Purpose | Backend | URL |
