@@ -844,7 +844,11 @@ export async function createRoom(
       ...(team.assignedStageId ? { assigned_stage_id: team.assignedStageId } : {}),
     }))
   );
-  if (error) throw error;
+  if (error) {
+    // No half-made room: a room without its teams cannot be played or joined.
+    await db.from("game_rooms").delete().eq("id", room.id);
+    throw toDbError(error, "ROOM_TEAMS_FAILED");
+  }
   return Number(room.id);
 }
 

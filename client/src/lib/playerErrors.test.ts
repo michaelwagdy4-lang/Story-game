@@ -83,3 +83,19 @@ describe("player error messages", () => {
     expect(missing).toEqual([]);
   });
 });
+
+describe("input that breaks the server's rules", () => {
+  it("says which field is wrong instead of a generic error", () => {
+    const tooShort = { message: "[...zod issues...]", data: { code: "BAD_REQUEST", appCode: "INVALID_INPUT", invalidFields: ["password"] } };
+    expect(playerErrorMessage(tooShort)).toBe("كلمة مرور الغرفة يجب أن تكون 4 أحرف على الأقل، أو اتركها فارغة.");
+    setUiLanguage("en");
+    expect(playerErrorMessage(tooShort)).toBe("The room password must be at least 4 characters, or leave it empty.");
+  });
+
+  it("falls back to a clear invalid-input message for other fields", () => {
+    expect(
+      playerErrorMessage({ message: "x", data: { code: "BAD_REQUEST", appCode: "INVALID_INPUT", invalidFields: ["storyId"] } })
+    ).toBe("بعض البيانات غير صحيحة. راجعها وحاول مرة أخرى.");
+  });
+});
+

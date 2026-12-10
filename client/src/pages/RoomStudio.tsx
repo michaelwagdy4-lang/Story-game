@@ -264,11 +264,17 @@ export default function RoomStudio() {
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     if (!form.storyId) return toast.error(tr("اختر قصة منشورة أولًا"));
+    // The same rules the server enforces, said in words instead of "unexpected error".
+    if (form.name.trim().length < 2) return toast.error(tr("اسم الغرفة يجب أن يكون حرفين على الأقل."));
+    const password = form.password.trim();
+    if (password && password.length < 4) {
+      return toast.error(tr("كلمة مرور الغرفة يجب أن تكون 4 أحرف على الأقل، أو اتركها فارغة."));
+    }
     createRoom.mutate({
       name: form.name,
       description: form.description || null,
       storyId: Number(form.storyId),
-      password: form.password || null,
+      password: form.password.trim() || null,
       teamCount: Number(form.teamCount),
       playersPerTeam: Number(form.playersPerTeam),
       countdownSeconds: Number(form.countdownSeconds),
@@ -726,6 +732,8 @@ export default function RoomStudio() {
                 value={form.name}
                 onChange={event => update("name", event.target.value)}
                 required
+                minLength={2}
+                maxLength={180}
                 placeholder={tr("ورشة سفراء الإنجيل")}
               />
             </label>
@@ -748,6 +756,9 @@ export default function RoomStudio() {
                 type="password"
                 value={form.password}
                 onChange={event => update("password", event.target.value)}
+                minLength={4}
+                maxLength={120}
+                autoComplete="new-password"
                 placeholder={tr("اتركها فارغة للدخول المفتوح")}
               />
             </label>

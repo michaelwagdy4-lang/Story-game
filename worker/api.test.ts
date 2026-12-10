@@ -1623,3 +1623,44 @@ describe("stage rooms: one group per stage", () => {
     expect((await callerFor(fake).game.state(session)).deckCount).toBe(0);
   });
 });
+
+describe("creating a room: clear errors, no half-made rooms", () => {
+  const host = (fake: FakeSupabase) =>
+    appRouter.createCaller({
+      db: fake as never,
+      user: { id: HOST_ID, name: "Host", email: "host@example.test", role: "super_admin", lastSignedIn: null },
+    });
+
+  it("names the field that broke the input rules (a too-short password)", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const error = await host(fake)
+      .rooms.create({ name: "Workshop", storyId: 3, password: "abc", teamCount: 2, playersPerTeam: 4 })
+      .catch(caught => caught as TRPCError);
+    expect(error).toBeInstanceOf(TRPCError);
+    const formatter = (appRouter as unknown as {
+      _def: { _config: { errorFormatter: (opts: unknown) => { data: Record<string, unknown> } } };
+    })._def._config.errorFormatter;
+    const shape = formatter({ shape: { data: { code: "BAD_REQUEST" } }, error, type: "mutation", path: "rooms.create", input: {}, ctx: {} });
+    expect(shape.data).toMatchObject({ appCode: "INVALID_INPUT", invalidFields: ["password"] });
+    expect(fake.tables.game_rooms).toHaveLength(1);
+  });
+
+  it("removes the room again when its teams cannot be saved", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const from = fake.from.bind(fake);
+    fake.from = ((table: string) => {
+      const builder = from(table);
+      if (table === "room_teams") {
+        (builder as unknown as { insert: () => Promise<unknown> }).insert = async () => ({
+          data: null,
+          error: { code: "23505", message: "duplicate key value violates unique constraint" },
+        });
+      }
+      return builder;
+    }) as typeof fake.from;
+    await expect(
+      host(fake).rooms.create({ name: "Stage room", storyId: 3, teamCount: 2, playersPerTeam: 4, playMode: "stages" })
+    ).rejects.toBeInstanceOf(TRPCError);
+    expect(fake.tables.game_rooms).toHaveLength(1);
+  });
+});
