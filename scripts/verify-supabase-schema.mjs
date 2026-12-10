@@ -1786,6 +1786,46 @@ try {
     (await db.query("select status from public.card_claims where id = $1", [orderHeldQ.claimId])).rows[0].status === "returned"
   );
 
+  // ---- Saving a puzzle layout keeps game history (20261212140000) ---------
+  const discoveriesOnStageOne = () =>
+    count(db, `select count(*) from public.team_puzzle_discoveries where stage_id = ${orderStageOne}`);
+  const historyBefore = await discoveriesOnStageOne();
+  check("the finished game discovered a piece of stage 1", historyBefore >= 1, String(historyBefore));
+  const grid = [0, 1, 2, 3].map(index => ({
+    piece_index: index, row_index: Math.floor(index / 2), column_index: index % 2,
+    x_percent: (index % 2) * 50, y_percent: Math.floor(index / 2) * 50, width_percent: 50, height_percent: 50,
+  }));
+  const gridConfig = { grid_rows: 2, grid_columns: 2, total_pieces: 4 };
+  const replaced = await db.query("select public.sq_replace_stage_puzzle($1::bigint, $2::jsonb, $3::jsonb) as count", [
+    orderStageOne, JSON.stringify(gridConfig), JSON.stringify(grid),
+  ]);
+  check("a new puzzle layout is saved", Number(replaced.rows[0].count) === 4);
+  check("a finished game keeps its discovered pieces", (await discoveriesOnStageOne()) === historyBefore);
+  check(
+    "the stage now has exactly the new pieces live, the old ones retired",
+    (await count(db, `select count(*) from public.puzzle_pieces where stage_id = ${orderStageOne} and retired_at is null`)) === 4 &&
+      (await count(db, `select count(*) from public.puzzle_pieces where stage_id = ${orderStageOne} and retired_at is not null`)) >= 1
+  );
+  check(
+    "the layout's config matches its pieces",
+    (await count(db, `select count(*) from public.stage_puzzle_configs where stage_id = ${orderStageOne} and total_pieces = 4 and grid_rows = 2`)) === 1
+  );
+  const replacedAgain = await db.query("select public.sq_replace_stage_puzzle($1::bigint, $2::jsonb, $3::jsonb) as count", [
+    orderStageOne, JSON.stringify(gridConfig), JSON.stringify(grid),
+  ]);
+  check("saving the same layout again works (old pieces parked out of the keys)", Number(replacedAgain.rows[0].count) === 4);
+
+  await db.query(`update public.game_rooms set status = 'active' where id = $1`, [orderRoom]);
+  await db.query(`update public.game_sessions set status = 'active' where id = $1`, [orderSession]);
+  await expectRejected(
+    db,
+    "a running game's puzzle cannot be changed under it",
+    `select public.sq_replace_stage_puzzle(${orderStageOne}, '${JSON.stringify(gridConfig)}'::jsonb, '${JSON.stringify(grid)}'::jsonb)`,
+    "STAGE_IN_PLAY"
+  );
+  await db.query(`update public.game_rooms set status = 'completed' where id = $1`, [orderRoom]);
+  await db.query(`update public.game_sessions set status = 'completed' where id = $1`, [orderSession]);
+
   await resetRole(db);
 } finally {
   await db.close();

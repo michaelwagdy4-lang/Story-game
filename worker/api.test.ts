@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { TRPCError } from "@trpc/server";
 import { appCodeOf, appRouter } from "./router";
 import { verifyRoomPassword } from "./roomSecurity";
-import { closeRoomRecorded } from "./repo";
+import { closeRoomRecorded, savePuzzleConfig } from "./repo";
 import { FakeSupabase, type Tables } from "./testing/fake-supabase";
 
 const GUEST_TOKEN = "guest-session-token-1234567890";
@@ -1707,6 +1707,46 @@ describe("starting a room (rooms.activate)", () => {
     const { fake, calls } = withRoomStatus("active");
     await expect(as(fake, HOST_ID, "game_host").rooms.activate({ roomId: 9 })).resolves.toEqual({ success: true });
     expect(calls).toEqual([]);
+  });
+});
+
+describe("saving a stage's puzzle layout keeps game history", () => {
+  const config = {
+    puzzle_type: "grid", reveal_strategy: "sequential", difficulty: "medium",
+    grid_rows: 1, grid_columns: 2, total_pieces: 2, image_url: null,
+  } as never;
+  const pieces = [0, 1].map(index => ({
+    piece_index: index, row_index: 0, column_index: index,
+    x_percent: index * 50, y_percent: 0, width_percent: 50, height_percent: 100,
+  }));
+
+  it("replaces the pieces in one database call when the database has it", async () => {
+    const fake = new FakeSupabase({ ...fixtures(), stage_puzzle_configs: [] });
+    const calls: Record<string, unknown>[] = [];
+    fake.rpcHandlers.sq_replace_stage_puzzle = args => {
+      calls.push(args);
+      return 2;
+    };
+    await savePuzzleConfig(fake as never, 1, config, pieces);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ p_stage_id: 1, p_pieces: pieces });
+    // The old piece was not deleted by the Worker.
+    expect(fake.tables.puzzle_pieces.map(row => row.id)).toContain(21);
+  });
+
+  it("refuses while a game of the story is running, if the database is not migrated yet", async () => {
+    const fake = new FakeSupabase({ ...fixtures(), stage_puzzle_configs: [] });
+    await expect(savePuzzleConfig(fake as never, 1, config, pieces)).rejects.toMatchObject({ code: "STAGE_IN_PLAY" });
+    expect(fake.tables.puzzle_pieces.map(row => row.id)).toEqual([21]);
+  });
+
+  it("passes on the database's refusal instead of saving half a layout", async () => {
+    const fake = new FakeSupabase({ ...fixtures(), stage_puzzle_configs: [] });
+    fake.rpcHandlers.sq_replace_stage_puzzle = () => {
+      throw new Error("STAGE_IN_PLAY: a game is running");
+    };
+    await expect(savePuzzleConfig(fake as never, 1, config, pieces)).rejects.toMatchObject({ code: "STAGE_IN_PLAY" });
+    expect(fake.tables.puzzle_pieces.map(row => row.id)).toEqual([21]);
   });
 });
 

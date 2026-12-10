@@ -662,18 +662,46 @@ export async function savePuzzleConfig(
   config: Omit<PuzzleConfigRow, "id" | "stage_id">,
   pieces: { piece_index: number; row_index: number; column_index: number; x_percent: number; y_percent: number; width_percent: number; height_percent: number }[]
 ) {
-  await db.from("stage_puzzle_configs").upsert(
-    { stage_id: stageId, ...config },
-    { onConflict: "stage_id" }
-  );
-  await db.from("puzzle_pieces").delete().eq("stage_id", stageId);
-  if (pieces.length) {
-    const { error } = await db.from("puzzle_pieces").insert(
-      pieces.map(piece => ({ stage_id: stageId, ...piece }))
+  // One transaction that retires (never deletes) the old pieces, so past games
+  // keep their discovered pieces, and refuses while a game is running.
+  const atomic = await db.rpc("sq_replace_stage_puzzle", {
+    p_stage_id: stageId,
+    p_config: config,
+    p_pieces: pieces,
+  });
+  if (atomic.error && !isMissingFunction(atomic.error)) throw toDbError(atomic.error);
+  if (atomic.error) {
+    // Database not migrated yet (20261212140000): the previous path, but never
+    // under a running game, and with every step checked.
+    const stage = await unwrap<{ story_id: number } | null>(
+      db.from("story_stages").select("story_id").eq("id", stageId).maybeSingle()
     );
-    if (error) throw error;
+    if (stage && (await storyHasRunningGame(db, Number(stage.story_id)))) {
+      throw new DbError("STAGE_IN_PLAY", "A game of this story is running; change the puzzle after it ends");
+    }
+    const upserted = await db.from("stage_puzzle_configs").upsert({ stage_id: stageId, ...config }, { onConflict: "stage_id" });
+    if (upserted.error) throw toDbError(upserted.error);
+    const removed = await db.from("puzzle_pieces").delete().eq("stage_id", stageId);
+    if (removed.error) throw toDbError(removed.error);
+    if (pieces.length) {
+      const { error } = await db.from("puzzle_pieces").insert(pieces.map(piece => ({ stage_id: stageId, ...piece })));
+      if (error) throw toDbError(error);
+    }
   }
   return { config: await getPuzzleConfig(db, stageId), pieceCount: pieces.length };
+}
+
+/** PostgREST's answer when a function does not exist (database not migrated yet). */
+export function isMissingFunction(error: { code?: string; message?: string }): boolean {
+  return error.code === "PGRST202" || /could not find the function/i.test(error.message ?? "");
+}
+
+/** A game of this story is counting down, running or paused. */
+async function storyHasRunningGame(db: Db, storyId: number): Promise<boolean> {
+  const rooms = await unwrap<{ id: number }[]>(
+    db.from("game_rooms").select("id").eq("story_id", storyId).in("status", ["active", "paused", "countdown"])
+  );
+  return rooms.length > 0;
 }
 
 // ---------------------------------------------------------------------------

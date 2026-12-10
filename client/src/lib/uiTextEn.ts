@@ -1041,6 +1041,7 @@ export const UI_TEXT_EN: Record<string, string> = {
   "كلمة المرور الحالية": "Current password",
   "تأكيد كلمة المرور الجديدة": "Confirm new password",
   "حسابي · تغيير كلمة المرور": "My account · Change password",
+  "توجد لعبة جارية على هذه القصة. عدّل الصورة بعد انتهائها.": "A game of this story is running. Change the picture after it ends.",
   "اسم الغرفة يجب أن يكون حرفين على الأقل.": "The room name must be at least 2 characters.",
   "كلمة مرور الغرفة يجب أن تكون 4 أحرف على الأقل، أو اتركها فارغة.": "The room password must be at least 4 characters, or leave it empty.",
   "الاسم قصير جدًا أو طويل جدًا (حرفان على الأقل).": "The name is too short or too long (at least 2 characters).",
