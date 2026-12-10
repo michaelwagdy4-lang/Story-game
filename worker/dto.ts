@@ -75,6 +75,14 @@ const toNullableNumber = (value: number | string | null | undefined): number | n
   value === null || value === undefined ? null : Number(value);
 
 /**
+ * A decoy must look like any other card: its "distractor" type is shown to
+ * players as a plain information card.
+ */
+export function playerCardType(cardType: string | null | undefined): string {
+  return !cardType || cardType === "distractor" ? "information" : cardType;
+}
+
+/**
  * Player-facing card. Never includes answers or explanations, nor the stage
  * or the decoy flag: the deck mixes every stage, and those would give the
  * answer away.
@@ -91,7 +99,7 @@ export function publicCard(row: CardRow): PublicCard {
     title: row.title,
     body: row.body,
     detail: row.detail ?? null,
-    cardType: row.card_type,
+    cardType: playerCardType((source.card_type ?? source.cardType) as string),
     difficulty: row.difficulty,
     biblicalReference: row.biblical_reference ?? null,
     question: row.question ?? null,
