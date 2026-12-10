@@ -87,7 +87,7 @@ import { loadDashboard } from "./dashboard";
 import { contentCache } from "./contentCache";
 import { notifyRoom, startRoomCountdown } from "./notify";
 import { AVATAR_KEY_MAX_LENGTH, isValidAvatarKey } from "../shared/avatar";
-import { publicCard, publicStage, publicStory } from "./dto";
+import { maskUnrevealedStageImages, publicCard, publicStage, publicStory } from "./dto";
 import { DbError, toDbError } from "./supabase";
 import {
   createWithRoomCodeRetries,
@@ -2174,7 +2174,11 @@ export const appRouter = router({
             closure: roomClosureDto(room),
           },
           story: story.story,
-          stages: story.stages,
+          stages: maskUnrevealedStageImages(
+            story.stages,
+            progress ? [...completedStageIds, progress.stageId] : completedStageIds,
+            finishedStory
+          ),
           player: {
             id: player.id,
             displayName: player.display_name,

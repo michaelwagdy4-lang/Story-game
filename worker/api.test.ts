@@ -291,6 +291,62 @@ describe("game.state (H1)", () => {
   });
 });
 
+describe("stage pictures before they are played", () => {
+  function twoStages() {
+    const data = fixtures();
+    data.story_stages.push({
+      ...data.story_stages[0],
+      id: 2,
+      stage_number: 2,
+      title: "The Feast",
+      image_path: "https://example.test/stage-2-original.jpg",
+      blurred_image_path: "https://example.test/stage-2-blurred.jpg",
+    });
+    return data;
+  }
+
+  it("the lobby of a stage room carries only blurred pictures, never an original", async () => {
+    const data = twoStages();
+    data.game_rooms[0].play_mode = "stages";
+    data.game_rooms[0].status = "waiting";
+    const lobby = await callerFor(new FakeSupabase(data)).rooms.getLobby({ code: "ABC123" });
+    const serialized = JSON.stringify(lobby);
+    expect(lobby.stages).toHaveLength(2);
+    expect(serialized).not.toContain("stage-1.jpg");
+    expect(serialized).not.toContain("stage-2-original.jpg");
+    expect(serialized).not.toContain("imageUrl");
+    expect(lobby.stages.map(stage => stage.blurredImageUrl)).toEqual([null, "https://example.test/stage-2-blurred.jpg"]);
+  });
+
+  it("game state reveals the original only for the stage being played", async () => {
+    const state = await callerFor(new FakeSupabase(twoStages())).game.state({
+      code: "ABC123",
+      playerId: 5,
+      guestSession: GUEST_TOKEN,
+    });
+    expect(state.stages.find(stage => stage.id === 1)?.imageUrl).toBe("https://example.test/stage-1.jpg");
+    expect(state.stages.find(stage => stage.id === 2)?.imageUrl).toBeNull();
+    expect(state.stages.find(stage => stage.id === 2)?.blurredImageUrl).toBe("https://example.test/stage-2-blurred.jpg");
+    expect(JSON.stringify(state)).not.toContain("stage-2-original.jpg");
+  });
+
+  it("a finished stage's original is shown again", async () => {
+    const data = twoStages();
+    data.team_stage_progress[0].status = "completed";
+    data.team_stage_progress[0].completed_at = "2026-11-30T09:30:00.000Z";
+    data.team_stage_progress.push({ ...data.team_stage_progress[0], id: 5, stage_id: 2, status: "playing", completed_at: null });
+    const state = await callerFor(new FakeSupabase(data)).game.state({
+      code: "ABC123",
+      playerId: 5,
+      guestSession: GUEST_TOKEN,
+    });
+    expect(state.stages.map(stage => stage.imageUrl)).toEqual([
+      "https://example.test/stage-1.jpg",
+      "https://example.test/stage-2-original.jpg",
+    ]);
+  });
+});
+
 describe("rooms.getLobby privacy", () => {
   it("omits account identifiers and exact activity timestamps from public lobby data", async () => {
     const fake = new FakeSupabase(fixtures());

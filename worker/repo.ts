@@ -788,7 +788,8 @@ export async function getLobby(db: Db, roomId: number) {
         title: dto.title,
         subtitle: dto.subtitle,
         description: dto.description,
-        imageUrl: dto.imageUrl,
+        // The lobby is before gameplay: never the original picture, only the
+        // blurred one (the client draws a neutral placeholder without it).
         blurredImageUrl: dto.blurredImageUrl,
       };
     }),

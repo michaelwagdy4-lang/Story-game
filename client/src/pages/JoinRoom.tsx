@@ -522,7 +522,8 @@ export default function JoinRoom() {
               >
                 {stage && (
                   <div className="join-stage__art" aria-hidden="true">
-                    {(stage.blurredImageUrl || stage.imageUrl) && <img src={stage.blurredImageUrl || stage.imageUrl || ""} alt="" />}
+                    {/* Only the blurred picture before play; without one, the panel's gradient stands in. */}
+                    {stage.blurredImageUrl && <img src={stage.blurredImageUrl} alt="" />}
                     <span>{tr("المرحلة {n}", { n: stage.stageNumber })}</span>
                   </div>
                 )}
