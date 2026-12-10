@@ -39,3 +39,32 @@ describe("puzzle geometry", () => {
     expect(puzzleIssues({ rows: 3, columns: 3, totalPieces: 9 }).map(issue => issue.code)).toEqual(["INSUFFICIENT_CARDS"]);
   });
 });
+
+describe("category requirements count only the stage's own cards", () => {
+  const limits = [{ stageId: 10, categoryId: 1, requiredCount: 3, maxCount: 3 }];
+  const prayer = (id: number, stageId: number | null) => ({
+    id, title: `صلاة ${id}`, stageId, active: true, isDistractor: false, cardType: "event", categoryId: 1,
+  });
+  const config = [{ stageId: 10, rows: 1, columns: 3, totalPieces: 3 }];
+
+  it("does not count story-wide cards, which the game never accepts on a stage", () => {
+    const result = validateStoryForPublishing(
+      { stages: [stage], cards: [prayer(1, 10), prayer(2, null), prayer(3, null)] },
+      config,
+      "published",
+      { limits }
+    );
+    expect(result.issues.map(issue => issue.code)).toContain("INSUFFICIENT_CATEGORY_CARDS");
+    expect(result.valid).toBe(false);
+  });
+
+  it("passes when the stage has enough cards of its own", () => {
+    const result = validateStoryForPublishing(
+      { stages: [stage], cards: [prayer(1, 10), prayer(2, 10), prayer(3, 10)] },
+      config,
+      "published",
+      { limits }
+    );
+    expect(result.issues.map(issue => issue.code)).not.toContain("INSUFFICIENT_CATEGORY_CARDS");
+  });
+});

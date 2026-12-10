@@ -704,6 +704,23 @@ describe("administration: audit log, users and roles", () => {
     ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 
+  it("removes the new login again when its profile cannot be saved, so the admin can retry", async () => {
+    const fake = new FakeSupabase(adminFixtures());
+    const from = fake.from.bind(fake);
+    fake.from = ((table: string) => {
+      const builder = from(table);
+      if (table === "profiles") {
+        builder.upsert = () => Promise.resolve({ data: null, error: { message: "profile write failed", code: "XX000" } }) as never;
+      }
+      return builder;
+    }) as typeof fake.from;
+    await expect(
+      as(fake, ADMIN_ID, "super_admin").users.create({ email: "half@example.test", name: "Half", password: "long-enough", role: "content_admin" })
+    ).rejects.toBeInstanceOf(TRPCError);
+    expect(fake.authUsers).toEqual([]);
+    expect(fake.tables.audit_events.some(event => event.action === "user.created")).toBe(false);
+  });
+
   it("only lets a super administrator create users or reset passwords, with strong enough passwords", async () => {
     const fake = new FakeSupabase(adminFixtures());
     await expect(

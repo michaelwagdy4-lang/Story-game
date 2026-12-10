@@ -701,7 +701,12 @@ export const appRouter = router({
           const { error: profileError } = await ctx.db
             .from("profiles")
             .upsert({ id: userId, email: input.email, display_name: input.name, role: input.role }, { onConflict: "id" });
-          if (profileError) throw toDbError(profileError);
+          if (profileError) {
+            // Without a profile the account has no role and cannot be managed
+            // here; remove the login so the admin can simply try again.
+            await ctx.db.auth.admin.deleteUser(userId).catch(() => undefined);
+            throw toDbError(profileError);
+          }
           await recordAuditEvent(ctx.db, {
             actorId: ctx.user.id,
             action: "user.created",

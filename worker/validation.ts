@@ -143,12 +143,11 @@ export function validateStoryForPublishing(
           message: `الحد الأقصى لفئة «${categoryNames.get(limit.categoryId) ?? limit.categoryId}» يجب أن يكون أكبر من أو يساوي المطلوب.`,
         });
       }
-      const eligible = workspace.cards.filter(
-        card =>
-          card.active &&
-          !card.isDistractor &&
-          card.categoryId === limit.categoryId &&
-          (card.stageId === null || card.stageId === stage.id)
+      // Only this stage's own cards can be accepted on it: sq_place_card and
+      // sq_submit_answer judge a story-wide card (no stage) as not a match, so
+      // counting those here let a stage pass that could never be finished.
+      const eligible = stageCards.filter(
+        card => card.active && !card.isDistractor && card.categoryId === limit.categoryId
       ).length;
       if (eligible < limit.requiredCount) {
         issues.push({

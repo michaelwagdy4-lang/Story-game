@@ -279,6 +279,11 @@ export class FakeSupabase {
         this.authUsers.push({ id, email: input.email, password: input.password });
         return { data: { user: { id, email: input.email } }, error: null };
       },
+      deleteUser: async (id: string) => {
+        const index = this.authUsers.findIndex(user => user.id === id);
+        if (index >= 0) this.authUsers.splice(index, 1);
+        return { data: {}, error: null };
+      },
       updateUserById: async (id: string, patch: { password?: string }) => {
         const user = this.authUsers.find(entry => entry.id === id);
         if (user && patch.password) user.password = patch.password;
