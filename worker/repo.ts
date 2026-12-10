@@ -908,17 +908,24 @@ export async function getSessionByRoom(db: Db, roomId: number) {
 }
 
 export async function getTeamProgress(db: Db, sessionId: number, teamId: number) {
-  const row = await unwrap<(ProgressRow & { story_stages: StageRow | null }) | null>(
+  const rows = await unwrap<(ProgressRow & { story_stages: StageRow | null })[]>(
     db
       .from("team_stage_progress")
       .select("*, story_stages(*)")
       .eq("session_id", sessionId)
       .eq("team_id", teamId)
       .neq("status", "completed")
-      .order("stage_id")
-      .limit(1)
-      .maybeSingle()
   );
+  // The playing stage, else the next one by stage NUMBER (ids and numbers can
+  // disagree once stages are renumbered).
+  const row = rows
+    .filter(candidate => candidate.story_stages)
+    .sort(
+      (a, b) =>
+        Number(b.status === "playing") - Number(a.status === "playing") ||
+        Number(a.story_stages!.stage_number) - Number(b.story_stages!.stage_number) ||
+        Number(a.stage_id) - Number(b.stage_id)
+    )[0];
   if (!row || !row.story_stages) return null;
   return progressDto(row, row.story_stages);
 }
