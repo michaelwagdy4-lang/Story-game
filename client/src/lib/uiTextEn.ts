@@ -1042,4 +1042,13 @@ export const UI_TEXT_EN: Record<string, string> = {
   "تأكيد كلمة المرور الجديدة": "Confirm new password",
   "حسابي · تغيير كلمة المرور": "My account · Change password",
   "توجد لعبة جارية على هذه القصة. عدّل الصورة بعد انتهائها.": "A game of this story is running. Change the picture after it ends.",
+  "اسم الغرفة يجب أن يكون حرفين على الأقل.": "The room name must be at least 2 characters.",
+  "كلمة مرور الغرفة يجب أن تكون 4 أحرف على الأقل، أو اتركها فارغة.": "The room password must be at least 4 characters, or leave it empty.",
+  "الاسم قصير جدًا أو طويل جدًا (حرفان على الأقل).": "The name is too short or too long (at least 2 characters).",
+  "عدد اللاعبين في كل فريق يجب أن يكون بين 1 و20.": "Players per team must be between 1 and 20.",
+  "عدد الفرق يجب أن يكون بين 2 و12.": "The number of teams must be between 2 and 12.",
+  "مدة العد التنازلي يجب أن تكون بين 3 و30 ثانية.": "The countdown must be between 3 and 30 seconds.",
+  "الوصف طويل جدًا.": "The description is too long.",
+  "البريد الإلكتروني غير صالح.": "The e-mail address is not valid.",
+  "بعض البيانات غير صحيحة. راجعها وحاول مرة أخرى.": "Some details are not valid. Check them and try again.",
 };

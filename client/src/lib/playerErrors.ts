@@ -11,7 +11,12 @@ import { tr } from "./uiText";
 type ErrorLike =
   | {
       message?: string;
-      data?: { code?: string | null; appCode?: string | null; httpStatus?: number } | null;
+      data?: {
+        code?: string | null;
+        appCode?: string | null;
+        httpStatus?: number;
+        invalidFields?: string[] | null;
+      } | null;
     }
   | null
   | undefined;
@@ -23,6 +28,18 @@ export type ErrorContext = {
 
 const GENERIC = "حدث خطأ غير متوقع. حاول مرة أخرى.";
 const NETWORK = "تعذّر الاتصال بالخادم. تحقق من اتصالك وحاول مرة أخرى.";
+
+/** A field that failed the server's input rules → what to tell the person. */
+const BY_FIELD: Record<string, string> = {
+  name: "الاسم قصير جدًا أو طويل جدًا (حرفان على الأقل).",
+  password: "كلمة مرور الغرفة يجب أن تكون 4 أحرف على الأقل، أو اتركها فارغة.",
+  playersPerTeam: "عدد اللاعبين في كل فريق يجب أن يكون بين 1 و20.",
+  teamCount: "عدد الفرق يجب أن يكون بين 2 و12.",
+  countdownSeconds: "مدة العد التنازلي يجب أن تكون بين 3 و30 ثانية.",
+  description: "الوصف طويل جدًا.",
+  email: "البريد الإلكتروني غير صالح.",
+};
+const INVALID_INPUT = "بعض البيانات غير صحيحة. راجعها وحاول مرة أخرى.";
 
 /** Machine code → Arabic source copy (translated by `tr` at call time). */
 const BY_CODE: Record<string, string | ((ctx: ErrorContext) => string)> = {
@@ -159,6 +176,11 @@ export function playerErrorMessage(error: unknown, ctx: ErrorContext = {}): stri
   const err = error as ErrorLike;
   const message = (err?.message ?? "").trim();
 
+  if (err?.data?.appCode === "INVALID_INPUT") {
+    const field = (err.data.invalidFields ?? []).map(path => path.split(".")[0]).find(name => BY_FIELD[name]);
+    return tr(field ? BY_FIELD[field] : INVALID_INPUT);
+  }
+
   const code = errorCode(error);
   const localized = code ? fromCode(code, ctx) : null;
   if (localized) return localized;
@@ -185,6 +207,8 @@ export function playerErrorMessage(error: unknown, ctx: ErrorContext = {}): stri
 export const PLAYER_ERROR_SOURCES: string[] = [
   GENERIC,
   NETWORK,
+  INVALID_INPUT,
+  ...Object.values(BY_FIELD),
   "محاولات كثيرة. حاول مرة أخرى بعد {seconds} ثانية.",
   "غرفة المراحل تدعم حتى {count} مرحلة.",
   ...Object.values(ADMIN_MESSAGES),
