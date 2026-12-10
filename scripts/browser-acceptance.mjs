@@ -401,6 +401,8 @@ async function drawCard(page) {
     .then(() => true)
     .catch(() => false);
   if (!enabled) throw new Error(`the deck draw button never became enabled (${JSON.stringify(await readBoard(page))})`);
+  // Toasts accumulate over the whole run: judge only the ones this draw raised.
+  const toastsBefore = (await readBoard(page)).toasts.length;
   // A story moment (another player's move completed a chapter) can open just
   // as the player reaches for the deck; close it first, as a player would.
   for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -421,7 +423,19 @@ async function drawCard(page) {
     async () => {
       const board = await readBoard(page);
       if (board.claim) return board;
-      const error = board.toasts.find(toast => /تعذّر|لا يوجد|فشل|خطأ/.test(toast) && !toast.startsWith("تم سحب"));
+      // The draw can be refused legitimately in a two-team race: the other
+      // team's last move ended the story, or a teammate's move finished this
+      // team's stage. Then there is nothing to draw and the caller moves on.
+      if (board.results || teamFinished(board) || teamWaiting(board)) return board;
+      const fresh = board.toasts.slice(toastsBefore);
+      // The refusal toast can arrive before the board shows why (TEAM_COMPLETED,
+      // DECK_EMPTY, GAME_NOT_ACTIVE once the story ended): same outcome.
+      if (fresh.some(toast => /أكمل فريقك القصة|لا توجد كروت متاحة|الجلسة غير نشطة/.test(toast))) return board;
+      // Any other refusal fails at once with its message instead of waiting
+      // out the timeout behind a toast the pattern did not know.
+      const error = fresh.find(
+        toast => /تعذّر|لا يوجد|فشل|خطأ|معك كارت/.test(toast) && !toast.startsWith("تم سحب")
+      );
       if (error) throw new Error(error);
       return null;
     },
