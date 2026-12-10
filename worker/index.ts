@@ -70,6 +70,36 @@ function rateLimit(key: string, limit: number, windowMs: number): { allowed: boo
   return { allowed: true, retryAfter: 0 };
 }
 
+// A whole group often plays from one Wi-Fi network, so many players share one
+// IP address: every move makes every player reload the game state. The
+// per-device budget is what one browser may use; the per-IP ceiling is high
+// enough for a full room on one network and still stops a runaway client.
+// (Measured with `pnpm load:test`: 25 players on one IP against the old
+// 120/600-per-IP limits had 692 state reads and 63 moves refused in 20 s.)
+export const TRPC_LIMITS = {
+  device: { write: 120, read: 1_200 },
+  ip: { write: 3_000, read: 60_000 },
+  windowMs: 60_000,
+} as const;
+
+/** The random id each browser keeps for itself (see client/src/lib/deviceId.ts). */
+function deviceKey(request: Request): string | null {
+  const value = request.headers.get("x-sq-device")?.trim() ?? "";
+  return /^[A-Za-z0-9-]{8,64}$/.test(value) ? value : null;
+}
+
+export function trpcRateLimit(request: Request): { allowed: boolean; retryAfter: number } {
+  const kind = request.method !== "GET" ? "write" : "read";
+  const ip = clientKey(request);
+  const perIp = rateLimit(`ip:${ip}:${kind}`, TRPC_LIMITS.ip[kind], TRPC_LIMITS.windowMs);
+  if (!perIp.allowed) return perIp;
+  const device = deviceKey(request);
+  // A request without a device id (an old open tab, a script) is held to the
+  // per-device budget for its IP, as before this change.
+  const key = device ? `device:${ip}:${device}:${kind}` : `ip-only:${ip}:${kind}`;
+  return rateLimit(key, TRPC_LIMITS.device[kind], TRPC_LIMITS.windowMs);
+}
+
 function clientKey(request: Request): string {
   return (
     request.headers.get("cf-connecting-ip") ??
@@ -126,7 +156,7 @@ export default {
         status: 204,
         headers: {
           "access-control-allow-origin": env.APP_ORIGIN ?? url.origin,
-          "access-control-allow-headers": "authorization,content-type",
+          "access-control-allow-headers": "authorization,content-type,x-sq-device",
           "access-control-allow-methods": "GET,POST,OPTIONS",
           "access-control-max-age": "86400",
         },
@@ -164,12 +194,7 @@ export default {
     }
 
     if (url.pathname.startsWith("/api/trpc")) {
-      const isMutation = request.method !== "GET";
-      const limit = rateLimit(
-        `${clientKey(request)}:${isMutation ? "write" : "read"}`,
-        isMutation ? 120 : 600,
-        60_000
-      );
+      const limit = trpcRateLimit(request);
       if (!limit.allowed) {
         return json({ error: "Too many requests" }, 429, { "retry-after": String(limit.retryAfter) });
       }

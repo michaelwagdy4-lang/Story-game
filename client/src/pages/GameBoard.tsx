@@ -108,10 +108,12 @@ export default function GameBoard() {
   const refetchTimer = useRef<number | null>(null);
   useEffect(() => {
     if (channel.gameRevision === 0 || refetchTimer.current !== null) return;
+    // A short random spread, so every player of a room does not reload at the
+    // same instant after a move.
     refetchTimer.current = window.setTimeout(() => {
       refetchTimer.current = null;
       void utils.game.state.invalidate();
-    }, 120);
+    }, 120 + Math.floor(Math.random() * 280));
   }, [channel.gameRevision, utils]);
   useEffect(
     () => () => {
