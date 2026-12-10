@@ -100,6 +100,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          # Keep Gradle's dependency cache between runs, so a build does not have to
+          # download every artifact from Maven Central again (which answers 429 when busy).
+          cache: gradle
       # GitHub's ubuntu runners ship the Android SDK preinstalled, so use it as-is
       # instead of a setup action that trips over the existing ANDROID_HOME.
       - name: Verify Android SDK
@@ -165,12 +168,22 @@ jobs:
           fi
           echo "Building variants: $VARIANTS"
           set -o pipefail
-          if ! ./gradlew "assemblePlayer${VARIANTS}" "assembleAdmin${VARIANTS}" --no-daemon --stacktrace 2>&1 | tee gradle-build.log; then
+          # Retry only when a package registry refused or throttled a download; a
+          # compile or test failure fails at once.
+          for attempt in 1 2 3; do
+            if ./gradlew "assemblePlayer${VARIANTS}" "assembleAdmin${VARIANTS}" --no-daemon --stacktrace 2>&1 | tee gradle-build.log; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -qE "status code (429|50[234])|Could not GET 'https://|Read timed out|Connection reset" gradle-build.log; then
+              echo "::warning::Package registry refused a download (attempt $attempt); retrying in $((attempt * 45))s."
+              sleep $((attempt * 45))
+              continue
+            fi
             echo "::group::Gradle error summary"
             grep -nE "FAILURE|What went wrong|> Task .* FAILED|error:|Caused by" gradle-build.log | head -80 || true
             echo "::endgroup::"
             exit 1
-          fi
+          done
 
       - name: Collect, verify and checksum APKs
         shell: bash
