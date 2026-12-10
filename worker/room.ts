@@ -114,7 +114,10 @@ export class RoomCoordinator {
     const url = new URL(request.url);
     const playerId = Number(url.searchParams.get("playerId") ?? 0);
     const guestSession = url.searchParams.get("guestSession") ?? "";
-    const roomCode = (url.searchParams.get("code") ?? url.pathname.split("/").pop() ?? "").toUpperCase();
+    // The room code comes from the path only: the Worker picks this Durable
+    // Object by the path, so a different code in the query string would let a
+    // seat in one room join another room's channel.
+    const roomCode = (url.pathname.split("/").pop() ?? "").toUpperCase();
 
     if (!Number.isInteger(playerId) || playerId <= 0 || guestSession.length < 16 || !roomCode) {
       return json({ error: "playerId, guestSession and room code are required" }, 400);

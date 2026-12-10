@@ -397,6 +397,14 @@ async function main() {
     );
     check(wrongRoom === 404, "a player cannot attach to another room", `got ${wrongRoom}`);
 
+    // The seat's own code in the query string must not unlock another room's
+    // channel: the Durable Object is chosen by the path.
+    const smuggled = await handshakeStatus(
+      workerPort,
+      `/api/ws/room/ZZZZ99?code=${ROOM_CODE}&playerId=${playerB}&guestSession=${GUEST_SESSION}`
+    );
+    check(smuggled === 404, "a seat cannot join another room's channel via ?code=", `got ${smuggled}`);
+
     const plainPost = await fetch(`http://127.0.0.1:${workerPort}/api/ws/room/${ROOM_CODE}`, {
       method: "POST",
       body: JSON.stringify({ type: "game:update", reason: "placeCard" }),
@@ -825,11 +833,15 @@ async function main() {
     );
 
     await sleep(700);
+    // The rejected card went back to the shared deck, so every client hears
+    // one game:update for it (and nothing else): their deck count changed.
+    const rejectUpdates = events =>
+      events.filter(event => event.type === "game:update" && event.reason === "placeCard").length;
     check(
-      host.events.slice(hostBeforeReject).every(event => event.type !== "game:update") &&
-        viewer.events.slice(viewerBeforeReject).every(event => event.type !== "game:update"),
-      "a category-full rejection broadcasts no game:update",
-      `A=${host.events.slice(hostBeforeReject).length} B=${viewer.events.slice(viewerBeforeReject).length}`
+      rejectUpdates(host.events.slice(hostBeforeReject)) === 1 &&
+        rejectUpdates(viewer.events.slice(viewerBeforeReject)) === 1,
+      "a category-full rejection tells every client the card is back in the deck",
+      `A=${rejectUpdates(host.events.slice(hostBeforeReject))} B=${rejectUpdates(viewer.events.slice(viewerBeforeReject))}`
     );
 
     const rejectedClaim = await supabase.query(

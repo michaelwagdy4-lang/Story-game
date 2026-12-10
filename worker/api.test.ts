@@ -248,6 +248,41 @@ describe("game.state (H1)", () => {
     expect(fake.tables.card_claims[0].status).toBe("returned");
   });
 
+  it("returns a card through the locked database function when it exists", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const calls: Record<string, unknown>[] = [];
+    fake.rpcHandlers.sq_return_card = args => {
+      calls.push(args);
+      return { returned: true, alreadyProcessed: true };
+    };
+    await expect(
+      callerFor(fake).game.returnCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN })
+    ).resolves.toEqual({ success: true });
+    expect(calls).toEqual([{ p_claim_id: 33, p_player_id: 5, p_guest_session_hash: guestHash }]);
+    // The Worker no longer writes the claim itself: the function does, under the team lock.
+    expect(fake.tables.card_claims[0].status).toBe("claimed");
+  });
+
+  it("refuses to return a card that was already placed", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.rpcHandlers.sq_return_card = () => {
+      throw new Error("CLAIM_RESOLVED: This card has already been placed");
+    };
+    await expect(
+      callerFor(fake).game.returnCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN })
+    ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/already been placed/) });
+  });
+
+  it("shows the team's playing stage, chosen by stage number rather than id", async () => {
+    const data = fixtures();
+    // Stage id 1 is waiting; the playing stage has a higher id.
+    data.story_stages.push({ ...data.story_stages[0], id: 8, stage_number: 2, title: "Second" });
+    data.team_stage_progress[0].status = "waiting";
+    data.team_stage_progress.push({ ...data.team_stage_progress[0], id: 5, stage_id: 8, status: "playing" });
+    const state = await callerFor(new FakeSupabase(data)).game.state({ code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN });
+    expect(state.progress?.stageId).toBe(8);
+  });
+
   it("rejects a wrong guest session", async () => {
     const fake = new FakeSupabase(fixtures());
     await expect(
@@ -1621,6 +1656,57 @@ describe("stage rooms: one group per stage", () => {
     fake.tables.stage_category_limits.push({ id: 1, stage_id: 1, category_id: 2, required_count: 1, max_count: 1 });
     fake.tables.game_stage_category_progress.push({ id: 1, game_room_id: 9, team_id: 1, stage_id: 1, category_id: 2, accepted_count: 1 });
     expect((await callerFor(fake).game.state(session)).deckCount).toBe(0);
+  });
+});
+
+describe("starting a room (rooms.activate)", () => {
+  function as(fake: FakeSupabase, id: string, role: "game_host" | "super_admin") {
+    return appRouter.createCaller({
+      db: fake as never,
+      user: { id, name: role, email: `${role}@example.test`, role, lastSignedIn: null },
+    });
+  }
+  const ADMIN = "33333333-3333-4333-8333-333333333333";
+
+  function withRoomStatus(status: string) {
+    const data = fixtures();
+    data.game_rooms[0].status = status;
+    data.audit_events = [];
+    const fake = new FakeSupabase(data);
+    const calls: Record<string, unknown>[] = [];
+    fake.rpcHandlers.sq_activate_room = args => {
+      calls.push(args);
+      return { sessionId: 2 };
+    };
+    return { fake, calls };
+  }
+
+  it.each(["closed", "completed", "paused", "draft"])("refuses to force a %s room back into play", async status => {
+    const { fake, calls } = withRoomStatus(status);
+    await expect(as(fake, HOST_ID, "game_host").rooms.activate({ roomId: 9 })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(/ROOM_NOT_STARTABLE/),
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it.each(["lobby", "countdown"])("starts a %s room for its host", async status => {
+    const { fake, calls } = withRoomStatus(status);
+    await expect(as(fake, HOST_ID, "game_host").rooms.activate({ roomId: 9 })).resolves.toEqual({ success: true });
+    expect(calls).toEqual([{ p_room_id: 9, p_actor: HOST_ID }]);
+  });
+
+  it("lets a super admin start someone else's room on the host's behalf, and records who did it", async () => {
+    const { fake, calls } = withRoomStatus("open");
+    await as(fake, ADMIN, "super_admin").rooms.activate({ roomId: 9 });
+    expect(calls).toEqual([{ p_room_id: 9, p_actor: HOST_ID }]);
+    expect(fake.tables.audit_events?.at(-1)).toMatchObject({ actor_id: ADMIN, action: "room.activated" });
+  });
+
+  it("treats starting an already running room as done", async () => {
+    const { fake, calls } = withRoomStatus("active");
+    await expect(as(fake, HOST_ID, "game_host").rooms.activate({ roomId: 9 })).resolves.toEqual({ success: true });
+    expect(calls).toEqual([]);
   });
 });
 
