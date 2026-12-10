@@ -12,7 +12,7 @@
 
 import { TRPCError, initTRPC } from "@trpc/server";
 import superjson from "superjson";
-import { z } from "zod";
+import { ZodError, z } from "zod";
 import type { Db } from "./repo";
 import type { AuthUser } from "./auth";
 import {
@@ -156,7 +156,20 @@ const t = initTRPC.context<Context>().create({
   // Every error carries a stable machine code (`appCode`) so clients can show
   // a localized message instead of the raw server text.
   errorFormatter({ shape, error }) {
-    return { ...shape, data: { ...shape.data, appCode: appCodeOf(error) } };
+    // Input that fails validation names its fields, so the app can say which
+    // one is wrong instead of a generic error.
+    const invalidFields =
+      error.cause instanceof ZodError
+        ? [...new Set(error.cause.issues.map(issue => issue.path.map(String).join(".")).filter(Boolean))]
+        : undefined;
+    return {
+      ...shape,
+      data: {
+        ...shape.data,
+        appCode: invalidFields ? "INVALID_INPUT" : appCodeOf(error),
+        ...(invalidFields ? { invalidFields } : {}),
+      },
+    };
   },
 });
 
