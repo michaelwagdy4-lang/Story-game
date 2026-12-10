@@ -248,6 +248,41 @@ describe("game.state (H1)", () => {
     expect(fake.tables.card_claims[0].status).toBe("returned");
   });
 
+  it("returns a card through the locked database function when it exists", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const calls: Record<string, unknown>[] = [];
+    fake.rpcHandlers.sq_return_card = args => {
+      calls.push(args);
+      return { returned: true, alreadyProcessed: true };
+    };
+    await expect(
+      callerFor(fake).game.returnCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN })
+    ).resolves.toEqual({ success: true });
+    expect(calls).toEqual([{ p_claim_id: 33, p_player_id: 5, p_guest_session_hash: guestHash }]);
+    // The Worker no longer writes the claim itself: the function does, under the team lock.
+    expect(fake.tables.card_claims[0].status).toBe("claimed");
+  });
+
+  it("refuses to return a card that was already placed", async () => {
+    const fake = new FakeSupabase(fixtures());
+    fake.rpcHandlers.sq_return_card = () => {
+      throw new Error("CLAIM_RESOLVED: This card has already been placed");
+    };
+    await expect(
+      callerFor(fake).game.returnCard({ claimId: 33, playerId: 5, guestSession: GUEST_TOKEN })
+    ).rejects.toMatchObject({ code: "CONFLICT", message: expect.stringMatching(/already been placed/) });
+  });
+
+  it("shows the team's playing stage, chosen by stage number rather than id", async () => {
+    const data = fixtures();
+    // Stage id 1 is waiting; the playing stage has a higher id.
+    data.story_stages.push({ ...data.story_stages[0], id: 8, stage_number: 2, title: "Second" });
+    data.team_stage_progress[0].status = "waiting";
+    data.team_stage_progress.push({ ...data.team_stage_progress[0], id: 5, stage_id: 8, status: "playing" });
+    const state = await callerFor(new FakeSupabase(data)).game.state({ code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN });
+    expect(state.progress?.stageId).toBe(8);
+  });
+
   it("rejects a wrong guest session", async () => {
     const fake = new FakeSupabase(fixtures());
     await expect(

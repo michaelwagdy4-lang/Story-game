@@ -248,6 +248,11 @@ function fail(error: unknown): never {
   throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message, cause });
 }
 
+/** PostgREST's answer when a function does not exist (database not migrated yet). */
+function isMissingFunction(error: { code?: string; message?: string }): boolean {
+  return error.code === "PGRST202" || /could not find the function/i.test(error.message ?? "");
+}
+
 async function rpc<T>(db: Db, name: string, args: Record<string, unknown>): Promise<T> {
   try {
     const { data, error } = await db.rpc(name, args);
@@ -2251,27 +2256,39 @@ export const appRouter = router({
             throw new TRPCError({ code: "FORBIDDEN", message: "Player session is invalid" });
           }
           await assertPlayerRoomActive(ctx.db, input.playerId);
-          const claim = await ctx.db
-            .from("card_claims")
-            .select("id, team_id, player_id, status")
-            .eq("id", input.claimId)
-            .maybeSingle();
-          if (claim.error) throw new DbError(claim.error.code ?? "CLAIM_ERROR", claim.error.message);
-          // Only the player who drew a card can return it.
-          if (!claim.data || claim.data.player_id !== player.id || claim.data.status !== "claimed") {
-            throw new TRPCError({ code: "FORBIDDEN", message: "CLAIM_FORBIDDEN: This card belongs to another player" });
+          // sq_return_card (20261212120000) returns under the team lock, so a
+          // return can never race a placement of the same card, and a retry
+          // after a lost response succeeds instead of failing.
+          const atomic = await ctx.db.rpc("sq_return_card", {
+            p_claim_id: input.claimId,
+            p_player_id: input.playerId,
+            p_guest_session_hash: await sha256(input.guestSession),
+          });
+          if (atomic.error && !isMissingFunction(atomic.error)) throw toDbError(atomic.error);
+          if (atomic.error) {
+            // Database not migrated yet: the previous, unlocked return.
+            const claim = await ctx.db
+              .from("card_claims")
+              .select("id, team_id, player_id, status")
+              .eq("id", input.claimId)
+              .maybeSingle();
+            if (claim.error) throw new DbError(claim.error.code ?? "CLAIM_ERROR", claim.error.message);
+            // Only the player who drew a card can return it.
+            if (!claim.data || claim.data.player_id !== player.id || claim.data.status !== "claimed") {
+              throw new TRPCError({ code: "FORBIDDEN", message: "CLAIM_FORBIDDEN: This card belongs to another player" });
+            }
+            const { error } = await ctx.db
+              .from("card_claims")
+              .update({
+                status: "returned",
+                active_card_key: null,
+                active_team_key: null,
+                resolved_at: new Date().toISOString(),
+              })
+              .eq("id", input.claimId)
+              .eq("status", "claimed");
+            if (error) throw new DbError(error.code ?? "CLAIM_ERROR", error.message);
           }
-          const { error } = await ctx.db
-            .from("card_claims")
-            .update({
-              status: "returned",
-              active_card_key: null,
-              active_team_key: null,
-              resolved_at: new Date().toISOString(),
-            })
-            .eq("id", input.claimId)
-            .eq("status", "claimed");
-          if (error) throw new DbError(error.code ?? "CLAIM_ERROR", error.message);
           await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
             type: "game:update",
             reason: "returnCard",
@@ -2304,6 +2321,14 @@ export const appRouter = router({
             p_player_id: input.playerId,
             p_guest_session_hash: await sha256(input.guestSession),
           });
+          // A rejected card still went back to the shared deck, so the room
+          // hears about it either way.
+          await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
+            type: "game:update",
+            reason: "placeCard",
+            playerId: input.playerId,
+            claimId: input.claimId,
+          });
           if ((result as { rejected?: string }).rejected === "CATEGORY_FULL") {
             throw new TRPCError({
               code: "CONFLICT",
@@ -2313,12 +2338,6 @@ export const appRouter = router({
           if ((result as { rejected?: string }).rejected === "CARD_ALREADY_ACCEPTED") {
             throw new TRPCError({ code: "CONFLICT", message: "تم قبول هذا الكارت مسبقًا في هذه الغرفة." });
           }
-          await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
-            type: "game:update",
-            reason: "placeCard",
-            playerId: input.playerId,
-            claimId: input.claimId,
-          });
           return {
             correct: result.correct,
             score: Number(result.score),
@@ -2363,18 +2382,18 @@ export const appRouter = router({
             p_guest_session_hash: await sha256(input.guestSession),
             p_answer: input.answer,
           });
-          if ((result as { rejected?: string }).rejected === "CATEGORY_FULL") {
-            throw new TRPCError({
-              code: "CONFLICT",
-              message: "هذه المجموعة اكتملت، لا يمكن إضافة كروت أخرى من هذه الفئة.",
-            });
-          }
           await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
             type: "game:update",
             reason: "submitAnswer",
             playerId: input.playerId,
             claimId: input.claimId,
           });
+          if ((result as { rejected?: string }).rejected === "CATEGORY_FULL") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "هذه المجموعة اكتملت، لا يمكن إضافة كروت أخرى من هذه الفئة.",
+            });
+          }
           return {
             correct: result.correct,
             score: Number(result.score),
