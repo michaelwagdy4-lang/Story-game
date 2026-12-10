@@ -2373,7 +2373,12 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     if (await gate.getByTestId("stage-waiting").isVisible().catch(() => false)) break;
     const drawn = await drawCard(gate);
-    if (await fitsGate(drawn.claim)) await placeCard(gate);
+    const fits = await fitsGate(drawn.claim);
+    // The deck is drawn in random order: until the wrong answer has been
+    // played, a fitting card goes back to the deck, so the stage cannot
+    // complete before a misfit comes up (it used to, now and then).
+    if (fits && !wrongAnswerChecked) await returnCard(gate);
+    else if (fits) await placeCard(gate);
     else if (!wrongAnswerChecked) {
       // One deliberate wrong answer: the penalty message follows the selected
       // language, switched from the game screen itself.

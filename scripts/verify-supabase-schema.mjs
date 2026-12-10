@@ -22,6 +22,9 @@ create table auth.users (
   email text,
   raw_user_meta_data jsonb default '{}'::jsonb
 );
+-- GoTrue's login tables, as far as sq_revoke_user_sessions touches them.
+create table auth.sessions (id uuid primary key default gen_random_uuid(), user_id uuid not null);
+create table auth.refresh_tokens (id bigserial primary key, user_id varchar(255), session_id uuid);
 create function auth.uid() returns uuid
 language sql stable as $$
   select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid;
@@ -1825,6 +1828,37 @@ try {
   );
   await db.query(`update public.game_rooms set status = 'completed' where id = $1`, [orderRoom]);
   await db.query(`update public.game_sessions set status = 'completed' where id = $1`, [orderSession]);
+
+  // ---- A password reset signs the user out everywhere (20261212150000) ----
+  await resetRole(db);
+  const someone = (await db.query("insert into auth.users (email) values ('signed-in@example.test') returning id")).rows[0].id;
+  const bystander = (await db.query("insert into auth.users (email) values ('bystander@example.test') returning id")).rows[0].id;
+  await db.query(
+    `insert into auth.sessions (user_id) values ($1), ($1), ($2)`,
+    [someone, bystander]
+  );
+  await db.query(
+    `insert into auth.refresh_tokens (user_id) values ($1::text), ($1::text), ($2::text)`,
+    [someone, bystander]
+  );
+  await expectRejected(db, "a signed-in user cannot sign someone else out", `set role authenticated; select public.sq_revoke_user_sessions('${someone}')`, "permission denied");
+  await resetRole(db);
+  await expectRejected(db, "an anonymous caller cannot sign anyone out", `set role anon; select public.sq_revoke_user_sessions('${someone}')`, "permission denied");
+  await resetRole(db);
+  await db.exec("set role service_role");
+  const revokedSessions = await db.query("select public.sq_revoke_user_sessions($1) as n", [someone]);
+  await resetRole(db);
+  check("the reset ends both of the user's sessions", Number(revokedSessions.rows[0].n) === 2);
+  check(
+    "the user has no session or refresh token left",
+    (await count(db, `select count(*) from auth.sessions where user_id = '${someone}'`)) === 0 &&
+      (await count(db, `select count(*) from auth.refresh_tokens where user_id = '${someone}'`)) === 0
+  );
+  check(
+    "other users stay signed in",
+    (await count(db, `select count(*) from auth.sessions where user_id = '${bystander}'`)) === 1 &&
+      (await count(db, `select count(*) from auth.refresh_tokens where user_id = '${bystander}'`)) === 1
+  );
 
   await resetRole(db);
 } finally {
