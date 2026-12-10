@@ -397,6 +397,9 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
               <span>{language === "ar" ? info.label : info.labelEn}</span>
             </div>
           </div>
+          <Link className="logout-link" href="/workspace/account">
+            <KeyRound size={16} /> {tr("حسابي · تغيير كلمة المرور")}
+          </Link>
           <button className="logout-link" onClick={() => void onLogout()}>
             <LogOut size={16} /> {t("action.logout")}
           </button>

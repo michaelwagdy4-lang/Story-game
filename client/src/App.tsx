@@ -21,6 +21,7 @@ const ContentStudio = lazyWithReload(() => import("./pages/ContentStudio"));
 const RoomStudio = lazyWithReload(() => import("./pages/RoomStudio"));
 const Login = lazyWithReload(() => import("./pages/Login"));
 const AdminConsole = lazyWithReload(() => import("./pages/AdminConsole"));
+const Account = lazyWithReload(() => import("./pages/Account"));
 
 function ScreenLoader() {
   return (
@@ -44,6 +45,7 @@ function Router() {
         <Route path="/workspace/content" component={ContentStudio} />
         <Route path="/workspace/rooms" component={RoomStudio} />
         <Route path="/workspace/admin" component={AdminConsole} />
+        <Route path="/workspace/account" component={Account} />
         <Route path="/join/:code" component={JoinRoom} />
         <Route path="/play/:code/:playerId" component={GameBoard} />
         <Route path="/404" component={NotFound} />

@@ -134,6 +134,13 @@ class Builder {
     };
   }
 
+  upsert(value: Row, _options?: { onConflict?: string }) {
+    const existing = this.rows.find(row => row.id === value.id);
+    if (existing) Object.assign(existing, value);
+    else this.rows.push({ ...value });
+    return Promise.resolve({ data: null, error: null as null });
+  }
+
   maybeSingle() {
     const resolved = this.resolve();
     return Promise.resolve({ data: resolved[0] ?? null, error: null });
@@ -258,8 +265,27 @@ export class FakeSupabase {
     }
   }
 
+  /** Accounts made through `auth.admin`, keyed by id (password kept for assertions). */
+  readonly authUsers: { id: string; email: string; password: string }[] = [];
+
   auth = {
     getUser: async (_token: string) => ({ data: { user: null }, error: { message: "not used" } }),
+    admin: {
+      createUser: async (input: { email: string; password: string; user_metadata?: Row }) => {
+        if (this.authUsers.some(user => user.email === input.email)) {
+          return { data: { user: null }, error: { message: "A user with this email address has already been registered", status: 422 } };
+        }
+        const id = `00000000-0000-4000-8000-${String(this.authUsers.length + 1).padStart(12, "0")}`;
+        this.authUsers.push({ id, email: input.email, password: input.password });
+        return { data: { user: { id, email: input.email } }, error: null };
+      },
+      updateUserById: async (id: string, patch: { password?: string }) => {
+        const user = this.authUsers.find(entry => entry.id === id);
+        if (user && patch.password) user.password = patch.password;
+        else if (!user) this.authUsers.push({ id, email: "", password: patch.password ?? "" });
+        return { data: { user: { id } }, error: null };
+      },
+    },
   };
 
   storage = {
