@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   PROTOCOL_VERSION,
   isFreshEvent,
+  isOtherTeamUpdate,
   mergePresence,
   remainingSeconds,
   roomSocketUrl,
@@ -59,6 +60,13 @@ export type RoomChannel = {
   secondsLeft: number;
   roomStatus: string | null;
   gameRevision: number;
+  /**
+   * Counts `game:update`s caused by a player of ANOTHER team. They only move
+   * the leaderboard and the shared deck count, so pages refresh for them
+   * lazily; `gameRevision` counts everything that concerns this player's team
+   * (and every event whose author's team is unknown).
+   */
+  otherTeamRevision: number;
   you: { playerId: number; isHost: boolean; teamId: number | null; displayName: string } | null;
   lastError: { code: string; message: string } | null;
   latencyMs: number | null;
@@ -77,14 +85,21 @@ export function useRoomChannel(options: {
   playerId: number | null;
   guestSession: string;
   enabled?: boolean;
+  /** This player's team, once known, to tell its own team's moves from the others'. */
+  teamId?: number | null;
 }): RoomChannel {
   const { code, playerId, guestSession, enabled = true } = options;
+  const teamIdRef = useRef<number | null>(options.teamId ?? null);
+  teamIdRef.current = options.teamId ?? null;
 
   const [status, setStatus] = useState<ConnectionStatus>("idle");
   const [presence, setPresence] = useState<PresenceEntry[]>([]);
   const [countdown, setCountdown] = useState<CountdownState | null>(null);
   const [roomStatus, setRoomStatus] = useState<string | null>(null);
   const [gameRevision, setGameRevision] = useState(0);
+  const [otherTeamRevision, setOtherTeamRevision] = useState(0);
+  const presenceRef = useRef<PresenceEntry[]>([]);
+  presenceRef.current = presence;
   const [you, setYou] = useState<RoomChannel["you"]>(null);
   const [lastError, setLastError] = useState<RoomChannel["lastError"]>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
@@ -184,9 +199,14 @@ export function useRoomChannel(options: {
           setGameRevision(revision => revision + 1);
           return;
 
-        case "game:update":
-          setGameRevision(revision => revision + 1);
+        case "game:update": {
+          if (isOtherTeamUpdate(teamIdRef.current, presenceRef.current, payload.playerId)) {
+            setOtherTeamRevision(revision => revision + 1);
+          } else {
+            setGameRevision(revision => revision + 1);
+          }
           return;
+        }
 
         case "pong":
           if (pingSentAtRef.current) {
@@ -296,6 +316,7 @@ export function useRoomChannel(options: {
     secondsLeft,
     roomStatus,
     gameRevision,
+    otherTeamRevision,
     you,
     lastError,
     latencyMs,

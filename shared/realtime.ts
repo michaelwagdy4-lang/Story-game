@@ -259,3 +259,18 @@ export function roomSocketUrl(
   url.searchParams.set("guestSession", guestSession);
   return url.toString();
 }
+
+/**
+ * True when a `game:update` was caused by a player of another team than
+ * `myTeamId`. Unknown teams (not yet assigned, author not in presence) count
+ * as this team's, so an update is never delayed by a guess.
+ */
+export function isOtherTeamUpdate(
+  myTeamId: number | null | undefined,
+  presence: readonly Pick<PresenceEntry, "playerId" | "teamId">[],
+  authorId: number | null | undefined
+): boolean {
+  if (myTeamId == null || typeof authorId !== "number") return false;
+  const author = presence.find(entry => entry.playerId === authorId);
+  return author?.teamId != null && author.teamId !== myTeamId;
+}
