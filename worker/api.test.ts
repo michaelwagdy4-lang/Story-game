@@ -646,6 +646,55 @@ describe("administration: audit log, users and roles", () => {
     expect(fake.tables.audit_events.length).toBe(before);
   });
 
+  it("creates an administrator with a password, confirmed and ready to sign in", async () => {
+    const fake = new FakeSupabase(adminFixtures());
+    const result = await as(fake, ADMIN_ID, "super_admin").users.create({
+      email: "New.Admin@Example.test",
+      name: "New Admin",
+      password: "s3cret-pass",
+      role: "super_admin",
+    });
+    expect(fake.authUsers).toEqual([{ id: result.userId, email: "new.admin@example.test", password: "s3cret-pass" }]);
+    expect(fake.tables.profiles.find(row => row.id === result.userId)).toMatchObject({
+      display_name: "New Admin",
+      email: "new.admin@example.test",
+      role: "super_admin",
+    });
+    expect(fake.tables.audit_events.at(-1)).toMatchObject({ action: "user.created", entity_id: result.userId, metadata: { role: "super_admin" } });
+    // The password is never written to the audit log.
+    expect(JSON.stringify(fake.tables.audit_events)).not.toContain("s3cret-pass");
+
+    await expect(
+      as(fake, ADMIN_ID, "super_admin").users.create({ email: "new.admin@example.test", name: "Again", password: "another-pass", role: "player" })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("only lets a super administrator create users or reset passwords, with strong enough passwords", async () => {
+    const fake = new FakeSupabase(adminFixtures());
+    await expect(
+      as(fake, HOST_ID, "game_host").users.create({ email: "x@example.test", name: "X", password: "long-enough", role: "super_admin" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      as(fake, HOST_ID, "game_host").users.setPassword({ userId: PLAYER_ID, password: "long-enough" })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      as(fake, ADMIN_ID, "super_admin").users.create({ email: "x@example.test", name: "X", password: "short", role: "player" })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(fake.authUsers).toEqual([]);
+  });
+
+  it("resets another user's password, but not one's own", async () => {
+    const fake = new FakeSupabase(adminFixtures());
+    const caller = as(fake, ADMIN_ID, "super_admin");
+    expect(await caller.users.setPassword({ userId: PLAYER_ID, password: "fresh-password" })).toEqual({ success: true });
+    expect(fake.authUsers.find(user => user.id === PLAYER_ID)?.password).toBe("fresh-password");
+    expect(fake.tables.audit_events.at(-1)).toMatchObject({ action: "user.password_reset", entity_id: PLAYER_ID });
+    await expect(caller.users.setPassword({ userId: ADMIN_ID, password: "fresh-password" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      caller.users.setPassword({ userId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", password: "fresh-password" })
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   it("exposes the enforced permission matrix", async () => {
     const matrix = await as(new FakeSupabase(adminFixtures()), ADMIN_ID, "super_admin").admin.capabilities();
     expect(matrix).toContainEqual({ id: "manageUsers", roles: ["super_admin"] });

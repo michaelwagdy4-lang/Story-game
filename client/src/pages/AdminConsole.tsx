@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { CreateUserDialog, ResetPasswordDialog } from "@/components/admin/UserAccountDialogs";
 import { trpc } from "@/lib/trpc";
 import { tr } from "@/lib/uiText";
 import {
@@ -19,11 +20,13 @@ import {
   Check,
   ChevronDown,
   History,
+  KeyRound,
   Loader2,
   Minus,
   Search,
   ShieldCheck,
   UserCog,
+  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -89,6 +92,8 @@ const ACTION_LABELS: Record<string, string> = {
   "room.status.completed": "أنهى غرفة",
   "room.status.closed": "أغلق غرفة",
   "user.role_changed": "غيّر دور مستخدم",
+  "user.created": "أنشأ حساب مستخدم",
+  "user.password_reset": "عيّن كلمة مرور جديدة لمستخدم",
 };
 
 function roleLabel(role: string | null | undefined) {
@@ -210,6 +215,8 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
   const [roleFilter, setRoleFilter] = useState<Role | undefined>();
   const [page, setPage] = useState(1);
   const [pending, setPending] = useState<PendingChange | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [resetTarget, setResetTarget] = useState<{ userId: string; name: string } | null>(null);
   const pageSize = 20;
 
   useEffect(() => {
@@ -252,6 +259,11 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
 
   return (
     <div className="admin-users">
+      <div className="admin-users__actions">
+        <Button type="button" onClick={() => setCreating(true)}>
+          <UserPlus size={16} /> {tr("إضافة مستخدم")}
+        </Button>
+      </div>
       <label className="admin-search">
         <Search size={17} aria-hidden="true" />
         <span className="sr-only">{tr("ابحث بالاسم أو البريد")}</span>
@@ -353,6 +365,17 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
                   </select>
                   <ChevronDown size={15} aria-hidden="true" />
                 </label>
+                {!self && (
+                  <button
+                    type="button"
+                    className="admin-user__password"
+                    onClick={() => setResetTarget({ userId: user.id, name })}
+                    aria-label={tr("تعيين كلمة مرور جديدة لـ {name}", { name })}
+                    title={tr("تعيين كلمة مرور جديدة")}
+                  >
+                    <KeyRound size={16} />
+                  </button>
+                )}
               </li>
             );
           })}
@@ -370,6 +393,9 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
           </Button>
         </nav>
       )}
+
+      <CreateUserDialog open={creating} onOpenChange={setCreating} roles={ROLES} roleLabel={roleLabel} />
+      <ResetPasswordDialog target={resetTarget} onClose={() => setResetTarget(null)} />
 
       <AlertDialog open={Boolean(pending)} onOpenChange={open => !open && !setRole.isPending && setPending(null)}>
         <AlertDialogContent className="eliora-night">

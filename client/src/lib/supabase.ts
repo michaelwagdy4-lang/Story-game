@@ -111,6 +111,25 @@ export async function signIn(email: string, password: string) {
   await primeAuth();
 }
 
+/**
+ * Changes the signed-in user's password. The current password is checked
+ * first (a fresh sign-in), so an unlocked, unattended device cannot be used
+ * to take over the account. Throws `Error("WRONG_CURRENT_PASSWORD")` when it
+ * does not match.
+ */
+export async function changeOwnPassword(currentPassword: string, newPassword: string): Promise<void> {
+  const client = await getSupabase();
+  if (!client) throw new Error(tr("لم يتم إعداد المصادقة على هذا النشر."));
+  const { data } = await client.auth.getUser();
+  const email = data.user?.email;
+  if (!email) throw new Error("NOT_SIGNED_IN");
+  const check = await client.auth.signInWithPassword({ email, password: currentPassword });
+  if (check.error) throw new Error("WRONG_CURRENT_PASSWORD");
+  const { error } = await client.auth.updateUser({ password: newPassword });
+  if (error) throw error;
+  await primeAuth();
+}
+
 export async function signUp(
   email: string,
   password: string,

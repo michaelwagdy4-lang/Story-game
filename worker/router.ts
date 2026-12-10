@@ -647,6 +647,79 @@ export const appRouter = router({
           return fail(error);
         }
       }),
+
+    /**
+     * A super admin creates an account with a password they choose and hands it
+     * over; the person signs in with it and can change it from "My account".
+     * The e-mail is confirmed on creation, so no confirmation mail is needed.
+     */
+    create: userAdminProcedure
+      .input(
+        z.object({
+          email: z.string().trim().toLowerCase().email().max(254),
+          name: z.string().trim().min(1).max(80),
+          password: z.string().min(8).max(72),
+          role: z.enum(["player", "game_host", "content_admin", "super_admin"]),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const { data, error } = await ctx.db.auth.admin.createUser({
+            email: input.email,
+            password: input.password,
+            email_confirm: true,
+            user_metadata: { full_name: input.name },
+          });
+          if (error || !data?.user) {
+            const message = error?.message ?? "";
+            if (/already|registered|exists/i.test(message) || error?.status === 422) {
+              throw new TRPCError({ code: "CONFLICT", message: "A user with this e-mail already exists" });
+            }
+            throw new TRPCError({ code: "BAD_REQUEST", message: "Could not create the user" });
+          }
+          const userId = data.user.id;
+          // The auth trigger inserts the profile; upsert keeps this working even
+          // if the trigger is missing, and sets the chosen role and name.
+          const { error: profileError } = await ctx.db
+            .from("profiles")
+            .upsert({ id: userId, email: input.email, display_name: input.name, role: input.role }, { onConflict: "id" });
+          if (profileError) throw toDbError(profileError);
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "user.created",
+            entityType: "user",
+            entityId: userId,
+            metadata: { role: input.role },
+          });
+          return { success: true as const, userId };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    /** A super admin sets a new password for someone else (e.g. they forgot it). */
+    setPassword: userAdminProcedure
+      .input(z.object({ userId: z.string().uuid(), password: z.string().min(8).max(72) }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          if (input.userId === ctx.user.id) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "Change your own password from My account" });
+          }
+          const current = await getProfileRole(ctx.db, input.userId);
+          if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
+          const { error } = await ctx.db.auth.admin.updateUserById(input.userId, { password: input.password });
+          if (error) throw new TRPCError({ code: "BAD_REQUEST", message: "Could not set the password" });
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "user.password_reset",
+            entityType: "user",
+            entityId: input.userId,
+          });
+          return { success: true as const };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
   }),
 
   content: router({

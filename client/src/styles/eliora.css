@@ -568,7 +568,7 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 
 .admin-user-list { display: grid; gap: 10px; }
 .admin-user-list[aria-busy="true"] { opacity: .65; }
-.admin-user { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 14px; padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
+.admin-user { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--card); }
 .admin-user__initial { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: color-mix(in srgb, var(--role-tone) 22%, transparent); color: var(--role-tone); font-weight: 800; font-size: 18px; }
 .admin-user__body { display: grid; gap: 3px; min-width: 0; }
 .admin-user__body strong { display: flex; align-items: center; gap: 8px; font-size: 15px; overflow-wrap: anywhere; }
@@ -579,6 +579,25 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 .admin-user__role select, .admin-select select { appearance: none; min-height: 44px; min-width: 160px; padding-inline: 14px 36px; border: 1px solid var(--input); border-radius: 10px; background: var(--background); color: var(--foreground); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
 .admin-user__role select:disabled { opacity: .6; cursor: not-allowed; }
 .admin-user__role > svg, .admin-select > svg { position: absolute; inset-inline-end: 12px; pointer-events: none; color: var(--muted-foreground); }
+.admin-users__actions { display: flex; justify-content: flex-end; }
+.admin-user__password { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--input); border-radius: 10px; background: var(--background); color: var(--muted-foreground); }
+.admin-user__password:hover, .admin-user__password:focus-visible { color: var(--gold); border-color: var(--gold); }
+
+/* Account forms: create user, reset password, change my password. */
+.account-form { display: grid; gap: 10px; }
+.account-form label { color: var(--muted-foreground); font-size: 13px; font-weight: 700; }
+.account-form > input, .account-form > select, .account-password input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--input); border-radius: 10px; background: var(--background); color: var(--foreground); font: inherit; font-size: 15px; }
+.account-form > input:focus, .account-form > select:focus, .account-password:focus-within { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent); }
+.account-password { display: flex; align-items: center; gap: 6px; border: 1px solid var(--input); border-radius: 10px; background: var(--background); padding-inline-end: 4px; }
+.account-password input { border: 0; background: transparent; outline: none; box-shadow: none; }
+.account-password button { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 8px; color: var(--muted-foreground); }
+.account-password button:hover, .account-password button:focus-visible { color: var(--gold); }
+.account-form [data-slot="dialog-footer"], .account-form__actions { margin-top: 8px; }
+.account-card { width: min(480px, 100%); margin: 0 auto; padding: 20px; border: 1px solid var(--border); border-radius: 16px; background: var(--card); }
+.account-card h2 { margin-bottom: 4px; font-size: 18px; font-weight: 800; }
+.account-card p { margin-bottom: 14px; color: var(--muted-foreground); font-size: 13px; }
+.account-form__actions { display: flex; justify-content: flex-end; }
+
 .admin-pager { display: flex; align-items: center; justify-content: center; gap: 14px; color: var(--muted-foreground); font-size: 13px; }
 
 .admin-role-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
@@ -620,7 +639,8 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 @media (max-width: 640px) {
   .admin-tabs { width: 100%; }
   .admin-tabs button { flex: 1 1 auto; justify-content: center; padding: 0 10px; font-size: 13px; }
-  .admin-user { grid-template-columns: auto minmax(0, 1fr); }
+  .admin-user { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .admin-user__password { grid-row: 1; grid-column: 3; }
   .admin-user__role { grid-column: 1 / -1; }
   .admin-user__role select { width: 100%; }
   .admin-pager { flex-wrap: wrap; }
