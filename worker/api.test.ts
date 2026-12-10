@@ -203,6 +203,25 @@ describe("game.state (H1)", () => {
     expect(serialised).not.toContain('"guestSessionHash"');
   });
 
+  it("attaches each claim's card from the story, so the feed still names played cards", async () => {
+    const data = fixtures();
+    data.card_claims.push({
+      ...data.card_claims[0],
+      id: 34,
+      status: "placed",
+      active_card_key: null as never,
+      active_team_key: null as never,
+      claimed_at: "2026-11-30T09:10:00.000Z",
+      resolved_at: "2026-11-30T09:11:00.000Z",
+    });
+    const fake = new FakeSupabase(data);
+    const state = await callerFor(fake).game.state({ code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN });
+
+    expect(state.activeClaim?.card).toMatchObject({ id: 7, title: "The Prodigal Son" });
+    expect(state.teamActivity.find(event => event.id === "correct:34")?.cardTitle).toBe("The Prodigal Son");
+    expect(JSON.stringify(state)).not.toContain('"answer"');
+  });
+
   it("shows a player their own card only; teammates learn just who holds one", async () => {
     const data = fixtures();
     const teammateToken = "teammate-session-token-123456";

@@ -557,8 +557,12 @@ async function startLocalTarget() {
       "--var", "SUPABASE_ANON_KEY:local-anon-key",
       "--var", "ENVIRONMENT:test",
     ],
-    { cwd: ROOT, env: { ...process.env, BROWSER: "none" }, stdio: ["ignore", "pipe", "pipe"] }
+    // Its own process group: `pnpm exec` does not pass a signal on to wrangler
+    // and workerd, so the whole group is stopped (see stopGroup).
+    { cwd: ROOT, env: { ...process.env, BROWSER: "none" }, stdio: ["ignore", "pipe", "pipe"], detached: true }
   );
+  const stopWrangler = () => stopGroup(wrangler.pid);
+  process.once("exit", stopWrangler);
   const output = [];
   wrangler.stdout.on("data", chunk => output.push(String(chunk)));
   wrangler.stderr.on("data", chunk => output.push(String(chunk)));
@@ -573,10 +577,19 @@ async function startLocalTarget() {
     label: `local staging: workerd + ${DB_KIND === "postgres" ? `PostgreSQL 16 (pool ${POOL_SIZE})` : "PGlite"} on ${os.cpus().length} cores`,
     output,
     close: async () => {
-      wrangler.kill("SIGTERM");
+      stopWrangler();
       await backend.close();
     },
   };
+}
+
+function stopGroup(pid) {
+  if (!pid) return;
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    // Already gone.
+  }
 }
 
 async function startRemoteTarget() {
