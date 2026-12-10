@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { layoutFor, rememberLayout } from "@/lib/puzzleLayouts";
 import { Link, useLocation, useRoute } from "wouter";
 import { toast } from "sonner";
 import { tr } from "@/lib/uiText";
@@ -99,6 +100,16 @@ export default function GameBoard() {
       refetchInterval: live ? 15000 : 2500,
       retry: (failureCount, error) =>
         !["NOT_FOUND", "FORBIDDEN", "UNAUTHORIZED", "BAD_REQUEST"].includes(error.data?.code ?? "") && failureCount < 3,
+      // The server leaves out a puzzle layout this page already holds
+      // (see lib/puzzleLayouts.ts); put it back before anything reads it.
+      select: data => {
+        const { pieces, piecesKey } = data.puzzle;
+        if (pieces) {
+          rememberLayout(piecesKey, pieces);
+          return data;
+        }
+        return { ...data, puzzle: { ...data.puzzle, pieces: layoutFor<NonNullable<typeof pieces>[number]>(piecesKey) ?? [] } };
+      },
     }
   );
   const utils = trpc.useUtils();

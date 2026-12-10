@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { TRPCError } from "@trpc/server";
-import { appCodeOf, appRouter } from "./router";
+import { appCodeOf, appRouter, parseKnownPieces } from "./router";
 import { verifyRoomPassword } from "./roomSecurity";
 import { closeRoomRecorded, savePuzzleConfig } from "./repo";
 import { FakeSupabase, type Tables } from "./testing/fake-supabase";
@@ -288,6 +288,37 @@ describe("game.state (H1)", () => {
     await expect(
       callerFor(fake).game.state({ code: "ABC123", playerId: 5, guestSession: "another-session-token-0000" })
     ).rejects.toThrow(/Player session is invalid/);
+  });
+});
+
+describe("game.state leaves out a puzzle layout the client already holds", () => {
+  const input = { code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN };
+
+  it("sends the pieces with their key, then null once the client names that key", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const first = await callerFor(fake).game.state(input);
+    expect(first.puzzle.pieces).toHaveLength(1);
+    expect(first.puzzle.piecesKey).toBe("1.1.21.21");
+    const known = await appRouter
+      .createCaller({ db: fake as never, user: null, knownPieces: ["1.1.21.21"] })
+      .game.state(input);
+    expect(known.puzzle.pieces).toBeNull();
+    expect(known.puzzle.piecesKey).toBe("1.1.21.21");
+    expect(known.puzzle.totalPieces).toBe(1);
+  });
+
+  it("still sends the pieces for an unknown or outdated key (a recut stage)", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const state = await appRouter
+      .createCaller({ db: fake as never, user: null, knownPieces: ["1.1.20.20", "2.1.21.21"] })
+      .game.state(input);
+    expect(state.puzzle.pieces).toHaveLength(1);
+  });
+
+  it("parses only well-formed keys from the header, at most 20", () => {
+    expect(parseKnownPieces("1.1.21.21, junk ,2.3.4.5;drop")).toEqual(["1.1.21.21"]);
+    expect(parseKnownPieces(null)).toEqual([]);
+    expect(parseKnownPieces(Array.from({ length: 30 }, (_, i) => `${i}.1.1.1`).join(","))).toHaveLength(20);
   });
 });
 

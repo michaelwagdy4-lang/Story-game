@@ -57,6 +57,7 @@ const PLAYER_COUNTS = sizes.length ? sizes : [10, 25, 50, 100];
 const RUN_ID = Date.now().toString(36).toUpperCase().slice(-4);
 // LOAD_LAZY=0 measures the old behaviour (every move refreshes every player fast).
 const LAZY_OTHER_TEAMS = process.env.LOAD_LAZY !== "0";
+const KNOWN_LAYOUTS = new Set();
 
 const sha256 = value => createHash("sha256").update(value).digest("hex");
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -121,6 +122,8 @@ async function trpc(base, procedure, input, { kind = "mutation", device, ip } = 
       : `${base}/api/trpc/${procedure}?batch=1`;
   const started = performance.now();
   const headers = { "content-type": "application/json", "x-sq-device": device ?? "" };
+  // As the app does (client/src/lib/puzzleLayouts.ts): name the layouts held.
+  if (KNOWN_LAYOUTS.size && process.env.LOAD_LAYOUTS !== "0") headers["x-sq-known-pieces"] = [...KNOWN_LAYOUTS].join(",");
   if (ip && !TARGET_URL) headers["cf-connecting-ip"] = ip;
   const response = await fetch(url, {
     method: kind === "query" ? "GET" : "POST",
@@ -137,7 +140,11 @@ async function trpc(base, procedure, input, { kind = "mutation", device, ip } = 
     const error = entry?.error?.json ?? entry?.error;
     return { ok: false, code: error?.data?.appCode ?? error?.data?.code ?? `HTTP_${response.status}`, ms, started };
   }
-  return { ok: true, data: entry.result?.data?.json ?? null, ms, started };
+  const data = entry.result?.data?.json ?? null;
+  // Every simulated player is one browser in the app; sharing the set here is
+  // equivalent because each player fetched the layout once before using it.
+  if (data?.puzzle?.piecesKey && Array.isArray(data.puzzle.pieces) && data.puzzle.pieces.length) KNOWN_LAYOUTS.add(data.puzzle.piecesKey);
+  return { ok: true, data, ms, started };
 }
 
 // --- Seeding (straight SQL, local or staging database) ------------------------
@@ -333,6 +340,28 @@ async function runLevel({ db, hostProfileId, base, dbStats, backendPid }, count)
     })
   );
 
+  if (process.env.LOAD_PROFILE === "1") {
+    // One player, sequential game.state calls on an otherwise idle stack:
+    // the Worker CPU and response size of a single snapshot.
+    const room = rooms[0];
+    const player = room.players[1] ?? room.players[0];
+    const input = { code: room.code, playerId: player.id, guestSession: player.session };
+    const url = `${base}/api/trpc/game.state?batch=1&input=${encodeURIComponent(JSON.stringify({ "0": { json: input } }))}`;
+    const headers = { "x-sq-device": player.device };
+    const firstBody = JSON.parse(await (await fetch(url, { headers })).text())[0].result.data.json;
+    if (firstBody.puzzle?.piecesKey && process.env.LOAD_LAYOUTS !== "0") headers["x-sq-known-pieces"] = firstBody.puzzle.piecesKey;
+    const cpu0 = processCpuSeconds(["workerd"]);
+    const started = performance.now();
+    let bytes = 0;
+    for (let i = 0; i < 100; i += 1) bytes = (await (await fetch(url, { headers })).text()).length;
+    const wall = (performance.now() - started) / 100;
+    const cpu = ((processCpuSeconds(["workerd"]) - cpu0) * 1000) / 100;
+    const body = JSON.parse(await (await fetch(url, { headers })).text())[0].result.data.json;
+    const parts = Object.entries(body).map(([key, value]) => [key, JSON.stringify(value ?? null).length]).sort((a, b) => b[1] - a[1]);
+    log(`PROFILE sizes: ${parts.slice(0, 8).map(([k, v]) => `${k}=${v}`).join(" ")}`);
+    if (body.puzzle) log(`PROFILE puzzle: ${Object.entries(body.puzzle).map(([k, v]) => `${k}=${JSON.stringify(v ?? null).length}`).join(" ")}`);
+    log(`PROFILE game.state: ${wall.toFixed(1)} ms wall, ${cpu.toFixed(1)} ms workerd CPU, ${bytes} bytes per call`);
+  }
   log(`${count}: all rooms active, playing ${PLAY_SECONDS}s`);
   const before = dbStats ? await dbStats.stats() : null;
   if (dbStats?.resetStatements) await dbStats.resetStatements();
