@@ -198,6 +198,9 @@ const auditProcedure = roleProcedure(...ROLE_CAPABILITIES.viewAuditLog);
 // Error mapping: SQL RPC codes → tRPC codes
 // ---------------------------------------------------------------------------
 
+/** Rooms that are waiting for their players and may start. */
+const ACTIVATABLE_ROOM_STATUSES = new Set(["open", "lobby", "countdown"]);
+
 const NOT_FOUND_CODES = new Set(["ROOM_NOT_FOUND", "CLAIM_NOT_FOUND", "STORY_NOT_FOUND", "PLAYER_NOT_FOUND", "TEAM_NOT_FOUND"]);
 const FORBIDDEN_CODES = new Set([
   "ROOM_PASSWORD",
@@ -1987,7 +1990,18 @@ export const appRouter = router({
           if (!can(ctx.user, "manageAllRooms") && room.host_id !== ctx.user.id) {
             throw new TRPCError({ code: "FORBIDDEN", message: "You do not own this room" });
           }
-          await rpc(ctx.db, "sq_activate_room", { p_room_id: input.roomId, p_actor: ctx.user.id });
+          // Only a room waiting for its players starts. A closed, completed or
+          // paused room goes through reopen / resume instead.
+          if (room.status === "active") return { success: true } as const;
+          if (!ACTIVATABLE_ROOM_STATUSES.has(room.status)) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: `ROOM_NOT_STARTABLE: A ${room.status} room cannot be started` });
+          }
+          // The SQL function checks the room's host; a super admin starts any
+          // room (authorised above), so it acts for the host.
+          await rpc(ctx.db, "sq_activate_room", {
+            p_room_id: input.roomId,
+            p_actor: room.host_id === ctx.user.id ? ctx.user.id : room.host_id,
+          });
           await recordAuditEvent(ctx.db, {
             actorId: ctx.user.id,
             action: "room.activated",

@@ -1623,3 +1623,54 @@ describe("stage rooms: one group per stage", () => {
     expect((await callerFor(fake).game.state(session)).deckCount).toBe(0);
   });
 });
+
+describe("starting a room (rooms.activate)", () => {
+  function as(fake: FakeSupabase, id: string, role: "game_host" | "super_admin") {
+    return appRouter.createCaller({
+      db: fake as never,
+      user: { id, name: role, email: `${role}@example.test`, role, lastSignedIn: null },
+    });
+  }
+  const ADMIN = "33333333-3333-4333-8333-333333333333";
+
+  function withRoomStatus(status: string) {
+    const data = fixtures();
+    data.game_rooms[0].status = status;
+    data.audit_events = [];
+    const fake = new FakeSupabase(data);
+    const calls: Record<string, unknown>[] = [];
+    fake.rpcHandlers.sq_activate_room = args => {
+      calls.push(args);
+      return { sessionId: 2 };
+    };
+    return { fake, calls };
+  }
+
+  it.each(["closed", "completed", "paused", "draft"])("refuses to force a %s room back into play", async status => {
+    const { fake, calls } = withRoomStatus(status);
+    await expect(as(fake, HOST_ID, "game_host").rooms.activate({ roomId: 9 })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: expect.stringMatching(/ROOM_NOT_STARTABLE/),
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it.each(["lobby", "countdown"])("starts a %s room for its host", async status => {
+    const { fake, calls } = withRoomStatus(status);
+    await expect(as(fake, HOST_ID, "game_host").rooms.activate({ roomId: 9 })).resolves.toEqual({ success: true });
+    expect(calls).toEqual([{ p_room_id: 9, p_actor: HOST_ID }]);
+  });
+
+  it("lets a super admin start someone else's room on the host's behalf, and records who did it", async () => {
+    const { fake, calls } = withRoomStatus("open");
+    await as(fake, ADMIN, "super_admin").rooms.activate({ roomId: 9 });
+    expect(calls).toEqual([{ p_room_id: 9, p_actor: HOST_ID }]);
+    expect(fake.tables.audit_events?.at(-1)).toMatchObject({ actor_id: ADMIN, action: "room.activated" });
+  });
+
+  it("treats starting an already running room as done", async () => {
+    const { fake, calls } = withRoomStatus("active");
+    await expect(as(fake, HOST_ID, "game_host").rooms.activate({ roomId: 9 })).resolves.toEqual({ success: true });
+    expect(calls).toEqual([]);
+  });
+});

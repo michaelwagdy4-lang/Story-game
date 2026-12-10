@@ -104,3 +104,11 @@ describe("publicStage", () => {
     expect(JSON.stringify(dto)).not.toContain("Repentance");
   });
 });
+
+describe("decoys look like any other card", () => {
+  it("hides the distractor card type in both row shapes", () => {
+    expect(publicCard({ ...cardRow, card_type: "distractor", is_distractor: true }).cardType).toBe("information");
+    expect(publicCard({ ...cardRow, card_type: undefined, cardType: "distractor" } as never).cardType).toBe("information");
+    expect(publicCard({ ...cardRow, card_type: "verse" }).cardType).toBe("verse");
+  });
+});

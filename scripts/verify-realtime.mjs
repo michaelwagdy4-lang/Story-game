@@ -397,6 +397,14 @@ async function main() {
     );
     check(wrongRoom === 404, "a player cannot attach to another room", `got ${wrongRoom}`);
 
+    // The seat's own code in the query string must not unlock another room's
+    // channel: the Durable Object is chosen by the path.
+    const smuggled = await handshakeStatus(
+      workerPort,
+      `/api/ws/room/ZZZZ99?code=${ROOM_CODE}&playerId=${playerB}&guestSession=${GUEST_SESSION}`
+    );
+    check(smuggled === 404, "a seat cannot join another room's channel via ?code=", `got ${smuggled}`);
+
     const plainPost = await fetch(`http://127.0.0.1:${workerPort}/api/ws/room/${ROOM_CODE}`, {
       method: "POST",
       body: JSON.stringify({ type: "game:update", reason: "placeCard" }),

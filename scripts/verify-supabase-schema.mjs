@@ -304,8 +304,11 @@ try {
   );
   const playerRooms = await asUser(db, playerId, "select id from public.game_rooms");
   check("player reads only their own room", playerRooms.rows.length === 1 && String(playerRooms.rows[0].id) === String(roomId));
-  const playerClaims = await asUser(db, playerId, "select * from public.card_claims");
-  check("player can read claims for their room", playerClaims.rows.length === 0);
+  // 20261212130000: claims and the score ledger would tell which card ids are
+  // right for which stage, so browser roles cannot read them at all.
+  await expectRejected(db, "a player cannot read card claims directly", "select * from public.card_claims", "permission denied");
+  await asUser(db, playerId, "select 1");
+  await expectRejected(db, "a player cannot read the score ledger directly", "select * from public.score_ledger", "permission denied");
 
   await asUser(db, playerId, "select 1");
   await expectRejected(
@@ -315,6 +318,46 @@ try {
     "permission denied"
   );
   await resetRole(db);
+
+  // A content admin edits stories but cannot publish or archive one by
+  // writing to PostgREST directly; a super admin can.
+  await db.exec(`update public.profiles set role = 'content_admin' where id = '${playerId}'`);
+  const draftStory = (
+    await db.query(`insert into public.stories (slug, title, created_by) values ('guarded', 'Guarded', $1) returning id`, [adminId])
+  ).rows[0].id;
+  // Playable, so only the new guard can stop the publication.
+  const guardedStage = (
+    await db.query(`insert into public.story_stages (story_id, stage_number, title) values ($1, 1, 'Only') returning id`, [draftStory])
+  ).rows[0].id;
+  await db.query(`insert into public.cards (story_id, stage_id, title, body) values ($1, $2, 'Card', 'Body')`, [draftStory, guardedStage]);
+  await asUser(db, playerId, "select 1");
+  await expectRejected(
+    db,
+    "a content admin cannot publish a story through PostgREST",
+    `update public.stories set status = 'published' where id = ${draftStory}`,
+    "only super admins may publish"
+  );
+  await asUser(db, playerId, "select 1");
+  await expectRejected(
+    db,
+    "a content admin cannot create an already published story",
+    `insert into public.stories (slug, title, created_by, status) values ('sneaky', 'Sneaky', '${playerId}', 'published')`,
+    "only super admins may publish"
+  );
+  await asUser(db, playerId, `update public.stories set status = 'under_review', title = 'Reviewed' where id = ${draftStory}`);
+  await resetRole(db);
+  check(
+    "a content admin still edits and submits a story for review",
+    (await count(db, `select count(*) from public.stories where id = ${draftStory} and status = 'under_review' and title = 'Reviewed'`)) === 1
+  );
+  await asUser(db, adminId, `update public.stories set status = 'archived' where id = ${draftStory}`);
+  await resetRole(db);
+  check(
+    "a super admin can still archive a story",
+    (await count(db, `select count(*) from public.stories where id = ${draftStory} and status = 'archived'`)) === 1
+  );
+  await db.exec(`update public.profiles set role = 'player' where id = '${playerId}'`);
+
   await expectRejected(
     db,
     "the last super admin cannot be demoted, even by the service role",
@@ -386,8 +429,8 @@ try {
   );
   const outsiderRooms = await asUser(db, outsider.rows[0].id, "select id from public.game_rooms");
   check("a non-member cannot see the room", outsiderRooms.rows.length === 0);
-  const outsiderLedger = await asUser(db, outsider.rows[0].id, "select * from public.score_ledger");
-  check("a non-member cannot see scores", outsiderLedger.rows.length === 0);
+  await asUser(db, outsider.rows[0].id, "select 1");
+  await expectRejected(db, "a non-member cannot see scores", "select * from public.score_ledger", "permission denied");
 
   // --- storage ------------------------------------------------------------
   await resetRole(db);
@@ -600,6 +643,15 @@ try {
   const drawResult = drawn.rows[0].result;
   check("sq_draw_card claims a card", Number(drawResult.claimId) > 0 && Boolean(drawResult.card?.title));
   check("H1: draw payload has no answer", !("answer" in drawResult.card));
+  const decoy = await db.query(
+    `select public.sq_public_card(c) as card from public.cards c where c.id = (
+       select id from public.cards where story_id = $1 limit 1)`,
+    [storyId]
+  );
+  await db.query(`update public.cards set card_type = 'distractor' where id = $1`, [decoy.rows[0].card.id]);
+  const masked = await db.query("select public.sq_public_card(c) as card from public.cards c where c.id = $1", [decoy.rows[0].card.id]);
+  check("a decoy's card type does not give it away", masked.rows[0].card.cardType === "information");
+  await db.query(`update public.cards set card_type = 'information' where id = $1`, [decoy.rows[0].card.id]);
   check(
     "H1: draw payload has no educational explanation",
     !("educational_explanation" in drawResult.card) && !("educationalExplanation" in drawResult.card)
