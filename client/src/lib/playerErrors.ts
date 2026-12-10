@@ -59,6 +59,7 @@ const BY_CODE: Record<string, string | ((ctx: ErrorContext) => string)> = {
   STORY_NOT_PLAYABLE: "هذه القصة لا تحتوي على كروت أو مراحل قابلة للعب.",
   STORY_NOT_FOUND: "لم نجد هذه القصة.",
   STAGE_NOT_FOUND: "لم نجد هذه المرحلة.",
+  STAGE_IN_PLAY: "توجد لعبة جارية على هذه القصة. عدّل الصورة بعد انتهائها.",
   DECK_EMPTY: "لا توجد كروت متاحة في المجموعة الآن.",
   CLAIM_ACTIVE: "معك كارت بالفعل. ضعه في مكانه أو أعده أولًا.",
   CLAIM_FORBIDDEN: "هذا الكارت مع لاعب آخر.",

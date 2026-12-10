@@ -76,6 +76,7 @@ import {
   uploadArtwork,
   listScoreLedger,
   findPlayerBySession,
+  isMissingFunction,
 } from "./repo";
 import { buildTeamActivity } from "./activity";
 import { buildAchievements } from "./achievements";
@@ -214,6 +215,7 @@ const FORBIDDEN_CODES = new Set([
   "TEAM_LOCKED",
 ]);
 const CONFLICT_CODES = new Set([
+  "STAGE_IN_PLAY",
   "ROOM_FULL",
   "NO_SEAT",
   "CLAIM_ACTIVE",
@@ -249,11 +251,6 @@ function fail(error: unknown): never {
   }
   console.error("[worker] unhandled error", code, message);
   throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message, cause });
-}
-
-/** PostgREST's answer when a function does not exist (database not migrated yet). */
-function isMissingFunction(error: { code?: string; message?: string }): boolean {
-  return error.code === "PGRST202" || /could not find the function/i.test(error.message ?? "");
 }
 
 async function rpc<T>(db: Db, name: string, args: Record<string, unknown>): Promise<T> {

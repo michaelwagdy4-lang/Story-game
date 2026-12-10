@@ -1041,4 +1041,5 @@ export const UI_TEXT_EN: Record<string, string> = {
   "كلمة المرور الحالية": "Current password",
   "تأكيد كلمة المرور الجديدة": "Confirm new password",
   "حسابي · تغيير كلمة المرور": "My account · Change password",
+  "توجد لعبة جارية على هذه القصة. عدّل الصورة بعد انتهائها.": "A game of this story is running. Change the picture after it ends.",
 };
