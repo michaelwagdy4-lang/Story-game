@@ -391,6 +391,12 @@ async function dismissStoryMoments(page) {
 
 async function drawCard(page) {
   await dismissStoryMoments(page);
+  // A card already in hand comes first. The draw before this one can return
+  // early: in a stage room the board has no category counters, so in the
+  // moment between the tap and the drawn card it looks like a team waiting for
+  // the others; the card then shows up and the draw button stays disabled.
+  const holding = await readBoard(page);
+  if (holding.claim) return holding;
   const button = page.locator(".card-deck__draw");
   // The button is disabled while the team has no active stage (its stage is done
   // and it is waiting for the other team), so make that state explicit instead
