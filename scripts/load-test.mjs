@@ -219,6 +219,18 @@ function percentile(values, p) {
   const sorted = [...values].sort((a, b) => a - b);
   return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
 }
+function quarter(values, times, which) {
+  if (!times.length) return [];
+  let start = Infinity;
+  let end = -Infinity;
+  for (const time of times) {
+    start = Math.min(start, time);
+    end = Math.max(end, time);
+  }
+  const span = end - start;
+  return values.filter((_, index) => (which === "first" ? times[index] <= start + span / 4 : times[index] >= end - span / 4));
+}
+
 const dist = values =>
   values.length
     ? {
@@ -259,7 +271,7 @@ async function runLevel({ db, hostProfileId, base, dbStats, backendPid }, count)
   for (const [index, size] of roomSizes.entries()) {
     rooms.push(await seedRoom(db, hostProfileId, size, `L${RUN_ID}${String(count).padStart(3, "0")}${index}`));
   }
-  const stats = { draw: [], place: [], state: [], deliver: [], fresh: [], errors: {}, moves: 0, updates: 0 };
+  const stats = { draw: [], place: [], state: [], stateAt: [], deliver: [], fresh: [], errors: {}, moves: 0, updates: 0 };
   const error = codeName => {
     stats.errors[codeName] = (stats.errors[codeName] ?? 0) + 1;
   };
@@ -291,6 +303,7 @@ async function runLevel({ db, hostProfileId, base, dbStats, backendPid }, count)
         );
         if (state.ok) {
           stats.state.push(state.ms);
+          stats.stateAt.push(performance.now());
           if (since !== null) stats.fresh.push(performance.now() - since);
         } else error(`state:${state.code}`);
       };
@@ -451,6 +464,9 @@ async function runLevel({ db, hostProfileId, base, dbStats, backendPid }, count)
     drawCard: dist(stats.draw),
     placeCard: dist(stats.place),
     gameState: dist(stats.state),
+    // game.state in the first and the last quarter of play, to show whether it slows as a session grows.
+    gameStateEarly: dist(quarter(stats.state, stats.stateAt, "first")),
+    gameStateLate: dist(quarter(stats.state, stats.stateAt, "last")),
     syncDeliver: dist(stats.deliver),
     syncFresh: dist(stats.fresh),
     errors: stats.errors,
@@ -637,6 +653,9 @@ function printReport(label, results) {
       `| ${r.count} | ${r.rooms} | ${r.movesPerMinute} | ${r.requestsPerSecond} | ${triple(r.drawCard)} | ${triple(r.placeCard)} | ${triple(r.gameState)} | ${triple(r.syncDeliver)} | ${triple(r.syncFresh)} | ${errors} | ${i.placed} / ${i.scored} / ${i.revealed} |`
     );
   }
+  console.log("\n| Players | game.state, first quarter of play | game.state, last quarter of play |");
+  console.log("|---|---|---|");
+  for (const r of results) console.log(`| ${r.count} | ${triple(r.gameStateEarly)} | ${triple(r.gameStateLate)} |`);
   if (results.some(r => r.database)) {
     console.log("\n| Players | DB commits/s | Rows written/s | Rollbacks | Deadlocks | Peak conns / active / lock waits | Cache hit | CPU postgres / workerd / Supabase stand-in / simulated players |");
     console.log("|---|---|---|---|---|---|---|---|");
