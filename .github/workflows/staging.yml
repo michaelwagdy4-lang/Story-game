@@ -1,0 +1,142 @@
+name: Staging capacity test
+
+# Deploys the current main to a SEPARATE staging Worker (storyquest-staging)
+# backed by a SEPARATE Supabase project, then runs the multiplayer load test
+# against it (scripts/load-test.mjs, hosted staging mode).
+#
+# Never touches production: the staging Worker has its own name, Durable
+# Objects and secrets, migrations go only to STAGING_DATABASE_URL, and the
+# load test refuses the production hostname.
+#
+# Secrets (GitHub Environment `MicEnv`, next to the Cloudflare ones):
+#   STAGING_SUPABASE_URL              https://<staging-ref>.supabase.co
+#   STAGING_SUPABASE_SERVICE_ROLE_KEY the staging project's service_role key
+#   STAGING_SUPABASE_ANON_KEY         the staging project's anon key
+#   STAGING_DATABASE_URL              the staging "Session pooler" connection string
+#                                     (GitHub runners have no IPv6 for the direct host)
+on:
+  workflow_dispatch:
+    inputs:
+      players:
+        description: Player counts, run in order
+        type: string
+        default: "10 25 50 100"
+      room_size:
+        description: Players per room (0 = one room per level)
+        type: string
+        default: "0"
+      seconds:
+        description: Seconds of play per level
+        type: string
+        default: "60"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-capacity
+  cancel-in-progress: false
+
+jobs:
+  capacity:
+    name: Deploy staging and load-test it
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: MicEnv
+    env:
+      STAGING_HOST: storyquest-staging.michaelwagdy4.workers.dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require staging secrets
+        shell: bash
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          A: ${{ secrets.STAGING_SUPABASE_URL }}
+          B: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          C: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          D: ${{ secrets.STAGING_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "${CF_TOKEN:-}" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "${A:-}" ] || missing="$missing STAGING_SUPABASE_URL"
+          [ -n "${B:-}" ] || missing="$missing STAGING_SUPABASE_SERVICE_ROLE_KEY"
+          [ -n "${C:-}" ] || missing="$missing STAGING_SUPABASE_ANON_KEY"
+          [ -n "${D:-}" ] || missing="$missing STAGING_DATABASE_URL"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing staging secret(s) in the MicEnv environment:$missing"
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Apply migrations to the staging database
+        env:
+          STAGING_CONFIRM: staging
+          STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+        run: node scripts/apply-migrations.mjs
+
+      - name: Build and deploy the staging Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          STAGING_SUPABASE_URL: ${{ secrets.STAGING_SUPABASE_URL }}
+          STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
+          STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm build:static
+          node scripts/prepare-worker-assets.mjs
+          pnpm exec wrangler deploy --config wrangler.worker.jsonc --env staging
+          printf '%s' "$STAGING_SUPABASE_URL" | pnpm exec wrangler secret put SUPABASE_URL --config wrangler.worker.jsonc --env staging
+          printf '%s' "$STAGING_SUPABASE_SERVICE_ROLE_KEY" | pnpm exec wrangler secret put SUPABASE_SERVICE_ROLE_KEY --config wrangler.worker.jsonc --env staging
+          printf '%s' "$STAGING_SUPABASE_ANON_KEY" | pnpm exec wrangler secret put SUPABASE_ANON_KEY --config wrangler.worker.jsonc --env staging
+
+      - name: Wait for staging health
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 20); do
+            body=$(curl -fsS "https://$STAGING_HOST/api/health" || true)
+            echo "$body"
+            if echo "$body" | grep -q '"environment":"staging"' && echo "$body" | grep -q '"database":"supabase-connected"'; then exit 0; fi
+            sleep 6
+          done
+          echo "::error::Staging Worker did not become healthy"
+          exit 1
+
+      - name: Load test staging
+        env:
+          LOAD_TARGET_URL: https://${{ env.STAGING_HOST }}
+          LOAD_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+          LOAD_ROOM_SIZE: ${{ inputs.room_size }}
+          LOAD_SECONDS: ${{ inputs.seconds }}
+          LOAD_OUT: load-report.json
+          PLAYERS: ${{ inputs.players }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PLAYERS" =~ ^[0-9\ ]+$ && "$LOAD_ROOM_SIZE" =~ ^[0-9]+$ && "$LOAD_SECONDS" =~ ^[0-9]+$ ]] || { echo "::error::players, room_size and seconds must be numbers"; exit 1; }
+          # shellcheck disable=SC2086
+          node scripts/load-test.mjs $PLAYERS | tee load-report.txt
+          sed -n '/^## Load test/,$p' load-report.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staging-load-report
+          path: |
+            load-report.json
+            load-report.txt
+          if-no-files-found: ignore

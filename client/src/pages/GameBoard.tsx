@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { layoutFor, rememberLayout } from "@/lib/puzzleLayouts";
 import { Link, useLocation, useRoute } from "wouter";
 import { toast } from "sonner";
 import { tr } from "@/lib/uiText";
@@ -79,11 +80,15 @@ export default function GameBoard() {
 
   // Live channel to the room's Durable Object. It only signals *that* something
   // changed; every number below still comes from the authoritative API.
+  // Known once the first snapshot arrives; lets the channel tell this team's
+  // moves from the other teams' (see the two refresh paths below).
+  const [myTeamId, setMyTeamId] = useState<number | null>(null);
   const channel = useRoomChannel({
     code,
     playerId: playerId || null,
     guestSession,
     enabled: Boolean(code && playerId && guestSession),
+    teamId: myTeamId,
   });
   const live = channel.status === "connected";
 
@@ -95,6 +100,16 @@ export default function GameBoard() {
       refetchInterval: live ? 15000 : 2500,
       retry: (failureCount, error) =>
         !["NOT_FOUND", "FORBIDDEN", "UNAUTHORIZED", "BAD_REQUEST"].includes(error.data?.code ?? "") && failureCount < 3,
+      // The server leaves out a puzzle layout this page already holds
+      // (see lib/puzzleLayouts.ts); put it back before anything reads it.
+      select: data => {
+        const { pieces, piecesKey } = data.puzzle;
+        if (pieces) {
+          rememberLayout(piecesKey, pieces);
+          return data;
+        }
+        return { ...data, puzzle: { ...data.puzzle, pieces: layoutFor<NonNullable<typeof pieces>[number]>(piecesKey) ?? [] } };
+      },
     }
   );
   const utils = trpc.useUtils();
@@ -106,18 +121,36 @@ export default function GameBoard() {
   // A burst of moves (every player of every team) arrives as a burst of
   // events; they are folded into one refetch instead of one each.
   const refetchTimer = useRef<number | null>(null);
+  const lazyRefetchTimer = useRef<number | null>(null);
+  const teamIdNow = state.data?.player.teamId ?? null;
+  useEffect(() => setMyTeamId(teamIdNow), [teamIdNow]);
   useEffect(() => {
     if (channel.gameRevision === 0 || refetchTimer.current !== null) return;
     // A short random spread, so every player of a room does not reload at the
     // same instant after a move.
     refetchTimer.current = window.setTimeout(() => {
       refetchTimer.current = null;
+      // This refresh also covers any pending lazy one.
+      if (lazyRefetchTimer.current !== null) window.clearTimeout(lazyRefetchTimer.current);
+      lazyRefetchTimer.current = null;
       void utils.game.state.invalidate();
     }, 120 + Math.floor(Math.random() * 280));
   }, [channel.gameRevision, utils]);
+  // Another team's move only changes the leaderboard and the shared deck
+  // count. Refreshing every player of a big room for every such move made the
+  // load grow with the square of the room size, so those moves are folded into
+  // one refresh 1.5–3 s later (or into an earlier refresh for this team).
+  useEffect(() => {
+    if (channel.otherTeamRevision === 0 || lazyRefetchTimer.current !== null || refetchTimer.current !== null) return;
+    lazyRefetchTimer.current = window.setTimeout(() => {
+      lazyRefetchTimer.current = null;
+      void utils.game.state.invalidate();
+    }, 1500 + Math.floor(Math.random() * 1500));
+  }, [channel.otherTeamRevision, utils]);
   useEffect(
     () => () => {
       if (refetchTimer.current !== null) window.clearTimeout(refetchTimer.current);
+      if (lazyRefetchTimer.current !== null) window.clearTimeout(lazyRefetchTimer.current);
     },
     []
   );

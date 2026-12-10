@@ -373,15 +373,25 @@ const wrangler = spawn(
     "--var",
     "ENVIRONMENT:local",
   ],
-  { cwd: root, env: { ...process.env, BROWSER: "none" }, stdio: ["ignore", "pipe", "pipe"] }
+  // Its own process group: `pnpm exec` does not pass a signal on to wrangler
+  // and workerd, so shutdown stops the whole group (they used to outlive us).
+  { cwd: root, env: { ...process.env, BROWSER: "none" }, stdio: ["ignore", "pipe", "pipe"], detached: true }
 );
+const stopWrangler = () => {
+  try {
+    process.kill(-wrangler.pid, "SIGTERM");
+  } catch {
+    // Already gone.
+  }
+};
+process.once("exit", stopWrangler);
 
 wrangler.stdout.on("data", chunk => process.stdout.write(`[worker] ${chunk}`));
 wrangler.stderr.on("data", chunk => process.stderr.write(`[worker] ${chunk}`));
 
 const shutdown = async () => {
   front.close();
-  wrangler.kill("SIGTERM");
+  stopWrangler();
   await supabase.close();
   process.exit(0);
 };

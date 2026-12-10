@@ -104,7 +104,35 @@ export type Context = {
   env?: Env;
   clientIp?: string;
   joinRateLimiter?: JoinRateLimiter;
+  /**
+   * Puzzle layouts the client already holds (`x-sq-known-pieces`, see
+   * piecesKey): game.state then omits that stage's pieces, which are by far
+   * the largest part of a snapshot and do not change during a game.
+   */
+  knownPieces?: readonly string[];
 };
+
+/** Identifies one cut of a stage's picture: a recut retires every piece and inserts new ones. */
+export function piecesKey(stageId: number, pieces: readonly { id: number }[]) {
+  if (pieces.length === 0) return null;
+  let low = pieces[0].id;
+  let high = pieces[0].id;
+  for (const piece of pieces) {
+    if (piece.id < low) low = piece.id;
+    if (piece.id > high) high = piece.id;
+  }
+  return `${stageId}.${pieces.length}.${low}.${high}`;
+}
+
+/** Parses the `x-sq-known-pieces` header: at most 20 well-formed keys. */
+export function parseKnownPieces(header: string | null): string[] {
+  if (!header) return [];
+  return header
+    .split(",")
+    .map(item => item.trim())
+    .filter(item => /^\d{1,12}\.\d{1,4}\.\d{1,15}\.\d{1,15}$/.test(item))
+    .slice(0, 20);
+}
 
 /**
  * A stage room whose story starts by itself (stories.auto_start): once every
@@ -2102,7 +2130,13 @@ export const appRouter = router({
           ? room.status === "completed"
           : story.stages.length > 0 && story.stages.every(stage => completedStageIds.includes(stage.id));
         const [pieces, discoveries, categoryProgress] = await Promise.all([
-          progress ? listPuzzlePieces(ctx.db, progress.stageId) : Promise.resolve([]),
+          // Pieces do not change while a game runs (sq_replace_stage_puzzle
+          // refuses STAGE_IN_PLAY), so a short content-cache entry is safe.
+          progress
+            ? cache
+              ? cache.get(`pieces:${progress.stageId}`, () => listPuzzlePieces(ctx.db, progress.stageId))
+              : listPuzzlePieces(ctx.db, progress.stageId)
+            : Promise.resolve([]),
           progress && player.team_id
             ? listDiscoveries(ctx.db, session.id, player.team_id, progress.stageId)
             : Promise.resolve([]),
@@ -2110,6 +2144,7 @@ export const appRouter = router({
             ? listCategoryProgress(ctx.db, room.id, player.team_id, progress.stageId)
             : Promise.resolve([]),
         ]);
+        const currentPiecesKey = progress ? piecesKey(progress.stageId, pieces) : null;
         // Team activity and achievements only concern a player on a team.
         const ledger = player.team_id ? sessionLedger : [];
 
@@ -2189,7 +2224,9 @@ export const appRouter = router({
           teamScore,
           progress,
           puzzle: {
-            pieces,
+            // null when the client already holds this layout (same key).
+            pieces: currentPiecesKey && ctx.knownPieces?.includes(currentPiecesKey) ? null : pieces,
+            piecesKey: currentPiecesKey,
             discoveredPieceIds: discoveries.map(discovery => Number(discovery.piece_id)),
             discoveredPieces: discoveries.map(discovery => ({
               id: Number(discovery.id),

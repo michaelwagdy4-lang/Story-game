@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { TRPCError } from "@trpc/server";
-import { appCodeOf, appRouter } from "./router";
+import { appCodeOf, appRouter, parseKnownPieces } from "./router";
 import { verifyRoomPassword } from "./roomSecurity";
 import { closeRoomRecorded, savePuzzleConfig } from "./repo";
 import { FakeSupabase, type Tables } from "./testing/fake-supabase";
@@ -203,6 +203,25 @@ describe("game.state (H1)", () => {
     expect(serialised).not.toContain('"guestSessionHash"');
   });
 
+  it("attaches each claim's card from the story, so the feed still names played cards", async () => {
+    const data = fixtures();
+    data.card_claims.push({
+      ...data.card_claims[0],
+      id: 34,
+      status: "placed",
+      active_card_key: null as never,
+      active_team_key: null as never,
+      claimed_at: "2026-11-30T09:10:00.000Z",
+      resolved_at: "2026-11-30T09:11:00.000Z",
+    });
+    const fake = new FakeSupabase(data);
+    const state = await callerFor(fake).game.state({ code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN });
+
+    expect(state.activeClaim?.card).toMatchObject({ id: 7, title: "The Prodigal Son" });
+    expect(state.teamActivity.find(event => event.id === "correct:34")?.cardTitle).toBe("The Prodigal Son");
+    expect(JSON.stringify(state)).not.toContain('"answer"');
+  });
+
   it("shows a player their own card only; teammates learn just who holds one", async () => {
     const data = fixtures();
     const teammateToken = "teammate-session-token-123456";
@@ -288,6 +307,37 @@ describe("game.state (H1)", () => {
     await expect(
       callerFor(fake).game.state({ code: "ABC123", playerId: 5, guestSession: "another-session-token-0000" })
     ).rejects.toThrow(/Player session is invalid/);
+  });
+});
+
+describe("game.state leaves out a puzzle layout the client already holds", () => {
+  const input = { code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN };
+
+  it("sends the pieces with their key, then null once the client names that key", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const first = await callerFor(fake).game.state(input);
+    expect(first.puzzle.pieces).toHaveLength(1);
+    expect(first.puzzle.piecesKey).toBe("1.1.21.21");
+    const known = await appRouter
+      .createCaller({ db: fake as never, user: null, knownPieces: ["1.1.21.21"] })
+      .game.state(input);
+    expect(known.puzzle.pieces).toBeNull();
+    expect(known.puzzle.piecesKey).toBe("1.1.21.21");
+    expect(known.puzzle.totalPieces).toBe(1);
+  });
+
+  it("still sends the pieces for an unknown or outdated key (a recut stage)", async () => {
+    const fake = new FakeSupabase(fixtures());
+    const state = await appRouter
+      .createCaller({ db: fake as never, user: null, knownPieces: ["1.1.20.20", "2.1.21.21"] })
+      .game.state(input);
+    expect(state.puzzle.pieces).toHaveLength(1);
+  });
+
+  it("parses only well-formed keys from the header, at most 20", () => {
+    expect(parseKnownPieces("1.1.21.21, junk ,2.3.4.5;drop")).toEqual(["1.1.21.21"]);
+    expect(parseKnownPieces(null)).toEqual([]);
+    expect(parseKnownPieces(Array.from({ length: 30 }, (_, i) => `${i}.1.1.1`).join(","))).toHaveLength(20);
   });
 });
 

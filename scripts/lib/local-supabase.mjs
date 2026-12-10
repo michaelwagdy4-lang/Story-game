@@ -20,7 +20,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 
-const SUPABASE_STUBS = `
+export const SUPABASE_STUBS = `
 create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;
@@ -156,8 +156,10 @@ function parseOrder(order) {
  * GoTrue stand-in; the same rows are inserted into auth.users/profiles so the
  * Worker's `resolveUser` sees a real profile.
  */
-export async function startLocalSupabase({ root, users = {}, log = () => {} } = {}) {
-  const db = await PGlite.create();
+export async function startLocalSupabase({ root, users = {}, log = () => {}, database = null } = {}) {
+  // `database`: a real PostgreSQL server (scripts/lib/local-postgres.mjs) for
+  // the load test's staging mode; PGlite otherwise.
+  const db = database ?? (await PGlite.create());
   await db.exec(SUPABASE_STUBS);
   try {
     await db.exec("create publication supabase_realtime");
@@ -606,7 +608,7 @@ export async function startLocalSupabase({ root, users = {}, log = () => {} } = 
 
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
-  log(`local supabase (pglite + ${files.length} migrations) on :${port}`);
+  log(`local supabase (${database ? "postgres" : "pglite"} + ${files.length} migrations) on :${port}`);
 
   return {
     port,

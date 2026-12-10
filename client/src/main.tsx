@@ -4,6 +4,7 @@ import { UNAUTHED_ERR_MSG } from "@shared/const";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { httpBatchLink, TRPCClientError } from "@trpc/client";
 import { deviceId } from "./lib/deviceId";
+import { knownLayoutsHeader } from "./lib/puzzleLayouts";
 import { createRoot } from "react-dom/client";
 import superjson from "superjson";
 import App from "./App";
@@ -55,7 +56,10 @@ const trpcClient = trpc.createClient({
         // Supabase access token, read from the session primed at startup and
         // refreshed on every auth state change (see lib/supabase.ts).
         const token = currentAccessToken();
-        const device = { "x-sq-device": deviceId() };
+        const known = knownLayoutsHeader();
+        const device: Record<string, string> = known
+          ? { "x-sq-device": deviceId(), "x-sq-known-pieces": known }
+          : { "x-sq-device": deviceId() };
         return token ? { ...device, Authorization: `Bearer ${token}` } : device;
       },
       fetch(input, init) {

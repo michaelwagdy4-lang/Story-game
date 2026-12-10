@@ -17,7 +17,7 @@ import { resolveUser } from "./auth";
 import { trpcPathNeedsUser } from "./trpcPaths";
 import { adminClient } from "./supabase";
 import { assertConfigured, publicConfig, type Env } from "./env";
-import { appRouter } from "./router";
+import { appRouter, parseKnownPieces } from "./router";
 import { RoomCoordinator } from "./room";
 import { JoinRateLimiter } from "./joinRateLimit";
 import {
@@ -156,7 +156,7 @@ export default {
         status: 204,
         headers: {
           "access-control-allow-origin": env.APP_ORIGIN ?? url.origin,
-          "access-control-allow-headers": "authorization,content-type,x-sq-device",
+          "access-control-allow-headers": "authorization,content-type,x-sq-device,x-sq-known-pieces",
           "access-control-allow-methods": "GET,POST,OPTIONS",
           "access-control-max-age": "86400",
         },
@@ -210,6 +210,7 @@ export default {
             env: Env;
             clientIp: string;
             joinRateLimiter: JoinRateLimiter;
+            knownPieces: string[];
           }> => {
             assertConfigured(env);
             return {
@@ -218,6 +219,7 @@ export default {
               env,
               clientIp: clientKey(request),
               joinRateLimiter,
+              knownPieces: parseKnownPieces(request.headers.get("x-sq-known-pieces")),
             };
           },
           onError({ error, path }) {

@@ -8,6 +8,7 @@ import {
   remainingSeconds,
   roomSocketUrl,
   serverClockOffset,
+  isOtherTeamUpdate,
   type PresenceEntry,
 } from "./realtime";
 
@@ -119,5 +120,23 @@ describe("socket url", () => {
     expect(roomSocketUrl("http://localhost:3000", "abc123", 7, "guest-session-1234")).toContain(
       "ws://localhost:3000/api/ws/room/ABC123"
     );
+  });
+});
+
+describe("isOtherTeamUpdate", () => {
+  const presence = [
+    { playerId: 1, teamId: 10 },
+    { playerId: 2, teamId: 20 },
+    { playerId: 3, teamId: null },
+  ];
+  it("is true only for a known author on a known other team", () => {
+    expect(isOtherTeamUpdate(10, presence, 2)).toBe(true);
+    expect(isOtherTeamUpdate(10, presence, 1)).toBe(false);
+  });
+  it("treats every unknown as this team's, so nothing is delayed by a guess", () => {
+    expect(isOtherTeamUpdate(null, presence, 2)).toBe(false);
+    expect(isOtherTeamUpdate(10, presence, 3)).toBe(false);
+    expect(isOtherTeamUpdate(10, presence, 99)).toBe(false);
+    expect(isOtherTeamUpdate(10, presence, undefined)).toBe(false);
   });
 });
