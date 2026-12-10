@@ -1,46 +1,110 @@
-# Load test (local stack)
+# Load test
 
-`pnpm load:test` (default 10, 25, 50 and 100 players; `pnpm load:test -- 25` for one size,
-`LOAD_SECONDS=30` to play longer).
+```
+pnpm load:test                        # 10, 25, 50, 100 players, one room each
+pnpm load:test -- 25 50               # chosen sizes
+LOAD_ROOM_SIZE=10 pnpm load:test      # the same players spread over rooms of 10
+LOAD_SECONDS=60 pnpm load:test        # longer play per level (default 30)
+LOAD_PROFILE=1 pnpm load:test -- 10   # also: one game.state's size and Worker CPU
+LOAD_LAZY=0 / LOAD_LAYOUTS=0          # measure without the two optimisations below
+```
 
-## What it runs
+## Targets
 
-- **Real:** workerd with the Worker and the `ROOM_COORDINATOR` Durable Object, every tRPC
-  procedure, the WebSocket channel, and PostgreSQL with the project's migrations and `sq_*`
-  gameplay functions.
-- **Emulated:** the Supabase HTTP surface (`scripts/lib/local-supabase.mjs`). Its database is
-  in-process PGlite, which runs **one query at a time**.
+**Local staging (default).** workerd runs the Worker and the `ROOM_COORDINATOR` Durable
+Object. A **real PostgreSQL 16 server** (`scripts/lib/local-postgres.mjs`) holds every
+migration and `sq_*` function, with normal durability and `pg_stat_statements`. The Supabase
+HTTP surface is emulated in its own process (`scripts/lib/local-staging-server.mjs`), so the
+simulated players and the backend do not share one JavaScript thread. `LOAD_DB=pglite` uses
+the old in-process database, which runs one query at a time.
 
-Each simulated player:
+**Hosted staging.** `.github/workflows/staging.yml` (manual, `main` only) does three things:
+- applies the migrations to a **separate** Supabase project;
+- deploys a **separate** Worker (`storyquest-staging`, `wrangler.worker.jsonc` → `env.staging`);
+- runs this script against it (`LOAD_TARGET_URL` and `LOAD_DATABASE_URL`).
+
+The script refuses the production hostname. `scripts/apply-migrations.mjs` refuses to run without
+`STAGING_CONFIRM=staging`. It needs these `MicEnv` secrets:
+- `STAGING_SUPABASE_URL`
+- `STAGING_SUPABASE_SERVICE_ROLE_KEY`
+- `STAGING_SUPABASE_ANON_KEY`
+- `STAGING_DATABASE_URL`: the **Session pooler** string, because GitHub runners have no IPv6.
+
+## What a simulated player does
+
+Like `GameBoard.tsx`, each simulated player:
 - holds a WebSocket;
-- draws a card, waits 1.5–4 s, then places it;
-- reloads `game.state` after every `game:update`, like `GameBoard.tsx` does.
+- draws a card, reads it for 1.5–4 s, places it, then pauses 0.5–1.5 s;
+- refreshes `game.state` 120–400 ms after a move by its own team, and 1.5–3 s after a move by
+  another team;
+- names the puzzle layouts it already holds.
 
-All players come from one IP address, as a group on one Wi-Fi network does. At the end, the
-script checks that placed cards, score entries and revealed pieces all match.
+A room's players share one IP address.
 
-## How to read the numbers
+## What is measured, per level
 
-Beyond about 10 players the bottleneck is PGlite's single query queue. Timeouts at 25+ players
-here say nothing about Supabase, which runs queries in parallel. **This is not a production
-capacity figure.** A capacity claim needs the same script pointed at a staging Supabase project.
+- p50 / p95 / p99 latency of `drawCard`, `placeCard` and `game.state`.
+- **Sync, update received:** from the start of a move until each other player of the room gets
+  its `game:update`.
+- **Sync, fresh state:** from the start of a teammate's move until that player's refreshed
+  `game.state` has arrived. This is what a player sees.
+- Errors, by code.
+- Database: commits/s, rows written/s, rollbacks, deadlocks, peak connections, active queries,
+  lock waits, cache hit rate, and the top statements.
+- CPU: PostgreSQL, workerd, the Supabase stand-in and the simulated players.
+- Integrity: placed cards = score entries = revealed pieces.
 
-## Results (2026-12-10, 20 s of play per level)
+## Results — 2026-12-10, local staging, 4 cores, 30 s per level, 400-piece stage
 
-Before the request-limit change (limits of 120 moves and 600 reads per minute per IP), 25 players:
+### Two bottlenecks found and fixed
 
-| | Result |
-|---|---|
-| Refused with 429 | 692 state reloads, 47 draws, 16 placements |
-| Placed / scored / revealed | 52 / 52 / 52 |
+1. **Fan-out.** Every move made every player of the room reload the full snapshot, so load grew
+   with the square of the room size. Now only a move by your own team refreshes your board within
+   120–400 ms. Another team's move, which only changes the leaderboard and the shared deck count,
+   is folded into a refresh 1.5–3 s later.
+2. **Snapshot size.** The stage's puzzle pieces were 93% of every `game.state` (53 of 57 KB at
+   400 pieces), and they never change during a game. The client now names the layouts it holds
+   (`x-sq-known-pieces`), and the server leaves them out. One snapshot went from **57 KB to
+   4 KB**, and Worker CPU from **12.1 to 8.5 ms**.
 
-After the change (a separate budget per device, plus a high per-IP ceiling):
+### Rooms of 10 (the usual case), `game.state` p50 / p95 / p99 in ms
 
-| Players | Moves/min | drawCard p50 / p95 | placeCard p50 / p95 | game.state p50 / p95 | 429s | Placed / scored / revealed |
-|---|---|---|---|---|---|---|
-| 10 | 156 | 25 / 60 ms | 36 / 114 ms | 62 / 121 ms | 0 | 52 / 52 / 52 |
-| 25 | 258 | 347 / 920 ms | 1322 / 1768 ms | 1278 / 6471 ms (484 timed out on the local DB) | 0 | 86 / 86 / 86 |
+| Players | Before | After both fixes | Moves/min before → after | Errors | Placed / scored / revealed (after) |
+|---|---|---|---|---|---|
+| 10 | 22 / 44 / 58 | 18 / 33 / 46 | 146 → 142 | none | 79 / 79 / 79 |
+| 25 | 29 / 92 / 154 | 20 / 47 / 96 | 362 → 360 | none | 204 / 204 / 204 |
+| 50 | 408 / 1022 / 1336 | 60 / 173 / 223 | 625 → 701 | none | 406 / 406 / 406 |
+| 100 | 6240 / 9166 / 9991 | 1723 / 2352 / 2612 | 479 → 919 | none | 541 / 541 / 541 |
 
-An earlier run at 50 and 100 players was made before the harness fixes (start retry, card
-return). It also had no 429s and no mismatch between placed, scored and revealed. Its latencies
-were dominated by PGlite timeouts, so they are not repeated here.
+After both fixes, with rooms of 10:
+- Sync (fresh state, p50 / p95): 269 / 411 ms at 10 players, 369 / 593 ms at 50, and
+  3755 / 4581 ms at 100.
+- Database at 100 players: 2309 commits/s, 0 deadlocks, 0 rollbacks, 17 peak connections, 3 lock
+  waits. PostgreSQL used 35% of one core.
+
+### One room per level, `game.state` p50 / p95 / p99 in ms
+
+| Players | Lazy refresh only | Both fixes | Errors | Placed / scored / revealed (both fixes) |
+|---|---|---|---|---|
+| 10 | 19 / 30 / 38 | 12 / 24 / 39 | none | 82 / 82 / 82 |
+| 25 | 36 / 93 / 138 | 19 / 52 / 525 | none | 198 / 198 / 198 |
+| 50 | 980 / 2330 / 2669 | 288 / 732 / 908 | none | 361 / 361 / 361 |
+| 100 | 11489 / 16381 / 17552 | 7894 / 11652 / 12165 | none | 332 / 332 / 332 |
+
+### How to read these numbers
+
+- **The ceiling here is the local Worker runtime, not the database.** `wrangler dev` runs one
+  workerd thread. At 100 players it uses about 115% CPU, while PostgreSQL uses about 35%. On
+  Cloudflare, requests spread across many isolates, so this ceiling does not exist in
+  production. These figures are therefore a lower bound for 50–100 players, not a production
+  capacity.
+- **The database figures transfer better.** About 2300 commits/s at 100 players in rooms of 10:
+  roughly 15 short queries per `game.state`, each its own transaction, as with PostgREST.
+- **What remains unmeasured:**
+  - a real Supabase instance (compute size, PostgREST pool, network latency);
+  - a real Cloudflare edge.
+
+  Run `.github/workflows/staging.yml` for those. **No production capacity figure is claimed
+  until that run exists.**
+- A stage cut into 400 pieces is the maximum allowed, so this is the worst case for snapshot
+  size.
