@@ -1665,6 +1665,127 @@ try {
     (await count(db, `select count(*) from public.score_ledger where session_id = ${soloSession} and player_id = ${solo.B} and event_type = 'wrong_card'`)) === 0
   );
 
+  // ---- Returning a card, and stage order by number (20261212120000) -------
+  // Stage ids and numbers disagree on purpose: the stage created first is
+  // number 2. Play must still go 1 -> 2.
+  const orderStory = (
+    await db.query(`insert into public.stories (slug, title, created_by) values ('stage-order', 'Stage order', $1) returning id`, [adminId])
+  ).rows[0].id;
+  const orderStageTwo = (
+    await db.query(`insert into public.story_stages (story_id, stage_number, title) values ($1, 2, 'Second') returning id`, [orderStory])
+  ).rows[0].id;
+  const orderStageOne = (
+    await db.query(`insert into public.story_stages (story_id, stage_number, title) values ($1, 1, 'First') returning id`, [orderStory])
+  ).rows[0].id;
+  const orderCard = async (stage, title) =>
+    (await db.query(`insert into public.cards (story_id, stage_id, title, body) values ($1, $2, $3, 'Body') returning id`, [orderStory, stage, title]))
+      .rows[0].id;
+  const orderCardOne = await orderCard(orderStageOne, "first");
+  const orderCardTwo = await orderCard(orderStageTwo, "second");
+  const orderSpare = (
+    await db.query(
+      `insert into public.cards (story_id, stage_id, title, body, is_distractor) values ($1, $2, 'spare', 'Body', true) returning id`,
+      [orderStory, orderStageTwo]
+    )
+  ).rows[0].id;
+  const orderRoom = (
+    await db.query(
+      `insert into public.game_rooms (code, name, story_id, host_id, status) values ('ORDER1', 'Stage order', $1, $2, 'lobby') returning id`,
+      [orderStory, hostId]
+    )
+  ).rows[0].id;
+  const orderTeam = (
+    await db.query(`insert into public.room_teams (room_id, name, color, max_players) values ($1, 'Blue', 'blue', 6) returning id`, [orderRoom])
+  ).rows[0].id;
+  const orderPlayer = {};
+  for (const name of ["P", "Q"]) {
+    orderPlayer[name] = (
+      await db.query(
+        `insert into public.room_players (room_id, team_id, display_name, guest_session_hash) values ($1, $2, $3, $4) returning id`,
+        [orderRoom, orderTeam, `Order ${name}`, `hash-order-${name}`]
+      )
+    ).rows[0].id;
+  }
+  const orderSession = (await db.query("select public.sq_activate_room($1::bigint, $2::uuid) as result", [orderRoom, hostId])).rows[0]
+    .result.sessionId;
+  const orderPlayingStage = async () =>
+    (
+      await db.query("select stage_id from public.team_stage_progress where session_id = $1 and status = 'playing'", [orderSession])
+    ).rows.map(row => String(row.stage_id));
+  const orderDraw = async name =>
+    (await db.query("select public.sq_draw_card('ORDER1', $1::bigint, $2) as result", [orderPlayer[name], `hash-order-${name}`])).rows[0]
+      .result;
+  const orderReturn = async (claimId, name) =>
+    (await db.query("select public.sq_return_card($1::bigint, $2::bigint, $3) as result", [claimId, orderPlayer[name], `hash-order-${name}`]))
+      .rows[0].result;
+  const orderPlace = async (claimId, name) =>
+    (await db.query("select public.sq_place_card($1::bigint, $2::bigint, $3) as result", [claimId, orderPlayer[name], `hash-order-${name}`]))
+      .rows[0].result;
+  const orderDrawOneOf = async (name, wanted) => {
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const result = await orderDraw(name);
+      if (String(result.card.id) === String(wanted)) return result;
+      await orderReturn(result.claimId, name);
+    }
+    throw new Error(`player ${name} never drew card ${wanted}`);
+  };
+
+  check("the lowest stage number plays first, whatever its id", (await orderPlayingStage()).join() === String(orderStageOne));
+
+  const orderHeldP = await orderDraw("P");
+  await expectRejected(
+    db,
+    "a player cannot return a teammate's card",
+    `select public.sq_return_card(${orderHeldP.claimId}, ${orderPlayer.Q}, 'hash-order-Q')`,
+    "CLAIM_FORBIDDEN"
+  );
+  await expectRejected(
+    db,
+    "returning needs the player's own session",
+    `select public.sq_return_card(${orderHeldP.claimId}, ${orderPlayer.P}, 'hash-order-Q')`,
+    "INVALID_PLAYER_SESSION"
+  );
+  const orderReturned = await orderReturn(orderHeldP.claimId, "P");
+  check("the holder returns their card", orderReturned.returned === true && orderReturned.alreadyProcessed === false);
+  const orderReturnedAgain = await orderReturn(orderHeldP.claimId, "P");
+  check("returning again after a lost response is a harmless success", orderReturnedAgain.alreadyProcessed === true);
+  await expectRejected(
+    db,
+    "a returned card can no longer be placed or scored",
+    `select public.sq_place_card(${orderHeldP.claimId}, ${orderPlayer.P}, 'hash-order-P')`,
+    "CLAIM_RESOLVED"
+  );
+  check(
+    "a returned card costs no points",
+    (await count(db, `select count(*) from public.score_ledger where session_id = ${orderSession}`)) === 0
+  );
+
+  const orderFirstPlaced = await orderPlace((await orderDrawOneOf("P", orderCardOne)).claimId, "P");
+  check("stage number 1 completes with its card", orderFirstPlaced.correct === true && orderFirstPlaced.completed === true, JSON.stringify(orderFirstPlaced));
+  check("play moves on to stage number 2, not the next id", (await orderPlayingStage()).join() === String(orderStageTwo));
+  const orderPlacedClaim = (
+    await db.query("select id from public.card_claims where session_id = $1 and status = 'placed'", [orderSession])
+  ).rows[0].id;
+  await expectRejected(
+    db,
+    "returning a placed card is refused",
+    `select public.sq_return_card(${orderPlacedClaim}, ${orderPlayer.P}, 'hash-order-P')`,
+    "CLAIM_RESOLVED"
+  );
+
+  const orderHeldQ = await orderDrawOneOf("Q", orderSpare);
+  const orderLastPlaced = await orderPlace((await orderDrawOneOf("P", orderCardTwo)).claimId, "P");
+  check("the last stage completes the game", orderLastPlaced.completed === true && orderLastPlaced.storyCompleted === true, JSON.stringify(orderLastPlaced));
+  check(
+    "the finished game completes its room once",
+    (await count(db, `select count(*) from public.game_rooms where id = ${orderRoom} and status = 'completed'`)) === 1 &&
+      (await count(db, `select count(*) from public.score_ledger where session_id = ${orderSession} and event_type = 'story_completion'`)) === 2
+  );
+  check(
+    "a teammate's card still in hand returns to the deck when the game ends",
+    (await db.query("select status from public.card_claims where id = $1", [orderHeldQ.claimId])).rows[0].status === "returned"
+  );
+
   await resetRole(db);
 } finally {
   await db.close();
