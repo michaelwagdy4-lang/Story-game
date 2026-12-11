@@ -694,7 +694,13 @@ export async function savePuzzleConfig(
 
 /** PostgREST's answer when a function does not exist (database not migrated yet). */
 export function isMissingFunction(error: { code?: string; message?: string }): boolean {
-  return error.code === "PGRST202" || /could not find the function/i.test(error.message ?? "");
+  // PostgREST answers PGRST202; Postgres itself (a direct or emulated call)
+  // answers 42883 "function ... does not exist".
+  return (
+    error.code === "PGRST202" ||
+    error.code === "42883" ||
+    /could not find the function|function .* does not exist/i.test(error.message ?? "")
+  );
 }
 
 /** A game of this story is counting down, running or paused. */

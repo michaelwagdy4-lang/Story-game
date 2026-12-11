@@ -2018,6 +2018,18 @@ describe("score totals: the database sums the ledger, game.state reads only what
     expect(fromDatabase).toEqual(fromLedger);
   });
 
+  it("reads the ledger while the function is missing, whichever way the database says so", async () => {
+    for (const error of [
+      { code: "PGRST202", message: "Could not find the function public.sq_session_score_totals(p_session_id)" },
+      { code: "42883", message: "function public.sq_session_score_totals(p_session_id => unknown) does not exist" },
+    ]) {
+      const fake = new FakeSupabase(scoredFixtures());
+      Object.assign(fake, { rpc: () => Promise.resolve({ data: null, error }) });
+      const totals = await listScoreTotals(fake as never, 2);
+      expect(totals.reduce((sum, total) => sum + total.events, 0)).toBe(6);
+    }
+  });
+
   it("surfaces a real database error instead of quietly reading the ledger", async () => {
     const fake = new FakeSupabase(scoredFixtures());
     fake.rpcHandlers.sq_session_score_totals = () => {
