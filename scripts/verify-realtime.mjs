@@ -519,6 +519,19 @@ async function main() {
     check(host.ofType("room:active").length === 1, "the game starts exactly once");
     check((await roomStatus()) === "active", "the authoritative room status is active");
 
+    // Teal gets a player who never connects (added straight to the database
+    // once the game runs, so the lobby checks above are unchanged). An empty
+    // team is not waited for (20261215120000): without this player the game
+    // would end as soon as Gold finishes the only stage, and the automatic-
+    // closure checks at the end need the game still running.
+    await supabase.query(
+      `insert into public.room_players (room_id, team_id, display_name, guest_session_hash, status)
+       select team.room_id, team.id, 'Teal player', $2, 'playing'
+       from public.room_teams team join public.game_rooms room on room.id = team.room_id
+       where room.code = $1 and team.name = 'Teal'`,
+      [ROOM_CODE, sha256("realtime-teal-player-never-connects")]
+    );
+
     // ---- Schema validation / no client-authored gameplay -------------------
     const beforeInjection = host.events.length;
     host.send({ v: 2, type: "game:update", reason: "placeCard", score: 999 });

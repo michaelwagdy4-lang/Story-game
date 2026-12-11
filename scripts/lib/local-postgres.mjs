@@ -80,6 +80,11 @@ export async function startLocalPostgres({ poolSize = 15, maxConnections = 60, l
   const types = pgliteLikeTypes;
   const url = `postgres://postgres@127.0.0.1:${port}/storyquest`;
   const pool = new pg.Pool({ connectionString: url, max: poolSize, types });
+  // pool.end() can return before every idle client has disconnected; the
+  // fast shutdown in close() then terminates those backends (57P01), which
+  // the pool reports as an 'error' event. Without a listener that becomes an
+  // unhandled error in the test run, although nothing failed.
+  pool.on("error", () => undefined);
   await pool.query("create extension if not exists pg_stat_statements");
 
   let closed = false;
