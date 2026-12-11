@@ -2015,7 +2015,8 @@ describe("score totals: the database sums the ledger, game.state reads only what
       });
     const fromLedger = await host(new FakeSupabase(scoredFixtures())).rooms.report({ roomId: 9 });
     const fromDatabase = await host(withDatabaseTotals(new FakeSupabase(scoredFixtures()))).rooms.report({ roomId: 9 });
-    expect(fromDatabase).toEqual(fromLedger);
+    // Everything but the moment each report was generated.
+    expect({ ...fromDatabase, generatedAt: null }).toEqual({ ...fromLedger, generatedAt: null });
   });
 
   it("reads the ledger while the function is missing, whichever way the database says so", async () => {
