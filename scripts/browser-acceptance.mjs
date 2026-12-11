@@ -1186,8 +1186,10 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     await guestOne.setViewportSize({ width: 320, height: 568 });
     const dialog = guestOne.getByRole("dialog");
     const save = guestOne.getByRole("button", { name: /حفظ الشخصية/ });
-    await save.scrollIntoViewIfNeeded();
-    const fit = await dialog.evaluate((node, saveText) => {
+    // Dynamic viewport units (dvh) follow a resize a frame or two later:
+    // measure once the layout has settled, as auditResponsive does.
+    const measure = () => dialog.evaluate(async (node, saveText) => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const box = node.getBoundingClientRect();
       const saveButton = [...node.querySelectorAll("button")].find(button => button.textContent?.includes(saveText));
       const saveBox = saveButton?.getBoundingClientRect();
@@ -1201,6 +1203,13 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
         detail: `${Math.round(box.top)}..${Math.round(box.bottom)} in ${innerHeight}`,
       };
     }, "حفظ الشخصية");
+    let fit = await measure();
+    for (let attempt = 0; attempt < 20 && !fit.inside; attempt += 1) {
+      await guestOne.waitForTimeout(100);
+      fit = await measure();
+    }
+    await save.scrollIntoViewIfNeeded();
+    fit = await measure();
     check(fit.inside && fit.saveVisible, "the avatar dialog fits a 320x568 phone and Save scrolls into view", JSON.stringify(fit));
     check(
       Boolean(fit.closeSize && fit.closeSize[0] >= 40 && fit.closeSize[1] >= 40 && fit.closeAtEnd),

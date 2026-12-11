@@ -686,7 +686,7 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 .join-form__avatar legend { margin-bottom: 8px; font-size: 0.9rem; font-weight: 700; }
 .join-lobby__avatar { display: grid; justify-items: center; gap: 10px; }
 .join-lobby__avatar-edit { min-height: 40px; }
-.avatar-dialog { max-height: min(92dvh, 760px); overflow-y: auto; border-color: var(--border) !important; color: var(--foreground); background: var(--eliora-night-2) !important; }
+.avatar-dialog { max-height: min(92%, 92dvh, 760px); overflow-y: auto; border-color: var(--border) !important; color: var(--foreground); background: var(--eliora-night-2) !important; }
 .avatar-dialog [data-slot="dialog-description"] { color: var(--muted-foreground); }
 @media (prefers-reduced-motion: reduce) { .avatar-picker__option { transition: none; } .avatar-picker__option:hover { transform: none; } }
 /* Room controls: host actions, removed players, paused game, results report */
