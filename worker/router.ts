@@ -85,7 +85,7 @@ import { ROLE_CAPABILITIES, can, hasRole } from "./auth";
 import type { Env } from "./env";
 import { loadDashboard } from "./dashboard";
 import { contentCache } from "./contentCache";
-import { notifyRoom, startRoomCountdown } from "./notify";
+import { moveUpdate, notifyRoom, startRoomCountdown } from "./notify";
 import { AVATAR_KEY_MAX_LENGTH, isValidAvatarKey } from "../shared/avatar";
 import { maskUnrevealedStageImages, publicCard, publicStage, publicStory } from "./dto";
 import { DbError, toDbError } from "./supabase";
@@ -2407,12 +2407,11 @@ export const appRouter = router({
           });
           // A rejected card still went back to the shared deck, so the room
           // hears about it either way.
-          await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
-            type: "game:update",
-            reason: "placeCard",
-            playerId: input.playerId,
-            claimId: input.claimId,
-          });
+          await notifyRoom(
+            ctx.env,
+            await roomCodeForPlayer(ctx.db, input.playerId),
+            moveUpdate("placeCard", input.playerId, input.claimId, result as { storyCompleted?: unknown })
+          );
           if ((result as { rejected?: string }).rejected === "CATEGORY_FULL") {
             throw new TRPCError({
               code: "CONFLICT",
@@ -2466,12 +2465,11 @@ export const appRouter = router({
             p_guest_session_hash: await sha256(input.guestSession),
             p_answer: input.answer,
           });
-          await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
-            type: "game:update",
-            reason: "submitAnswer",
-            playerId: input.playerId,
-            claimId: input.claimId,
-          });
+          await notifyRoom(
+            ctx.env,
+            await roomCodeForPlayer(ctx.db, input.playerId),
+            moveUpdate("submitAnswer", input.playerId, input.claimId, result as { storyCompleted?: unknown })
+          );
           if ((result as { rejected?: string }).rejected === "CATEGORY_FULL") {
             throw new TRPCError({
               code: "CONFLICT",
