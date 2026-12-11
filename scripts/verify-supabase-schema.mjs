@@ -20,6 +20,7 @@ create schema if not exists auth;
 create table auth.users (
   id uuid primary key default gen_random_uuid(),
   email text,
+  email_confirmed_at timestamptz,
   raw_user_meta_data jsonb default '{}'::jsonb
 );
 -- GoTrue's login tables, as far as sq_revoke_user_sessions touches them.
@@ -136,7 +137,7 @@ try {
   const expected = [
     "accepted_stage_cards", "audit_events", "card_categories", "card_claims", "cards",
     "game_rooms", "game_sessions", "game_stage_category_progress", "profiles",
-    "puzzle_pieces", "room_players", "room_teams", "score_ledger",
+    "puzzle_pieces", "role_requests", "room_players", "room_teams", "score_ledger",
     "stage_category_limits", "stage_puzzle_configs", "stories", "story_stages",
     "team_puzzle_discoveries", "team_stage_progress",
   ];
@@ -458,6 +459,7 @@ try {
   check("four storage buckets exist", buckets.rows.length === 4, buckets.rows.map((b) => b.id).join(", "));
 
   // =========================================================================
+
   // Atomic gameplay functions (H1 projection, H3 single scoring)
   // =========================================================================
   await resetRole(db);
@@ -1915,6 +1917,69 @@ try {
     "a team's feed is its own rows and every chapter completion, in order, without metadata",
     JSON.stringify(feed.map(row => Number(row.id))) === JSON.stringify(expectedFeed) && feed.every(row => !("metadata" in row)),
     JSON.stringify({ feed: feed.length, expected: expectedFeed.length })
+  );
+
+  // --- supervisor requests -------------------------------------------------
+  const signups = await db.query(`
+    insert into auth.users (email, raw_user_meta_data) values
+      ('wants-host@example.test', '{"full_name":"Wants Host","requested_role":"game_host"}'),
+      ('just-plays@example.test', '{"full_name":"Just Plays"}'),
+      ('wants-admin@example.test', '{"full_name":"Sneaky","requested_role":"super_admin"}')
+    returning id, email
+  `);
+  const wantsHost = signups.rows.find((row) => row.email === "wants-host@example.test").id;
+  check(
+    "a signup that asks for supervisor creates one pending request",
+    (await count(db, `select count(*) from public.role_requests where user_id = '${wantsHost}' and status = 'pending' and requested_role = 'game_host'`)) === 1
+  );
+  check(
+    "the signup still starts as a player",
+    (await count(db, `select count(*) from public.profiles where id = '${wantsHost}' and role = 'player'`)) === 1
+  );
+  check(
+    "signups without the flag, or asking for another role, create no request",
+    (await count(db, `select count(*) from public.role_requests r join auth.users u on u.id = r.user_id where u.email in ('just-plays@example.test', 'wants-admin@example.test')`)) === 0
+  );
+  await expectRejected(
+    db,
+    "only one pending request per user",
+    `insert into public.role_requests (user_id) values ('${wantsHost}')`,
+    "duplicate key"
+  );
+  await expectRejected(
+    db,
+    "a request cannot ask for super_admin",
+    `insert into public.role_requests (user_id, requested_role) values ('${playerId}', 'super_admin')`,
+    "check constraint"
+  );
+  await expectRejected(
+    db,
+    "an approved request must name the granted role",
+    `update public.role_requests set status = 'approved', decided_at = now() where user_id = '${wantsHost}'`,
+    "check constraint"
+  );
+  const ownRequests = await asUser(db, wantsHost, "select count(*) from public.role_requests").catch(() => null);
+  await resetRole(db);
+  check("a signed-in user cannot read role requests directly", ownRequests === null);
+  const anonRequests = await asAnon(db, "select count(*) from public.role_requests").catch(() => null);
+  await resetRole(db);
+  check("anon cannot read role requests", anonRequests === null);
+  await expectRejected(
+    db,
+    "a signed-in user cannot insert a role request directly",
+    `set role authenticated; insert into public.role_requests (user_id) values ('${playerId}')`,
+    "permission denied"
+  );
+  await resetRole(db);
+  await db.exec("set role service_role");
+  await db.query(
+    `update public.role_requests set status = 'approved', granted_role = 'game_host', decided_by = $2, decided_at = now() where user_id = $1 and status = 'pending'`,
+    [wantsHost, adminId]
+  );
+  await resetRole(db);
+  check(
+    "service_role decides a request",
+    (await count(db, `select count(*) from public.role_requests where user_id = '${wantsHost}' and status = 'approved'`)) === 1
   );
 
   await resetRole(db);

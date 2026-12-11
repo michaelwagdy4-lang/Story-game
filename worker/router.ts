@@ -56,6 +56,11 @@ import {
   recordAuditEvent,
   listAuditEvents,
   listUsers,
+  listPendingRoleRequests,
+  getRoleRequest,
+  getLatestRoleRequest,
+  createRoleRequest,
+  decideRoleRequest,
   countUsersByRole,
   getProfileRole,
   updateProfileRole,
@@ -552,14 +557,46 @@ export const appRouter = router({
   }),
 
   foundation: router({
+    /**
+     * A signed-in player asks to become a supervisor; a super admin decides
+     * (users.decideRequest). One pending request at a time, and not again
+     * within a day of a rejection.
+     */
+    requestSupervisor: protectedProcedure.mutation(async ({ ctx }) => {
+      try {
+        if (ctx.user.role !== "player") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Your account already has a staff role" });
+        }
+        const latest = await getLatestRoleRequest(ctx.db, ctx.user.id);
+        if (latest?.status === "pending") return { success: true as const, status: "pending" as const };
+        if (latest?.status === "rejected" && latest.decided_at && Date.now() - Date.parse(latest.decided_at) < 24 * 3600_000) {
+          throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Your last request was declined; try again tomorrow" });
+        }
+        const created = await createRoleRequest(ctx.db, ctx.user.id);
+        if (!created && !(await getLatestRoleRequest(ctx.db, ctx.user.id))) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Supervisor requests are not available yet" });
+        }
+        return { success: true as const, status: "pending" as const };
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
     bootstrap: protectedProcedure.query(async ({ ctx }) => {
       try {
         const canManageContent = can(ctx.user, "manageContent");
         const canManageRooms = can(ctx.user, "hostRooms");
         const canManageUsers = can(ctx.user, "manageUsers");
         const canViewAuditLog = can(ctx.user, "viewAuditLog");
-        const stats = canManageContent || canManageRooms ? await foundationStats(ctx.db) : null;
+        const [stats, latestRequest] = await Promise.all([
+          canManageContent || canManageRooms ? foundationStats(ctx.db) : Promise.resolve(null),
+          // A player sees where their supervisor request stands.
+          ctx.user.role === "player" ? getLatestRoleRequest(ctx.db, ctx.user.id) : Promise.resolve(null),
+        ]);
         return {
+          roleRequest: latestRequest
+            ? { status: latestRequest.status, createdAt: latestRequest.created_at, decidedAt: latestRequest.decided_at }
+            : null,
           user: ctx.user,
           permissions: { canManageContent, canManageRooms, canManageUsers, canViewAuditLog, canPlay: true },
           stats,
@@ -743,6 +780,107 @@ export const appRouter = router({
             metadata: { role: input.role },
           });
           return { success: true as const, userId };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
+    /**
+     * Supervisor requests waiting for a decision, oldest first. `available`
+     * is false until migration 20261213130000 is applied.
+     */
+    requests: userAdminProcedure.query(async ({ ctx }) => {
+      try {
+        const pending = await listPendingRoleRequests(ctx.db);
+        if (!pending) return { available: false as const, requests: [] };
+        const requests = await Promise.all(
+          pending.map(async request => {
+            // Whether the person confirmed the e-mail; unknown if the lookup fails.
+            const { data } = await ctx.db.auth.admin.getUserById(request.user_id).catch(() => ({ data: null }));
+            const confirmedAt = data?.user ? (data.user.email_confirmed_at ?? null) : undefined;
+            return {
+              id: Number(request.id),
+              userId: request.user_id,
+              name: request.profile.display_name,
+              email: request.profile.email,
+              currentRole: request.profile.role,
+              requestedRole: request.requested_role,
+              createdAt: request.created_at,
+              emailConfirmed: confirmedAt === undefined ? null : Boolean(confirmedAt),
+            };
+          })
+        );
+        return { available: true as const, requests };
+      } catch (error) {
+        return fail(error);
+      }
+    }),
+
+    /**
+     * Approves a supervisor request with the role the admin chooses, or
+     * rejects it. Approving also confirms the person's e-mail, so they can
+     * sign in even if the confirmation mail never reached them: the admin
+     * vouches for the account. A person who already has a staff role keeps it.
+     */
+    decideRequest: userAdminProcedure
+      .input(
+        z.object({
+          requestId: z.number().int().positive(),
+          decision: z.enum(["approve", "reject"]),
+          role: z.enum(["game_host", "content_admin"]).default("game_host"),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const request = await getRoleRequest(ctx.db, input.requestId);
+          if (!request) throw new TRPCError({ code: "NOT_FOUND", message: "Request not found" });
+          if (request.status !== "pending") {
+            throw new TRPCError({ code: "CONFLICT", message: "This request was already decided" });
+          }
+          if (request.user_id === ctx.user.id) {
+            throw new TRPCError({ code: "FORBIDDEN", message: "You cannot decide your own request" });
+          }
+          const current = await getProfileRole(ctx.db, request.user_id);
+          if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
+
+          if (input.decision === "reject") {
+            const decided = await decideRoleRequest(ctx.db, input.requestId, {
+              status: "rejected",
+              grantedRole: null,
+              decidedBy: ctx.user.id,
+            });
+            if (!decided) throw new TRPCError({ code: "CONFLICT", message: "This request was already decided" });
+            await recordAuditEvent(ctx.db, {
+              actorId: ctx.user.id,
+              action: "user.role_request_rejected",
+              entityType: "user",
+              entityId: request.user_id,
+              metadata: { requestId: input.requestId },
+            });
+            return { success: true as const, status: "rejected" as const, role: current };
+          }
+
+          // Never lower an existing staff role through a request.
+          const granted = current === "player" ? input.role : current;
+          const decided = await decideRoleRequest(ctx.db, input.requestId, {
+            status: "approved",
+            grantedRole: granted,
+            decidedBy: ctx.user.id,
+          });
+          if (!decided) throw new TRPCError({ code: "CONFLICT", message: "This request was already decided" });
+          if (granted !== current && !(await updateProfileRole(ctx.db, request.user_id, current, granted))) {
+            throw new TRPCError({ code: "CONFLICT", message: "This user's role changed meanwhile. Reload and try again." });
+          }
+          const { error: confirmError } = await ctx.db.auth.admin.updateUserById(request.user_id, { email_confirm: true });
+          if (confirmError) console.error("[worker] could not confirm the e-mail of an approved user", confirmError.status ?? "");
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "user.role_request_approved",
+            entityType: "user",
+            entityId: request.user_id,
+            metadata: { requestId: input.requestId, from: current, to: granted, emailConfirmed: !confirmError },
+          });
+          return { success: true as const, status: "approved" as const, role: granted, emailConfirmed: !confirmError };
         } catch (error) {
           return fail(error);
         }

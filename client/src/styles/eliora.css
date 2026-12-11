@@ -390,6 +390,12 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 
 /* Labels: icon + text on one line, the field underneath. */
 .join-form label > input, .join-form label > div, .join-form label > select { grid-column: 1 / -1; }
+/* Sign-up: ask to become a supervisor. The whole box is the touch target. */
+.eliora-night .join-form label.login-request, .join-form label.login-request { grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px; min-height: 56px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.join-form label.login-request > input { grid-column: auto; width: 22px; height: 22px; min-height: 0; margin-top: 2px; padding: 0; accent-color: var(--gold); }
+.login-request > span { display: grid; gap: 4px; }
+.login-request strong { color: var(--foreground); font-size: 0.95rem; }
+.login-request small { color: var(--muted-foreground); font-size: 0.8rem; font-weight: 500; line-height: 1.5; }
 .join-shell .join-card { position: relative; }
 .join-shell .join-card > .control-button { position: absolute; inset-block-start: 18px; inset-inline-end: 18px; }
 
@@ -580,6 +586,14 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 .admin-user__role select:disabled { opacity: .6; cursor: not-allowed; }
 .admin-user__role > svg, .admin-select > svg { position: absolute; inset-inline-end: 12px; pointer-events: none; color: var(--muted-foreground); }
 .admin-users__actions { display: flex; justify-content: flex-end; }
+/* Supervisor requests waiting for a decision, above the user list. */
+.admin-requests { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--border)); border-radius: 16px; background: color-mix(in srgb, var(--gold) 6%, var(--card)); }
+.admin-requests h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; }
+.admin-requests__count { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 7px; border-radius: 999px; background: var(--gold); color: #1d1640; font-size: 13px; font-weight: 800; }
+.admin-requests__unconfirmed { color: var(--gold); }
+.admin-requests small span { display: inline-flex; align-items: center; gap: 4px; }
+.admin-requests__actions { display: flex; gap: 8px; }
+.admin-requests__actions button { min-height: 44px; }
 .admin-user__password { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--input); border-radius: 10px; background: var(--background); color: var(--muted-foreground); }
 .admin-user__password:hover, .admin-user__password:focus-visible { color: var(--gold); border-color: var(--gold); }
 
@@ -643,6 +657,8 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
   .admin-user__password { grid-row: 1; grid-column: 3; }
   .admin-user__role { grid-column: 1 / -1; }
   .admin-user__role select { width: 100%; }
+  .admin-requests__actions { grid-column: 1 / -1; }
+  .admin-requests__actions button { flex: 1 1 0; }
   .admin-pager { flex-wrap: wrap; }
   .admin-role-filter { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
   .admin-role-filter button { min-height: 56px; }
@@ -958,3 +974,22 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 .control-button--compact { flex-shrink: 0; }
 .teammates-holding { display: flex; align-items: center; gap: 0.45rem; margin: 0.6rem 0 0; padding: 0.5rem 0.75rem; border-radius: 0.75rem; background: rgba(255, 255, 255, 0.04); color: var(--muted-foreground); font-size: 0.85rem; }
 .teammates-holding svg { flex: none; color: var(--eliora-gold, #f5c84c); }
+
+/* Player: where their supervisor request stands. */
+.role-request-notice {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-block-end: 18px;
+  padding: 14px 18px;
+  border: 1px solid color-mix(in srgb, var(--gold) 55%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--gold) 9%, transparent);
+}
+.role-request-notice > div { flex: 1; min-width: 0; }
+.role-request-notice p { margin: 2px 0 0; opacity: 0.82; font-size: 0.92rem; }
+.role-request-notice__error { color: #c2410c; opacity: 1 !important; }
+@media (max-width: 640px) {
+  .role-request-notice { flex-wrap: wrap; }
+  .role-request-notice > button { width: 100%; min-height: 44px; }
+}
