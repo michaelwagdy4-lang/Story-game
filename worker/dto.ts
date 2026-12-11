@@ -71,7 +71,7 @@ export type PublicCard = {
 
 export const toNumber = (value: number | string | null | undefined): number =>
   value === null || value === undefined ? 0 : Number(value);
-const toNullableNumber = (value: number | string | null | undefined): number | null =>
+export const toNullableNumber = (value: number | string | null | undefined): number | null =>
   value === null || value === undefined ? null : Number(value);
 
 /**

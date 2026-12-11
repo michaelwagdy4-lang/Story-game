@@ -2299,7 +2299,16 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await shot(winner, "28-team-chosen.png");
   await host.locator(".room-list-item", { hasText: pickCode }).click();
   await host.locator(".room-player-move").first().waitFor({ timeout: 20000 });
-  check((await host.locator(".room-player-move").count()) === 2, "the host can move each player to another team");
+  // The host's list fills in as the room refreshes: the second seat can land
+  // a moment after the first.
+  const moveControls = await waitFor(
+    async () => {
+      const count = await host.locator(".room-player-move").count();
+      return count === 2 ? count : null;
+    },
+    { label: "a move control for each seated player", timeout: 20000 }
+  ).catch(async () => host.locator(".room-player-move").count());
+  check(moveControls === 2, "the host can move each player to another team", String(moveControls));
   await shot(host, "28-team-host-move.png");
 
   // The host closes a team: nobody joins, leaves or is moved until it reopens.

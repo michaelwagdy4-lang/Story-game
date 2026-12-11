@@ -50,7 +50,8 @@ import {
   listDiscoveries,
   listPuzzlePieces,
   listRooms,
-  listSessionClaims,
+  listGameStateClaims,
+  listSessionScores,
   listStories,
   recordAuditEvent,
   listAuditEvents,
@@ -79,7 +80,6 @@ import {
   updateStageRow,
   updateStoryRow,
   uploadArtwork,
-  listScoreLedger,
   findPlayerBySession,
   isMissingFunction,
 } from "./repo";
@@ -90,7 +90,7 @@ import { ROLE_CAPABILITIES, can, hasRole } from "./auth";
 import type { Env } from "./env";
 import { loadDashboard } from "./dashboard";
 import { contentCache } from "./contentCache";
-import { notifyRoom, startRoomCountdown } from "./notify";
+import { moveUpdate, notifyRoom, startRoomCountdown } from "./notify";
 import { AVATAR_KEY_MAX_LENGTH, isValidAvatarKey } from "../shared/avatar";
 import { maskUnrevealedStageImages, publicCard, publicStage, publicStory } from "./dto";
 import { DbError, toDbError } from "./supabase";
@@ -2244,26 +2244,31 @@ export const appRouter = router({
         if (!story) throw new TRPCError({ code: "NOT_FOUND", message: "Story not found" });
         const stageIds = story.stages.map(stage => stage.id);
         const sessionRead = Promise.resolve(session);
-        const ledgerRead = listScoreLedger(ctx.db, session.id);
-        ledgerRead.catch(() => undefined);
+        // A stage room: a group plays one stage, and the story ends for all
+        // when the last group finishes (the room is then completed).
+        const stageRoom = normalizePlayMode(room.play_mode) === "stages";
+        // The leaderboard needs only totals; the team's feed and achievements
+        // its own ledger rows. Neither reads the whole session's history,
+        // which would grow with every move of every team.
+        const scoresRead = listSessionScores(ctx.db, session.id, player.team_id);
+        scoresRead.catch(() => undefined);
+        const totalsRead = scoresRead.then(scores => scores.totals);
+        totalsRead.catch(() => undefined);
 
-        const [progress, completedStageIds, claims, leaderboard, lobby, categories, categoryLimits, acceptedCards, sessionLedger] =
+        const [progress, completedStageIds, claims, leaderboard, lobby, categories, categoryLimits, acceptedCards, teamLedger] =
           await Promise.all([
             player.team_id ? getTeamProgress(ctx.db, session.id, player.team_id) : Promise.resolve(null),
             player.team_id ? listCompletedStageIds(ctx.db, session.id, player.team_id) : Promise.resolve([] as number[]),
-            listSessionClaims(ctx.db, session.id),
-            buildLeaderboard(ctx.db, room.id, session.id, { lobby: lobbyRead, ledger: ledgerRead, session: sessionRead }),
+            listGameStateClaims(ctx.db, session.id, player.team_id, stageRoom),
+            buildLeaderboard(ctx.db, room.id, session.id, { lobby: lobbyRead, totals: totalsRead, session: sessionRead }),
             lobbyRead,
             categoriesRead,
             listStageCategoryLimits(ctx.db, stageIds),
             acceptedRead,
-            ledgerRead,
+            scoresRead.then(scores => scores.ledger),
           ]);
         // Discoveries and the ending are earned: only chapters this team
         // completed, and the ending once it completed every chapter.
-        // A stage room: a group plays one stage, and the story ends for all
-        // when the last group finishes (the room is then completed).
-        const stageRoom = normalizePlayMode(room.play_mode) === "stages";
         const finishedStory = stageRoom
           ? room.status === "completed"
           : story.stages.length > 0 && story.stages.every(stage => completedStageIds.includes(stage.id));
@@ -2284,7 +2289,7 @@ export const appRouter = router({
         ]);
         const currentPiecesKey = progress ? piecesKey(progress.stageId, pieces) : null;
         // Team activity and achievements only concern a player on a team.
-        const ledger = player.team_id ? sessionLedger : [];
+        const ledger = teamLedger;
 
         // One shared deck for the whole story (see sq_draw_card): a card held
         // by any team is out of reach, and a card this team placed is gone
@@ -2540,12 +2545,11 @@ export const appRouter = router({
           });
           // A rejected card still went back to the shared deck, so the room
           // hears about it either way.
-          await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
-            type: "game:update",
-            reason: "placeCard",
-            playerId: input.playerId,
-            claimId: input.claimId,
-          });
+          await notifyRoom(
+            ctx.env,
+            await roomCodeForPlayer(ctx.db, input.playerId),
+            moveUpdate("placeCard", input.playerId, input.claimId, result as { storyCompleted?: unknown })
+          );
           if ((result as { rejected?: string }).rejected === "CATEGORY_FULL") {
             throw new TRPCError({
               code: "CONFLICT",
@@ -2599,12 +2603,11 @@ export const appRouter = router({
             p_guest_session_hash: await sha256(input.guestSession),
             p_answer: input.answer,
           });
-          await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, input.playerId), {
-            type: "game:update",
-            reason: "submitAnswer",
-            playerId: input.playerId,
-            claimId: input.claimId,
-          });
+          await notifyRoom(
+            ctx.env,
+            await roomCodeForPlayer(ctx.db, input.playerId),
+            moveUpdate("submitAnswer", input.playerId, input.claimId, result as { storyCompleted?: unknown })
+          );
           if ((result as { rejected?: string }).rejected === "CATEGORY_FULL") {
             throw new TRPCError({
               code: "CONFLICT",

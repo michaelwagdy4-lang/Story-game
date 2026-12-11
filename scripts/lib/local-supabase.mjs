@@ -100,9 +100,14 @@ function parseFilters(url, columnTypes, { skipDotted = false } = {}) {
     // `relation.column=eq.x` filters the embedded resource, not the base row.
     if (skipDotted && key.includes(".")) continue;
     // `or=(a.ilike.*x*,b.ilike.*x*)`: only the case-insensitive substring
-    // search shape the Worker sends is supported.
+    // search and `a.eq.x` equality shapes the Worker sends are supported.
     if (key === "or") {
       const alternatives = splitTopLevel(raw.replace(/^\(|\)$/g, "")).map(part => {
+        const equal = /^([a-z_]+)\.eq\.(.*)$/s.exec(part);
+        if (equal) {
+          params.push(equal[2]);
+          return `"${equal[1]}"::text = $${params.length}`;
+        }
         const alternative = /^([a-z_]+)\.ilike\.(.*)$/s.exec(part);
         if (!alternative) throw new Error(`local-supabase: unsupported or() filter ${part}`);
         params.push(alternative[2].replace(/\*/g, "%"));

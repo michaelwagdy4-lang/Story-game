@@ -24,6 +24,22 @@ function internalRequest(path: string, body: unknown) {
 }
 
 /** Best effort: a failed notification must never fail the mutation itself. */
+/**
+ * The update a card move sends to the room. A move that ends the game is a
+ * change of the room's status for everyone: it goes out without an author, so
+ * no page treats it as "another team's move" and delays it (those refresh
+ * lazily), and every player sees the finish at once.
+ */
+export function moveUpdate(
+  reason: "placeCard" | "submitAnswer",
+  playerId: number,
+  claimId: number,
+  result: { storyCompleted?: unknown }
+): GameUpdate {
+  if (result.storyCompleted === true) return { type: "game:update", reason: "room:status" };
+  return { type: "game:update", reason, playerId, claimId };
+}
+
 export async function notifyRoom(env: Env | undefined, roomCode: string | null | undefined, event: GameUpdate) {
   if (!env || !roomCode) return;
   const parsed = gameUpdateSchema.safeParse(event);

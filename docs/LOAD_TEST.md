@@ -7,28 +7,24 @@ LOAD_ROOM_SIZE=10 pnpm load:test      # the same players spread over rooms of 10
 LOAD_SECONDS=60 pnpm load:test        # longer play per level (default 30)
 LOAD_PROFILE=1 pnpm load:test -- 10   # also: one game.state's size and Worker CPU
 LOAD_LAZY=0 / LOAD_LAYOUTS=0          # measure without the two optimisations below
+LOAD_NO_TOTALS=1                      # without the score-totals function (the ledger fallback)
 ```
 
-## Targets
+## Where it runs: locally, and only locally
 
-**Local staging (default).** workerd runs the Worker and the `ROOM_COORDINATOR` Durable
-Object. A **real PostgreSQL 16 server** (`scripts/lib/local-postgres.mjs`) holds every
-migration and `sq_*` function, with normal durability and `pg_stat_statements`. The Supabase
-HTTP surface is emulated in its own process (`scripts/lib/local-staging-server.mjs`), so the
-simulated players and the backend do not share one JavaScript thread. `LOAD_DB=pglite` uses
-the old in-process database, which runs one query at a time.
+> **Every number in this document is a LOCAL measurement on one development machine.** It is not
+> a production capacity guarantee. The load test never targets a deployed Worker or a hosted
+> database, so it never puts artificial players on live data. `scripts/workflow-security.test.ts`
+> enforces this.
 
-**Hosted staging.** `.github/workflows/staging.yml` (manual, `main` only) does three things:
-- applies the migrations to a **separate** Supabase project;
-- deploys a **separate** Worker (`storyquest-staging`, `wrangler.worker.jsonc` → `env.staging`);
-- runs this script against it (`LOAD_TARGET_URL` and `LOAD_DATABASE_URL`).
+- workerd runs the Worker and the `ROOM_COORDINATOR` Durable Object.
+- A **real PostgreSQL 16 server** (`scripts/lib/local-postgres.mjs`) holds every migration and `sq_*` function, with normal durability and `pg_stat_statements`.
+- The Supabase HTTP surface is emulated in its own process (`scripts/lib/local-staging-server.mjs`), so the simulated players and the backend don't share one JavaScript thread.
+- `LOAD_DB=pglite` uses the old in-process database instead, which runs one query at a time.
 
-The script refuses the production hostname. `scripts/apply-migrations.mjs` refuses to run without
-`STAGING_CONFIRM=staging`. It needs these `MicEnv` secrets:
-- `STAGING_SUPABASE_URL`
-- `STAGING_SUPABASE_SERVICE_ROLE_KEY`
-- `STAGING_SUPABASE_ANON_KEY`
-- `STAGING_DATABASE_URL`: the **Session pooler** string, because GitHub runners have no IPv6.
+To understand real behaviour without stressing production, use what production already records:
+- Cloudflare Workers observability: request latency and errors per procedure.
+- The data of real games: moves per session and ledger and claim counts. Read it with read-only queries.
 
 ## What a simulated player does
 
@@ -54,7 +50,7 @@ A room's players share one IP address.
 - CPU: PostgreSQL, workerd, the Supabase stand-in and the simulated players.
 - Integrity: placed cards = score entries = revealed pieces.
 
-## Results — 2026-12-10, local staging, 4 cores, 30 s per level, 400-piece stage
+## Results — 2026-12-10, LOCAL measurement, 4 cores, 30 s per level, 400-piece stage
 
 ### Two bottlenecks found and fixed
 
@@ -100,12 +96,7 @@ After both fixes, with rooms of 10:
   capacity.
 - **The database figures transfer better.** About 2300 commits/s at 100 players in rooms of 10:
   roughly 15 short queries per `game.state`, each its own transaction, as with PostgREST.
-- **What remains unmeasured:**
-  - a real Supabase instance (compute size, PostgREST pool, network latency);
-  - a real Cloudflare edge.
-
-  Run `.github/workflows/staging.yml` for those. **No production capacity figure is claimed
-  until that run exists.**
+- **What a local run cannot show:** Supabase's network latency, its compute size and its PostgREST pool, and the Cloudflare edge. Those are observed in production monitoring, never load-tested. **No production capacity figure is claimed.**
 - A stage cut into 400 pieces is the maximum allowed, so this is the worst case for snapshot
   size.
 
@@ -126,8 +117,28 @@ The report splits `game.state` latency into the first and the last quarter of pl
 
 **Tried and dropped:** reading the claims without the `cards(*)` join, attaching each card from the cached story instead. Measured at 25 players, the last quarter was still 28 / 78 / 225 ms, so the change was reverted.
 
-**Next step (needs a migration):**
-- Aggregate scores in SQL instead of shipping the whole ledger.
-- Read only the team's recent activity, which is a bounded number of rows.
+**Done: `sq_session_score_totals` (migration `20261213120000`).**
+- One call returns the session's score totals (summed in SQL) and the caller's team feed: its own rows plus every chapter completion, without metadata.
+- `game.state` now makes the same number of database calls as before: one for scores, one for claims.
+- Until the function exists, the Worker reads the ledger once, as before. A missing function is remembered for 60 s per isolate.
+
+A/B on one machine, the same day, one after the other. LOCAL measurement: workerd + PostgreSQL 16 on 4 cores, rooms of 10, 25 players, 180 s, about 1,180 moves. `game.state` in ms:
+
+| Build | All p50 / p95 / p99 | First quarter p50 / p95 | Last quarter p50 / p95 / p99 |
+|---|---|---|---|
+| main (reads the whole ledger) | 47 / 130 / 176 | 33 / 75 | 70 / 154 / 188 |
+| this change, function installed | 45 / 108 / 157 | 40 / 100 | 51 / 115 / 206 |
+| this change, before the migration (`LOAD_NO_TOTALS=1`) | 46 / 128 / 195 | 38 / 92 | 56 / 161 / 227 |
+
+- With the function, the slowdown over a session mostly goes away:
+  - from early to late, p50 grows by 11 ms here, against 37 ms on main;
+  - late-game p50 drops by about a quarter, and so does p95.
+- The cost:
+  - inside Postgres the function takes about 1.7 ms per call, against about 0.3 ms for main's plain ledger read;
+  - so early in a game, while the ledger is still small, it is a few ms slower.
+- Before the migration, this change performs like main.
+- At 50 players this 4-core machine is saturated. The same build measured 503 and 626 ms p50 in two back-to-back runs, so 50-player differences of that size are noise, not a result.
+
+These are local numbers, not a production capacity guarantee.
 
 This matters for long games with many moves. A typical classroom session ends well before a room reaches a thousand moves.
