@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button";
 import { categoryIcon, categoryLabel, type CardCategory } from "@/lib/categories";
 import { sound, type SoundSettings } from "@/lib/sound";
-import { tr } from "@/lib/uiText";
+import { teamLabel, tr } from "@/lib/uiText";
 import { Layers3, Loader2, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 
@@ -91,7 +91,7 @@ function CardBackFace({ teamName }: { teamName: string }) {
   return (
     <span className="card-back__face">
       <span className="card-back__emblem">✦</span>
-      <span className="card-back__team">{teamName}</span>
+      <span className="card-back__team">{teamLabel(teamName)}</span>
     </span>
   );
 }

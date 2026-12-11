@@ -22,7 +22,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useRoute } from "wouter";
 import { toast } from "sonner";
-import { tr } from "@/lib/uiText";
+import { teamLabel, tr } from "@/lib/uiText";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { teamSwatch } from "@/lib/teamColors";
 import { ElioraLogo } from "@/components/brand/ElioraLogo";
@@ -474,8 +474,8 @@ export default function JoinRoom() {
             <span>{stageRoom ? tr("مرحلتك") : tr("فريقك")}</span>
             <strong style={{ color: teamSwatch(team?.color) }} data-testid="join-my-team">
               {stageRoom
-                ? (stageFor(team?.assignedStageId ?? null)?.title ?? team?.name ?? tr("لم تختر مرحلة بعد"))
-                : (team?.name ?? (roomMode === "auto" ? tr("جارٍ التوزيع") : tr("لم تختر فريقًا بعد")))}
+                ? (stageFor(team?.assignedStageId ?? null)?.title ?? teamLabel(team?.name) ?? tr("لم تختر مرحلة بعد"))
+                : (teamLabel(team?.name) ?? (roomMode === "auto" ? tr("جارٍ التوزيع") : tr("لم تختر فريقًا بعد")))}
             </strong>
             <Button
               className={me?.status === "online" ? "ready-button ready-button--on" : "button-gold"}
@@ -535,7 +535,7 @@ export default function JoinRoom() {
                 )}
                 <div className="room-team__title">
                   <span style={{ background: teamSwatch(item.color) }} />
-                  <strong>{stage ? stage.title : item.name}</strong>
+                  <strong>{stage ? stage.title : teamLabel(item.name)}</strong>
                   <small>
                     {presence.filter(playerItem => playerItem.teamId === item.id).length}/{item.maxPlayers}
                   </small>

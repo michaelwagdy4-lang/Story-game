@@ -29,7 +29,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { layoutFor, rememberLayout } from "@/lib/puzzleLayouts";
 import { Link, useLocation, useRoute } from "wouter";
 import { toast } from "sonner";
-import { listSeparator, tr } from "@/lib/uiText";
+import { listSeparator, teamLabel, tr } from "@/lib/uiText";
 import { teamSwatch } from "@/lib/teamColors";
 import { ElioraLogo } from "@/components/brand/ElioraLogo";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -288,7 +288,7 @@ export default function GameBoard() {
   );
   const teamColor = teamSwatch(myTeam?.color);
   const teamNames = useMemo(
-    () => new Map((state.data?.leaderboard.teams ?? []).map(team => [team.id, team.name])),
+    () => new Map((state.data?.leaderboard.teams ?? []).map(team => [team.id, teamLabel(team.name)])),
     [state.data?.leaderboard.teams]
   );
   const progressPercent = progress ? Math.round((progress.revealedPieces / Math.max(1, progress.totalPieces)) * 100) : 0;
@@ -458,7 +458,7 @@ export default function GameBoard() {
           <PlayerAvatar seed={playerId} avatarKey={data.player.avatarKey} size={46} ring={teamColor} />
           <div>
             <b>{data.player.displayName}</b>
-            <small style={{ color: teamColor }}>{myTeam?.name ?? tr("جارٍ التوزيع")}</small>
+            <small style={{ color: teamColor }}>{teamLabel(myTeam?.name) ?? tr("جارٍ التوزيع")}</small>
           </div>
         </div>
         <div className="game-hud__chips">
@@ -546,7 +546,7 @@ export default function GameBoard() {
           </div>
         </section>
         <aside className="game-side-card" id="deck">
-          <div className="game-team-head"><div className="team-dot" style={{ background: teamColor }} /><div><span>{tr("فريقك")}</span><strong>{myTeam?.name ?? tr("جارٍ التوزيع")}</strong>{stage && <small className="game-team-head__stage">{tr("المرحلة {n}: {title}", { n: stage.stageNumber, title: stage.title })}</small>}</div><div className="game-individual-score"><strong>{data.player.individualScore}</strong><small>{tr("نقاطي")}</small></div></div>
+          <div className="game-team-head"><div className="team-dot" style={{ background: teamColor }} /><div><span>{tr("فريقك")}</span><strong>{teamLabel(myTeam?.name) ?? tr("جارٍ التوزيع")}</strong>{stage && <small className="game-team-head__stage">{tr("المرحلة {n}: {title}", { n: stage.stageNumber, title: stage.title })}</small>}</div><div className="game-individual-score"><strong>{data.player.individualScore}</strong><small>{tr("نقاطي")}</small></div></div>
           <DeckStack
             deckCount={data.deckCount}
             teamColor={teamColor}
@@ -725,7 +725,7 @@ function Podium({ teams, players }: { teams: LeaderboardData["teams"]; players: 
                 <span className="team-dot" style={{ background: color }} />
               )}
             </div>
-            <strong>{team.name}</strong>
+            <strong>{teamLabel(team.name)}</strong>
             <em>{tr("{points} نقطة", { points: team.score })}</em>
             <div className="podium__block"><span>{team.rank}</span></div>
           </li>
@@ -755,7 +755,7 @@ function Leaderboard({ data, teamNames, playerId, final = false }: { data: Leade
                 <b>{team.rank === 1 ? <Crown size={16} aria-label="1" /> : team.rank}</b>
                 <span className="team-dot" style={{ background: teamSwatch(team.color) }} />
                 <div>
-                  <strong>{team.name}</strong>
+                  <strong>{teamLabel(team.name)}</strong>
                   <small>
                     {tr("{done}/{total} مراحل", { done: team.completedStages, total: team.totalStages })} ·{" "}
                     {team.players === 1 ? tr("لاعب واحد") : tr("{count} لاعبين", { count: team.players })}

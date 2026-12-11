@@ -18,7 +18,7 @@ import {
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../../worker/router";
 import { trpc } from "@/lib/trpc";
-import { tr } from "@/lib/uiText";
+import { teamLabel, tr } from "@/lib/uiText";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { PlayerAvatar } from "@/components/game/PlayerAvatar";
 
@@ -380,7 +380,7 @@ export function AdminDashboard(props: { canManageContent: boolean; canManageRoom
                         <PlayerAvatar seed={player.playerId} avatarKey={player.avatarKey} size={32} ring={player.teamColor ?? undefined} />
                         <span>
                           <strong>{player.displayName}</strong>
-                          {player.teamName && <small>{player.teamName}</small>}
+                          {player.teamName && <small>{teamLabel(player.teamName)}</small>}
                         </span>
                       </span>
                     </td>
