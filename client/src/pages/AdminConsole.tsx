@@ -260,7 +260,6 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
 
   return (
     <div className="admin-users">
-      <RoleRequests formatDate={formatDate} />
       <div className="admin-users__actions">
         <Button type="button" onClick={() => setCreating(true)}>
           <UserPlus size={16} /> {tr("إضافة مستخدم")}
@@ -282,6 +281,7 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
           </button>
         )}
       </label>
+      <RoleRequests formatDate={formatDate} />
       <div className="admin-role-filter" role="group" aria-label={tr("تصفية حسب الدور")}>
         <button
           type="button"

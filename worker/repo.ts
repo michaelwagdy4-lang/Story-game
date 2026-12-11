@@ -470,13 +470,20 @@ export function isMissingTable(error: { code?: string; message?: string }): bool
 const REQUEST_COLUMNS = "id, user_id, requested_role, status, granted_role, decided_by, decided_at, created_at";
 
 /** Pending requests, oldest first, with each person's name and e-mail; null before the migration. */
+/**
+ * The oldest pending requests, a page at a time: the console looks up each
+ * person's e-mail confirmation, and a Worker on the free plan may make only
+ * 50 subrequests per call. Deciding a request brings the next one in.
+ */
+const ROLE_REQUEST_PAGE = 25;
+
 export async function listPendingRoleRequests(db: Db) {
   const { data, error } = await db
     .from("role_requests")
     .select(REQUEST_COLUMNS)
     .eq("status", "pending")
     .order("created_at", { ascending: true })
-    .limit(100);
+    .limit(ROLE_REQUEST_PAGE);
   if (error) {
     if (isMissingTable(error)) return null;
     throw toDbError(error);
