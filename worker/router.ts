@@ -100,7 +100,19 @@ import {
   RoomCodeCollisionError,
   verifyRoomPassword,
 } from "./roomSecurity";
-import type { JoinRateLimiter } from "./joinRateLimit";
+import { JoinRateLimiter } from "./joinRateLimit";
+
+/**
+ * Self-service sign-ups per client address and isolate. A class often signs
+ * up from one school network, so the budget is generous; it stops a script
+ * that floods the auth table, while Cloudflare's edge rules stay the global
+ * control. Every attempt counts, so a script cannot probe addresses freely.
+ */
+const SIGNUP_LIMIT = { attempts: 20, windowMs: 3_600_000 } as const;
+const defaultSignupRateLimiter = new JoinRateLimiter({
+  maxAttemptsPerWindow: SIGNUP_LIMIT.attempts,
+  windowMs: SIGNUP_LIMIT.windowMs,
+});
 
 export type Context = {
   db: Db;
@@ -109,6 +121,8 @@ export type Context = {
   env?: Env;
   clientIp?: string;
   joinRateLimiter?: JoinRateLimiter;
+  /** Limits self-service sign-ups per client address; tests pass their own. */
+  signupRateLimiter?: JoinRateLimiter;
   /**
    * Puzzle layouts the client already holds (`x-sq-known-pieces`, see
    * piecesKey): game.state then omits that stage's pieces, which are by far
@@ -544,6 +558,83 @@ export const appRouter = router({
 
   auth: router({
     me: publicProcedure.query(({ ctx }) => ctx.user),
+    /**
+     * Self-service sign-up without any e-mail. The account is created on the
+     * server, already confirmed, so the person signs in straight away and no
+     * SMTP server is needed. It is ALWAYS a player: the profile role comes
+     * from the column default and nothing in the input can change it. A
+     * supervisor wish only files a request that a super admin decides.
+     * `app_metadata.self_registered` (which a user cannot edit) marks that
+     * nobody has verified the address, so the admin console can say so.
+     */
+    register: publicProcedure
+      .input(
+        z.object({
+          email: z.string().trim().toLowerCase().email().max(254),
+          password: z.string().min(8).max(72),
+          name: z.string().trim().max(80).optional(),
+          requestSupervisor: z.boolean().default(false),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const limiter = ctx.signupRateLimiter ?? defaultSignupRateLimiter;
+          const admission = limiter.recordAttempt(`signup:${ctx.clientIp ?? "unknown"}`);
+          if (!admission.allowed) {
+            throw new TRPCError({
+              code: "TOO_MANY_REQUESTS",
+              message: `Too many sign-ups from this network; retry in ${admission.retryAfterSeconds}s`,
+            });
+          }
+          const name = input.name || input.email.split("@")[0];
+          const { data, error } = await ctx.db.auth.admin.createUser({
+            email: input.email,
+            password: input.password,
+            email_confirm: true,
+            user_metadata: {
+              full_name: name,
+              // Only a request: the auth trigger files it, a super admin decides.
+              ...(input.requestSupervisor ? { requested_role: "game_host" } : {}),
+            },
+            app_metadata: { self_registered: true },
+          });
+          if (error || !data?.user) {
+            const message = error?.message ?? "";
+            if (/already|registered|exists/i.test(message) || error?.status === 422) {
+              throw new TRPCError({ code: "CONFLICT", message: "EMAIL_TAKEN: This e-mail already has an account" });
+            }
+            console.error("[worker] self sign-up failed", error?.status ?? "");
+            throw new TRPCError({ code: "BAD_REQUEST", message: "Could not create the account" });
+          }
+          const userId = data.user.id;
+          // The auth trigger inserts the profile; this sets the name, and
+          // inserts the row itself if the trigger is missing. `role` is never
+          // written, so the row keeps the column default: player.
+          const named = await ctx.db.from("profiles").update({ display_name: name }).eq("id", userId).select("id");
+          let profileError = named.error;
+          if (!profileError && !(named.data ?? []).length) {
+            ({ error: profileError } = await ctx.db
+              .from("profiles")
+              .insert({ id: userId, email: input.email, display_name: name }));
+          }
+          if (profileError) {
+            await ctx.db.auth.admin.deleteUser(userId).catch(() => undefined);
+            throw toDbError(profileError);
+          }
+          // The trigger files the request too; this is a no-op when it did.
+          if (input.requestSupervisor) await createRoleRequest(ctx.db, userId);
+          await recordAuditEvent(ctx.db, {
+            actorId: userId,
+            action: "user.self_registered",
+            entityType: "user",
+            entityId: userId,
+            metadata: { requestedSupervisor: input.requestSupervisor },
+          });
+          return { success: true as const };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
     logout: publicProcedure.mutation(async ({ ctx }) => {
       // Supabase sessions live in the browser; the server has no cookie to clear.
       if (ctx.user) {
@@ -799,7 +890,13 @@ export const appRouter = router({
           pending.map(async request => {
             // Whether the person confirmed the e-mail; unknown if the lookup fails.
             const { data } = await ctx.db.auth.admin.getUserById(request.user_id).catch(() => ({ data: null }));
-            const confirmedAt = data?.user ? (data.user.email_confirmed_at ?? null) : undefined;
+            // A self-registered account is confirmed on creation without any
+            // mail, so nobody has verified that address.
+            const confirmedAt = data?.user
+              ? data.user.app_metadata?.self_registered === true
+                ? null
+                : (data.user.email_confirmed_at ?? null)
+              : undefined;
             return {
               id: Number(request.id),
               userId: request.user_id,
@@ -898,7 +995,13 @@ export const appRouter = router({
           }
           const current = await getProfileRole(ctx.db, input.userId);
           if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "User not found" });
-          const { error } = await ctx.db.auth.admin.updateUserById(input.userId, { password: input.password });
+          // Confirming the e-mail too activates an account that signed up when a
+          // confirmation mail was still required and never arrived: the admin
+          // who hands over the password vouches for it.
+          const { error } = await ctx.db.auth.admin.updateUserById(input.userId, {
+            password: input.password,
+            email_confirm: true,
+          });
           if (error) throw new TRPCError({ code: "BAD_REQUEST", message: "Could not set the password" });
           // Sign the user out everywhere, so a reset locks out whoever had the
           // old password. Before migration 20261212150000 the function is

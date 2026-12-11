@@ -9,7 +9,6 @@
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
-  getEmailConfirmationRedirect,
   inspectEmailConfirmationCallback,
   type EmailConfirmationCallback,
 } from "./emailConfirmation";
@@ -131,47 +130,6 @@ export async function changeOwnPassword(currentPassword: string, newPassword: st
   // out; this device stays signed in. A failure here must not undo the change.
   await client.auth.signOut({ scope: "others" }).catch(() => undefined);
   await primeAuth();
-}
-
-export async function signUp(
-  email: string,
-  password: string,
-  displayName?: string,
-  /** Ask a super admin to make this account a supervisor (game host). */
-  requestSupervisor = false
-): Promise<{ confirmationRequired: boolean }> {
-  const client = await getSupabase();
-  if (!client) throw new Error(tr("لم يتم إعداد المصادقة على هذا النشر."));
-  const { error, data } = await client.auth.signUp({
-    email,
-    password,
-    options: {
-      emailRedirectTo: getEmailConfirmationRedirect(window.location.origin),
-      data: {
-        full_name: displayName ?? email.split("@")[0],
-        // Only a request: the database records it and a super admin decides.
-        ...(requestSupervisor ? { requested_role: "game_host" } : {}),
-      },
-    },
-  });
-  if (error) throw error;
-  // A project with e-mail confirmation enabled returns a user but no session.
-  if (!data.session) return { confirmationRequired: true };
-  await primeAuth();
-  return { confirmationRequired: false };
-}
-
-export async function resendSignupConfirmation(email: string): Promise<void> {
-  const client = await getSupabase();
-  if (!client) throw new Error(tr("لم يتم إعداد المصادقة على هذا النشر."));
-  const { error } = await client.auth.resend({
-    type: "signup",
-    email,
-    options: {
-      emailRedirectTo: getEmailConfirmationRedirect(window.location.origin),
-    },
-  });
-  if (error) throw error;
 }
 
 export async function signOut() {

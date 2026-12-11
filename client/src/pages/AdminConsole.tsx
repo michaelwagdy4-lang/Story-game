@@ -95,6 +95,9 @@ const ACTION_LABELS: Record<string, string> = {
   "user.role_changed": "غيّر دور مستخدم",
   "user.created": "أنشأ حساب مستخدم",
   "user.password_reset": "عيّن كلمة مرور جديدة لمستخدم",
+  "user.self_registered": "أنشأ حسابًا لنفسه",
+  "user.role_request_approved": "وافق على طلب مشرف",
+  "user.role_request_rejected": "رفض طلب مشرف",
 };
 
 function roleLabel(role: string | null | undefined) {
