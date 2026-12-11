@@ -12,6 +12,7 @@ import {
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { CreateUserDialog, ResetPasswordDialog } from "@/components/admin/UserAccountDialogs";
+import { RoleRequests } from "@/components/admin/RoleRequests";
 import { trpc } from "@/lib/trpc";
 import { tr } from "@/lib/uiText";
 import {
@@ -280,6 +281,7 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
           </button>
         )}
       </label>
+      <RoleRequests formatDate={formatDate} />
       <div className="admin-role-filter" role="group" aria-label={tr("تصفية حسب الدور")}>
         <button
           type="button"

@@ -61,6 +61,10 @@ const ar = {
   "login.password": "كلمة المرور",
   "login.signIn": "تسجيل الدخول",
   "login.signUp": "إنشاء حساب",
+  "login.requestSupervisor": "أريد أن أصبح مشرفًا (قائد لعبة)",
+  "login.requestSupervisorHint": "يصل طلبك إلى المسؤول ليوافق عليه ويحدد دورك، أو يرفضه.",
+  "login.supervisorPending":
+    "وصل طلبك لتصبح مشرفًا إلى المسؤول. إذا لم تصلك رسالة التأكيد، فستتمكن من الدخول بعد أن يوافق على طلبك.",
   "login.toSignUp": "ليس لديك حساب؟ أنشئ حسابًا",
   "login.toSignIn": "لديك حساب؟ سجّل الدخول",
   "login.signingIn": "جارٍ الدخول…",
@@ -130,6 +134,10 @@ const en: Record<TranslationKey, string> = {
   "login.password": "Password",
   "login.signIn": "Sign in",
   "login.signUp": "Create account",
+  "login.requestSupervisor": "I want to become a supervisor (game host)",
+  "login.requestSupervisorHint": "Your request goes to the administrator, who approves it and sets your role, or declines it.",
+  "login.supervisorPending":
+    "Your request to become a supervisor has reached the administrator. If the confirmation mail does not arrive, you can sign in once they approve it.",
   "login.toSignUp": "No account yet? Create one",
   "login.toSignIn": "Already have an account? Sign in",
   "login.signingIn": "Signing in…",

@@ -228,6 +228,69 @@ function StatCard({
   );
 }
 
+type RoleRequestSummary = {
+  status: "pending" | "approved" | "rejected";
+  createdAt: string;
+  decidedAt: string | null;
+} | null;
+
+// Players see where their supervisor request stands, and can ask for one if
+// they signed up without ticking the box. An admin approves it (choosing the
+// role) or rejects it from the users console.
+function SupervisorRequestNotice({
+  request,
+  onChanged,
+}: {
+  request: RoleRequestSummary;
+  onChanged: () => void;
+}) {
+  const ask = trpc.foundation.requestSupervisor.useMutation({
+    onSuccess: () => onChanged(),
+  });
+  if (request?.status === "pending") {
+    return (
+      <section className="role-request-notice" data-testid="role-request-status">
+        <ShieldCheck size={20} />
+        <div>
+          <strong>{tr("طلب الإشراف قيد المراجعة")}</strong>
+          <p>{tr("أرسلنا طلبك للمشرف العام. ستظهر صلاحياتك الجديدة هنا بمجرد الموافقة.")}</p>
+        </div>
+      </section>
+    );
+  }
+  const rejected = request?.status === "rejected";
+  return (
+    <section className="role-request-notice role-request-notice--idle" data-testid="role-request-status">
+      <ShieldCheck size={20} />
+      <div>
+        <strong>
+          {rejected ? tr("لم تتم الموافقة على طلب الإشراف") : tr("تريد أن تدير الغرف؟")}
+        </strong>
+        <p>
+          {rejected
+            ? tr("يمكنك إرسال طلب جديد بعد 24 ساعة من الرفض.")
+            : tr("اطلب صلاحية مشرف، وسيراجع المشرف العام طلبك.")}
+        </p>
+        {ask.error ? (
+          <p className="role-request-notice__error" role="alert">
+            {ask.error.data?.code === "TOO_MANY_REQUESTS"
+              ? tr("يمكنك إرسال طلب جديد بعد 24 ساعة من الرفض.")
+              : tr("تعذر إرسال الطلب، حاول مرة أخرى.")}
+          </p>
+        ) : null}
+      </div>
+      <Button
+        variant="outline"
+        disabled={ask.isPending}
+        onClick={() => ask.mutate()}
+        data-testid="role-request-ask"
+      >
+        {tr("طلب صلاحية مشرف")}
+      </Button>
+    </section>
+  );
+}
+
 function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
   const { user } = useAuth();
   const bootstrap = trpc.foundation.bootstrap.useQuery(undefined, {
@@ -435,6 +498,10 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
           />
         ) : (
           <>
+        <SupervisorRequestNotice
+          request={bootstrap.data.roleRequest ?? null}
+          onChanged={() => bootstrap.refetch()}
+        />
         <section className="workspace-intro">
           <div>
             <span className="eyebrow eyebrow--dark">

@@ -136,7 +136,9 @@ export async function changeOwnPassword(currentPassword: string, newPassword: st
 export async function signUp(
   email: string,
   password: string,
-  displayName?: string
+  displayName?: string,
+  /** Ask a super admin to make this account a supervisor (game host). */
+  requestSupervisor = false
 ): Promise<{ confirmationRequired: boolean }> {
   const client = await getSupabase();
   if (!client) throw new Error(tr("لم يتم إعداد المصادقة على هذا النشر."));
@@ -145,7 +147,11 @@ export async function signUp(
     password,
     options: {
       emailRedirectTo: getEmailConfirmationRedirect(window.location.origin),
-      data: { full_name: displayName ?? email.split("@")[0] },
+      data: {
+        full_name: displayName ?? email.split("@")[0],
+        // Only a request: the database records it and a super admin decides.
+        ...(requestSupervisor ? { requested_role: "game_host" } : {}),
+      },
     },
   });
   if (error) throw error;

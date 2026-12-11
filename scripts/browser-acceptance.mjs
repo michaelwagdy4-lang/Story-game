@@ -364,14 +364,20 @@ async function auditResponsive(page, label) {
   await page.setViewportSize({ width: 320, height: 568 });
   const firstInput = page.locator("input:visible").first();
   if (await firstInput.count()) {
+    // Focusing the field that already has focus does not scroll to it, so
+    // start from nothing focused, as a person tapping into the form would.
+    await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
     await firstInput.focus();
-    const focusedInputVisible = await page.evaluate(() => {
+    const focused = await page.evaluate(() => {
       const node = document.activeElement;
-      if (!(node instanceof HTMLElement)) return false;
+      if (!(node instanceof HTMLElement)) return { visible: false, detail: "nothing focused" };
       const rect = node.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+      return {
+        visible: rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight,
+        detail: `<${node.tagName.toLowerCase()}${node.className ? `.${String(node.className).split(" ")[0]}` : ""}> ${Math.round(rect.left)},${Math.round(rect.top)} ${Math.round(rect.width)}x${Math.round(rect.height)} in ${innerWidth}x${innerHeight}`,
+      };
     });
-    check(focusedInputVisible, `${label} first form field remains visible when focused at 320x568`);
+    check(focused.visible, `${label} first form field remains visible when focused at 320x568`, focused.detail);
     await firstInput.evaluate(node => node.blur());
   }
   await page.setViewportSize({ width: 1440, height: 960 });
@@ -406,7 +412,12 @@ async function drawCard(page) {
     .waitFor({ state: "visible", timeout: 10000 })
     .then(() => true)
     .catch(() => false);
-  if (!enabled) throw new Error(`the deck draw button never became enabled (${JSON.stringify(await readBoard(page))})`);
+  if (!enabled) {
+    // The card from the previous tap can still arrive while we wait.
+    const board = await readBoard(page);
+    if (board.claim) return board;
+    throw new Error(`the deck draw button never became enabled (${JSON.stringify(board)})`);
+  }
   // Toasts accumulate over the whole run: judge only the ones this draw raised.
   const toastsBefore = (await readBoard(page)).toasts.length;
   // A story moment (another player's move completed a chapter) can open just
@@ -594,6 +605,40 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     JSON.stringify(roleAudit)
   );
   await shot(host, "24-admin-users.png");
+
+  // A sign-up that asked to supervise reaches the console; the admin picks
+  // the role and approves.
+  await sql(
+    `insert into auth.users (email, raw_user_meta_data) values ('wants-to-host@storyquest.test', '{"full_name":"Wants To Host","requested_role":"game_host"}')`
+  );
+  await host.goto(url("/workspace/admin"), { waitUntil: "domcontentloaded" });
+  await host.getByRole("heading", { name: "المستخدمون والصلاحيات والسجل" }).waitFor({ timeout: 30000 });
+  const request = host.locator('[data-testid="role-request"]', { hasText: "Wants To Host" });
+  await request.waitFor({ timeout: 30000 });
+  await auditResponsive(host, "admin supervisor requests");
+  await shot(host, "24b-admin-role-request.png");
+  await request.locator("select").selectOption("content_admin");
+  await request.locator('[data-testid="role-request-approve"]').click();
+  const [approved] = await waitFor(
+    async () => {
+      const rows = await sql(
+        `select p.role, r.status, r.granted_role from public.role_requests r join public.profiles p on p.id = r.user_id
+          where p.email = 'wants-to-host@storyquest.test' and r.status = 'approved'`
+      );
+      return rows.length ? rows : null;
+    },
+    { label: "the supervisor approval to reach the database" }
+  );
+  check(
+    approved.role === "content_admin" && approved.granted_role === "content_admin",
+    "approving a supervisor request grants the role the admin chose",
+    JSON.stringify(approved)
+  );
+  await request.waitFor({ state: "detached", timeout: 30000 });
+  check(
+    (await sql("select count(*)::int as n from public.audit_events where action = 'user.role_request_approved'"))[0].n === 1,
+    "the approval is recorded in the audit log"
+  );
 
   await host.getByRole("tab", { name: /الأدوار والصلاحيات/ }).click();
   await host.locator(".admin-matrix tbody tr").first().waitFor({ timeout: 30000 });

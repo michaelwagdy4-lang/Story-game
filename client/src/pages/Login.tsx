@@ -62,6 +62,7 @@ export default function Login() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
+  const [requestSupervisor, setRequestSupervisor] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -106,11 +107,16 @@ export default function Login() {
         const result = await signUp(
           email.trim(),
           password,
-          name.trim() || undefined
+          name.trim() || undefined,
+          requestSupervisor
         );
         if (result.confirmationRequired) {
           setConfirmationRequired(true);
-          setNotice(t("login.confirmRequired"));
+          setNotice(
+            requestSupervisor
+              ? `${t("login.confirmRequired")} ${t("login.supervisorPending")}`
+              : t("login.confirmRequired")
+          );
         } else {
           navigate("/workspace");
         }
@@ -212,6 +218,20 @@ export default function Login() {
               dir="ltr"
             />
           </label>
+          {mode === "signup" && (
+            <label className="login-request">
+              <input
+                type="checkbox"
+                checked={requestSupervisor}
+                onChange={event => setRequestSupervisor(event.target.checked)}
+                data-testid="signup-request-supervisor"
+              />
+              <span>
+                <strong>{t("login.requestSupervisor")}</strong>
+                <small>{t("login.requestSupervisorHint")}</small>
+              </span>
+            </label>
+          )}
           {error && (
             <p
               className="join-story"
