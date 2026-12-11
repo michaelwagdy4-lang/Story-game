@@ -1973,13 +1973,24 @@ describe("score totals: the database sums the ledger, game.state reads only what
   }
 
   const withDatabaseTotals = (fake: FakeSupabase) => {
-    fake.rpcHandlers.sq_session_score_totals = args =>
-      totalsFromLedger(fake.tables.score_ledger.filter(entry => entry.session_id === args.p_session_id) as never).map(total => ({
-        // As Postgres' jsonb sends them: bigint sums arrive as numbers or strings.
-        ...total,
-        points: String(total.points),
-        events: String(total.events),
-      }));
+    fake.rpcHandlers.sq_session_score_totals = args => {
+      const rows = fake.tables.score_ledger.filter(entry => entry.session_id === args.p_session_id);
+      return {
+        totals: totalsFromLedger(rows as never).map(total => ({
+          // As Postgres' jsonb sends them: bigint sums arrive as numbers or strings.
+          ...total,
+          points: String(total.points),
+          events: String(total.events),
+        })),
+        ledger:
+          args.p_team_id == null
+            ? []
+            : rows
+                .filter(row => row.team_id === args.p_team_id || row.event_type === "stage_completion")
+                .sort((a, b) => Number(a.id) - Number(b.id))
+                .map(({ session_id: _s, room_id: _r, card_id: _c, metadata: _m, ...row }) => row),
+      };
+    };
     return fake;
   };
 

@@ -1881,7 +1881,7 @@ try {
       [scored]
     )
   ).rows[0];
-  const parsed = typeof totals === "string" ? JSON.parse(totals) : totals;
+  const parsed = (typeof totals === "string" ? JSON.parse(totals) : totals).totals;
   check(
     "score totals add up to the ledger: same points, same events, one row per player, team, stage and event",
     Array.isArray(parsed) &&
@@ -1892,8 +1892,30 @@ try {
   );
   await db.exec("set role service_role");
   const none = (await db.query("select public.sq_session_score_totals(-1) as totals")).rows[0].totals;
+  const feedTeam = (
+    await db.query(`select team_id from public.score_ledger where session_id = $1 and team_id is not null limit 1`, [scored])
+  ).rows[0]?.team_id;
+  const withFeed = (await db.query("select public.sq_session_score_totals($1, $2) as result", [scored, feedTeam])).rows[0].result;
   await resetRole(db);
-  check("a session without score entries has empty totals", JSON.stringify(typeof none === "string" ? JSON.parse(none) : none) === "[]");
+  check(
+    "a session without score entries has empty totals and no feed",
+    (() => {
+      const empty = typeof none === "string" ? JSON.parse(none) : none;
+      return Array.isArray(empty.totals) && empty.totals.length === 0 && Array.isArray(empty.ledger) && empty.ledger.length === 0;
+    })()
+  );
+  const expectedFeed = (
+    await db.query(
+      `select id from public.score_ledger where session_id = $1 and (team_id = $2 or event_type = 'stage_completion') order by id`,
+      [scored, feedTeam]
+    )
+  ).rows.map(row => Number(row.id));
+  const feed = (typeof withFeed === "string" ? JSON.parse(withFeed) : withFeed).ledger;
+  check(
+    "a team's feed is its own rows and every chapter completion, in order, without metadata",
+    JSON.stringify(feed.map(row => Number(row.id))) === JSON.stringify(expectedFeed) && feed.every(row => !("metadata" in row)),
+    JSON.stringify({ feed: feed.length, expected: expectedFeed.length })
+  );
 
   await resetRole(db);
 } finally {

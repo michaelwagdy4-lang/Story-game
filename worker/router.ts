@@ -51,8 +51,7 @@ import {
   listPuzzlePieces,
   listRooms,
   listGameStateClaims,
-  listScoreTotals,
-  listTeamLedger,
+  listSessionScores,
   listStories,
   recordAuditEvent,
   listAuditEvents,
@@ -2113,7 +2112,9 @@ export const appRouter = router({
         // The leaderboard needs only totals; the team's feed and achievements
         // its own ledger rows. Neither reads the whole session's history,
         // which would grow with every move of every team.
-        const totalsRead = listScoreTotals(ctx.db, session.id);
+        const scoresRead = listSessionScores(ctx.db, session.id, player.team_id);
+        scoresRead.catch(() => undefined);
+        const totalsRead = scoresRead.then(scores => scores.totals);
         totalsRead.catch(() => undefined);
 
         const [progress, completedStageIds, claims, leaderboard, lobby, categories, categoryLimits, acceptedCards, teamLedger] =
@@ -2126,7 +2127,7 @@ export const appRouter = router({
             categoriesRead,
             listStageCategoryLimits(ctx.db, stageIds),
             acceptedRead,
-            player.team_id ? listTeamLedger(ctx.db, session.id, player.team_id) : Promise.resolve([]),
+            scoresRead.then(scores => scores.ledger),
           ]);
         // Discoveries and the ending are earned: only chapters this team
         // completed, and the ending once it completed every chapter.

@@ -988,20 +988,28 @@ export async function listTeamProgress(db: Db, sessionId: number) {
  * cards they hold, and in a stage room the cards they placed.
  */
 export async function listGameStateClaims(db: Db, sessionId: number, teamId: number | null, stageRoom: boolean) {
-  const columns = "id, session_id, card_id, team_id, player_id, status, claimed_at, resolved_at";
-  let others = db
-    .from("card_claims")
-    .select(columns)
-    .eq("session_id", sessionId)
-    .in("status", stageRoom ? ["claimed", "placed"] : ["claimed"]);
-  if (teamId !== null) others = others.neq("team_id", teamId);
-  const [own, rest] = await Promise.all([
-    teamId === null
-      ? Promise.resolve([] as ClaimRow[])
-      : unwrap<ClaimRow[]>(db.from("card_claims").select("*, cards(*)").eq("session_id", sessionId).eq("team_id", teamId)),
-    unwrap<ClaimRow[]>(others),
-  ]);
-  return [...own, ...rest].map(claimWithCard);
+  const active = stageRoom ? ["claimed", "placed"] : ["claimed"];
+  if (teamId === null) {
+    const rows = await unwrap<ClaimRow[]>(
+      db
+        .from("card_claims")
+        .select("id, session_id, card_id, team_id, player_id, status, claimed_at, resolved_at")
+        .eq("session_id", sessionId)
+        .in("status", active)
+    );
+    return rows.map(claimWithCard);
+  }
+  // One read: every claim of this team, and the other teams' cards in play.
+  const team = Number(teamId);
+  const rows = await unwrap<ClaimRow[]>(
+    db
+      .from("card_claims")
+      .select("*, cards(*)")
+      .eq("session_id", sessionId)
+      .or([`team_id.eq.${team}`, ...active.map(status => `status.eq.${status}`)].join(","))
+  );
+  // Another team's card stays out of this team's payload.
+  return rows.map(row => claimWithCard(Number(row.team_id) === team ? row : { ...row, cards: null }));
 }
 
 export async function listDiscoveries(db: Db, sessionId: number, teamId: number, stageId: number) {
@@ -1067,32 +1075,6 @@ export function resetScoreTotalsProbe() {
   totalsMissingUntil = 0;
 }
 
-async function ledgerTotals(db: Db, sessionId: number) {
-  const rows = await unwrap<Pick<LedgerRow, "player_id" | "team_id" | "stage_id" | "event_type" | "points_delta">[]>(
-    db.from("score_ledger").select("player_id, team_id, stage_id, event_type, points_delta").eq("session_id", sessionId)
-  );
-  return totalsFromLedger(rows);
-}
-
-export async function listScoreTotals(db: Db, sessionId: number): Promise<ScoreTotal[]> {
-  if (Date.now() < totalsMissingUntil) return ledgerTotals(db, sessionId);
-  const { data, error } = await db.rpc("sq_session_score_totals", { p_session_id: sessionId });
-  if (!error) {
-    const rows = (Array.isArray(data) ? data : []) as Record<string, unknown>[];
-    return rows.map(row => ({
-      player_id: toNullableNumber(row.player_id as number | null),
-      team_id: toNullableNumber(row.team_id as number | null),
-      stage_id: toNullableNumber(row.stage_id as number | null),
-      event_type: String(row.event_type),
-      points: Number(row.points),
-      events: Number(row.events),
-    }));
-  }
-  if (!isMissingFunction(error)) throw toDbError(error);
-  totalsMissingUntil = Date.now() + TOTALS_RETRY_MS;
-  return ledgerTotals(db, sessionId);
-}
-
 /**
  * The ledger rows game.state's team feed and achievements need: the team's
  * own rows, and every team's chapter completions (who finished first). Not
@@ -1100,17 +1082,53 @@ export async function listScoreTotals(db: Db, sessionId: number): Promise<ScoreT
  */
 export type TeamLedgerRow = Omit<LedgerRow, "session_id" | "room_id">;
 
-export async function listTeamLedger(db: Db, sessionId: number, teamId: number): Promise<TeamLedgerRow[]> {
-  const columns = "id, player_id, team_id, stage_id, event_type, points_delta, idempotency_key, created_at";
-  // One read: the team's rows, or anyone's chapter completion.
-  const rows = await unwrap<TeamLedgerRow[]>(
-    db
-      .from("score_ledger")
-      .select(columns)
-      .eq("session_id", sessionId)
-      .or(`team_id.eq.${Number(teamId)},event_type.eq.stage_completion`)
-  );
-  return rows.sort((a, b) => Number(a.id) - Number(b.id));
+export type SessionScores = { totals: ScoreTotal[]; ledger: TeamLedgerRow[] };
+
+function teamFeed(rows: TeamLedgerRow[], teamId: number | null): TeamLedgerRow[] {
+  if (teamId === null) return [];
+  return rows
+    .filter(row => Number(row.team_id) === Number(teamId) || row.event_type === "stage_completion")
+    .sort((a, b) => Number(a.id) - Number(b.id));
+}
+
+/**
+ * A session's score totals and, for a team, its feed: one database call
+ * either way. sq_session_score_totals sums in the database; before it is
+ * installed the whole ledger is read once, as before, and summed here.
+ */
+export async function listSessionScores(db: Db, sessionId: number, teamId: number | null): Promise<SessionScores> {
+  if (Date.now() >= totalsMissingUntil) {
+    const { data, error } = await db.rpc("sq_session_score_totals", {
+      p_session_id: sessionId,
+      p_team_id: teamId,
+    });
+    if (!error) {
+      const result = (data ?? {}) as { totals?: Record<string, unknown>[]; ledger?: TeamLedgerRow[] };
+      return {
+        totals: (Array.isArray(result.totals) ? result.totals : []).map(row => ({
+          player_id: toNullableNumber(row.player_id as number | null),
+          team_id: toNullableNumber(row.team_id as number | null),
+          stage_id: toNullableNumber(row.stage_id as number | null),
+          event_type: String(row.event_type),
+          points: Number(row.points),
+          events: Number(row.events),
+        })),
+        ledger: Array.isArray(result.ledger) ? result.ledger : [],
+      };
+    }
+    if (!isMissingFunction(error)) throw toDbError(error);
+    totalsMissingUntil = Date.now() + TOTALS_RETRY_MS;
+  }
+  const columns: string =
+    teamId === null
+      ? "player_id, team_id, stage_id, event_type, points_delta"
+      : "id, player_id, team_id, stage_id, event_type, points_delta, idempotency_key, created_at";
+  const rows = (await unwrap(db.from("score_ledger").select(columns).eq("session_id", sessionId))) as unknown as TeamLedgerRow[];
+  return { totals: totalsFromLedger(rows), ledger: teamFeed(rows, teamId) };
+}
+
+export async function listScoreTotals(db: Db, sessionId: number): Promise<ScoreTotal[]> {
+  return (await listSessionScores(db, sessionId, null)).totals;
 }
 
 /**
