@@ -238,7 +238,7 @@ export async function loadDashboard(db: Db, options: { hostId?: string; includeU
     countOf(db, "story_stages"),
   ]);
 
-  return buildDashboard({
+  const dashboard = buildDashboard({
     now: options.now ?? new Date(),
     rooms,
     players,
@@ -247,4 +247,7 @@ export async function loadDashboard(db: Db, options: { hostId?: string; includeU
     teams,
     totals: { users, cards, stages },
   });
+  // "own": only the viewer's rooms are counted (a game host), so zero rooms
+  // means they have not created one yet; "all": every room (super admin).
+  return { ...dashboard, scope: options.hostId ? ("own" as const) : ("all" as const) };
 }

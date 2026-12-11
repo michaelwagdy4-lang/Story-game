@@ -956,8 +956,13 @@ describe("admin dashboard", () => {
     const other = await as(fake, "dddddddd-dddd-4ddd-8ddd-dddddddddddd", "game_host").foundation.dashboard();
     expect(other.kpis.rooms).toBe(0);
     expect(other.topPlayers).toEqual([]);
+    // Another host's rooms never leak into the counts: "own" scope, zero rooms.
+    expect(other.scope).toBe("own");
+    expect(other.liveRooms).toEqual([]);
+    expect(own.scope).toBe("own");
     const all = await as(fake, "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "super_admin").foundation.dashboard();
     expect(all.kpis.rooms).toBe(1);
+    expect(all.scope).toBe("all");
     expect(typeof all.kpis.users).toBe("number");
   });
 });

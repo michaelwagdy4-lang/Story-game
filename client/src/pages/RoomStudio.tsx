@@ -129,7 +129,15 @@ export default function RoomStudio() {
     enabled: auth.isAuthenticated,
   });
   const [form, setForm] = useState(initialForm);
-  const [showForm, setShowForm] = useState(false);
+  // "?new=1" (the dashboard's "create your first room") opens the form at once.
+  const [showForm, setShowForm] = useState(
+    () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("new") === "1"
+  );
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has("new")) {
+      window.history.replaceState(window.history.state, "", window.location.pathname);
+    }
+  }, []);
   const [selectedCode, setSelectedCode] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const lobby = trpc.rooms.getLobby.useQuery(

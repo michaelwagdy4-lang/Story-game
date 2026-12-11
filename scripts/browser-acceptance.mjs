@@ -687,6 +687,17 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   await guestStaff.getByLabel(/كلمة المرور/).fill("storyquest-player-password");
   await guestStaff.getByRole("button", { name: /تسجيل الدخول/ }).click();
   await guestStaff.waitForURL(/\/workspace/, { timeout: 30000 });
+  // A new game host with no room yet: a starting point, not a wall of zeros.
+  await guestStaff.getByTestId("dash-first-room").waitFor({ timeout: 30000 });
+  check(
+    (await guestStaff.getByTestId("dash-kpi").count()) === 1 &&
+      (await guestStaff.getByTestId("dash-kpi").innerText()).includes("القصص المنشورة"),
+    "a host without rooms sees the first-room message and only the published-stories number"
+  );
+  await auditResponsive(guestStaff, "host first-room dashboard");
+  await guestStaff.getByTestId("dash-create-first-room").click();
+  await guestStaff.getByLabel("اسم الغرفة").waitFor({ timeout: 30000 });
+  check(/\/workspace\/rooms$/.test(new URL(guestStaff.url()).pathname + ""), "the first-room button opens the room form directly");
   await guestStaff.goto(url("/workspace/admin"), { waitUntil: "domcontentloaded" });
   await guestStaff.getByText("هذه الصفحة للمشرف العام فقط.").waitFor({ timeout: 30000 });
   const guestToken = await guestStaff.evaluate(() => {
@@ -2152,6 +2163,7 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     "the dashboard leaderboard shows real players from the finished game"
   );
   check((await dashboard.getByTestId("dash-kpi").count()) === 4, "the dashboard shows its four headline numbers");
+  check((await host.getByTestId("dash-first-room").count()) === 0, "a super admin never sees the first-room message");
   await host.waitForTimeout(1200); // entrance animations
   await shot(host, "27-admin-dashboard.png");
   await auditResponsive(host, "admin dashboard with live data");

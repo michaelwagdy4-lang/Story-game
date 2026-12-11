@@ -495,3 +495,6 @@
   .dash-banner__body { padding: 20px; }
   .dash-bars { height: 150px; gap: 6px; }
 }
+
+/* A host's first visit: one card (published stories), not a grid of zeros. */
+.dash-kpis.dash-kpis--single { grid-template-columns: minmax(0, 1fr); max-width: 420px; }
