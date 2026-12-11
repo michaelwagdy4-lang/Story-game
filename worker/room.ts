@@ -785,6 +785,23 @@ export class RoomCoordinator {
       }
     }
 
+    // Ready set over HTTP (the player tapped before their socket was up):
+    // their socket, if it connected meanwhile, still holds the old flag, and
+    // nobody else heard about it. Refresh the attachment and push presence.
+    if (parsed.data.reason === "player:ready") {
+      if (parsed.data.playerId) {
+        const row = await this.db.from("room_players").select("status").eq("id", parsed.data.playerId).maybeSingle();
+        if (!row.error && row.data) {
+          for (const socket of this.ctx.getWebSockets(`player:${parsed.data.playerId}`)) {
+            const attachment = socket.deserializeAttachment() as PlayerAttachment | null;
+            if (attachment) socket.serializeAttachment({ ...attachment, ready: row.data.status === "online" });
+          }
+        }
+      }
+      const roomCode = this.anyRoomCode();
+      if (roomCode) await this.emit({ type: "presence", presence: await this.computePresence(roomCode) });
+    }
+
     // A team change: refresh the moved player's socket attachment so later
     // presence built from sockets alone is right, then push fresh presence.
     if (parsed.data.reason === "player:team") {
