@@ -270,17 +270,38 @@ export class FakeSupabase {
   }
 
   /** Accounts made through `auth.admin`, keyed by id (password kept for assertions). */
-  readonly authUsers: { id: string; email: string; password: string; emailConfirmedAt?: string | null }[] = [];
+  readonly authUsers: {
+    id: string;
+    email: string;
+    password: string;
+    emailConfirmedAt?: string | null;
+    userMetadata?: Row;
+    appMetadata?: Row;
+  }[] = [];
 
   auth = {
     getUser: async (_token: string) => ({ data: { user: null }, error: { message: "not used" } }),
     admin: {
-      createUser: async (input: { email: string; password: string; user_metadata?: Row }) => {
+      createUser: async (input: {
+        email: string;
+        password: string;
+        email_confirm?: boolean;
+        user_metadata?: Row;
+        app_metadata?: Row;
+      }) => {
         if (this.authUsers.some(user => user.email === input.email)) {
           return { data: { user: null }, error: { message: "A user with this email address has already been registered", status: 422 } };
         }
         const id = `00000000-0000-4000-8000-${String(this.authUsers.length + 1).padStart(12, "0")}`;
-        this.authUsers.push({ id, email: input.email, password: input.password });
+        this.authUsers.push({
+          id,
+          email: input.email,
+          password: input.password,
+          // Optional keys appear only when given, so older assertions still match.
+          ...(input.app_metadata ? { appMetadata: input.app_metadata } : {}),
+          ...(input.app_metadata && input.email_confirm ? { emailConfirmedAt: new Date().toISOString() } : {}),
+          ...(input.app_metadata && input.user_metadata ? { userMetadata: input.user_metadata } : {}),
+        });
         return { data: { user: { id, email: input.email } }, error: null };
       },
       deleteUser: async (id: string) => {
@@ -301,7 +322,12 @@ export class FakeSupabase {
       getUserById: async (id: string) => {
         const user = this.authUsers.find(entry => entry.id === id);
         if (!user) return { data: { user: null }, error: { message: "User not found", status: 404 } };
-        return { data: { user: { id, email: user.email, email_confirmed_at: user.emailConfirmedAt ?? null } }, error: null };
+        return {
+          data: {
+            user: { id, email: user.email, email_confirmed_at: user.emailConfirmedAt ?? null, app_metadata: user.appMetadata ?? {} },
+          },
+          error: null,
+        };
       },
     },
   };

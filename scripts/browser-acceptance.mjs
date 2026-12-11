@@ -606,15 +606,41 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   );
   await shot(host, "24-admin-users.png");
 
-  // A sign-up that asked to supervise reaches the console; the admin picks
-  // the role and approves.
-  await sql(
-    `insert into auth.users (email, raw_user_meta_data) values ('wants-to-host@storyquest.test', '{"full_name":"Wants To Host","requested_role":"game_host"}')`
+  // Sign-up needs no e-mail: the server creates the account ready to use, so
+  // the person lands in the app at once, as a player. A sign-up that asked to
+  // supervise reaches the console; the admin picks the role and approves.
+  const applicant = await openPage(browser, "applicant", errors);
+  await applicant.goto(url("/login"), { waitUntil: "domcontentloaded" });
+  await applicant.getByRole("button", { name: /أنشئ حسابًا/ }).click();
+  await applicant.getByLabel(/الاسم/).fill("Wants To Host");
+  await applicant.getByLabel(/البريد الإلكتروني/).fill("wants-to-host@storyquest.test");
+  await applicant.getByLabel(/كلمة المرور/).fill("applicant-pass-1");
+  check(await applicant.locator('[data-testid="signup-request-supervisor"]').isChecked(), "the supervisor request is offered at sign-up");
+  await applicant.locator('form button[type="submit"]').click();
+  await applicant.waitForURL(/\/workspace/, { timeout: 30000 });
+  const [signedUp] = await waitFor(
+    async () => {
+      const rows = await sql(
+        `select p.role, u.email_confirmed_at is not null as confirmed, u.raw_app_meta_data ->> 'self_registered' as self_registered,
+                (select count(*)::int from public.role_requests r where r.user_id = p.id and r.status = 'pending') as pending
+           from public.profiles p join auth.users u on u.id = p.id where p.email = 'wants-to-host@storyquest.test'`
+      );
+      return rows.length ? rows : null;
+    },
+    { label: "the self-service sign-up to reach the database" }
   );
+  check(
+    signedUp.role === "player" && signedUp.confirmed && signedUp.self_registered === "true" && signedUp.pending === 1,
+    "a sign-up without e-mail is a confirmed player with one pending supervisor request",
+    JSON.stringify(signedUp)
+  );
+  await applicant.close();
   await host.goto(url("/workspace/admin"), { waitUntil: "domcontentloaded" });
   await host.getByRole("heading", { name: "المستخدمون والصلاحيات والسجل" }).waitFor({ timeout: 30000 });
   const request = host.locator('[data-testid="role-request"]', { hasText: "Wants To Host" });
   await request.waitFor({ timeout: 30000 });
+  await request.locator(".admin-requests__unconfirmed").waitFor({ timeout: 30000 });
+  check(true, "a self-registered applicant is shown to the admin as not verified");
   await auditResponsive(host, "admin supervisor requests");
   await shot(host, "24b-admin-role-request.png");
   await request.locator("select").selectOption("content_admin");

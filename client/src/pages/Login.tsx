@@ -6,10 +6,9 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import {
   currentAccessToken,
   getInitialEmailConfirmationCallback,
-  resendSignupConfirmation,
   signIn,
-  signUp,
 } from "@/lib/supabase";
+import { trpc } from "@/lib/trpc";
 import { resolveEmailConfirmationCallback } from "@/lib/emailConfirmation";
 import type { TranslationKey } from "@/lib/i18n";
 import { tr } from "@/lib/uiText";
@@ -33,6 +32,15 @@ function describeAuthError(
       ? String((error as { code?: unknown }).code ?? "")
       : "";
   const raw = error instanceof Error ? error.message : "";
+  // Sign-up runs on our server (auth.register), which answers with tRPC codes.
+  const data =
+    typeof error === "object" && error && "data" in error
+      ? ((error as { data?: { code?: string; appCode?: string | null; invalidFields?: string[] } | null }).data ?? null)
+      : null;
+  if (data?.appCode === "EMAIL_TAKEN") return t("login.emailExists");
+  if (data?.code === "TOO_MANY_REQUESTS") return t("login.rateLimited");
+  if (data?.appCode === "INVALID_INPUT")
+    return data.invalidFields?.includes("email") ? t("login.emailInvalid") : t("login.genericError");
 
   if (code === "email_not_confirmed" || /email not confirmed/i.test(raw))
     return t("login.emailNotConfirmed");
@@ -66,8 +74,7 @@ export default function Login() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const [confirmationRequired, setConfirmationRequired] = useState(false);
-  const [resending, setResending] = useState(false);
+  const register = trpc.auth.register.useMutation();
 
   useEffect(() => {
     const outcome = resolveEmailConfirmationCallback(
@@ -89,7 +96,6 @@ export default function Login() {
     }
 
     setMode("signin");
-    setConfirmationRequired(true);
     setNotice(t("login.emailNotConfirmed"));
   }, [navigate, t]);
 
@@ -97,61 +103,32 @@ export default function Login() {
     event.preventDefault();
     setError(null);
     setNotice(null);
-    setConfirmationRequired(false);
     setPending(true);
     try {
       if (mode === "signin") {
         await signIn(email.trim(), password);
         navigate("/workspace");
       } else {
-        const result = await signUp(
-          email.trim(),
+        // The server creates the account ready to use (no e-mail is sent),
+        // then this signs in with the password just chosen.
+        await register.mutateAsync({
+          email: email.trim(),
           password,
-          name.trim() || undefined,
-          requestSupervisor
-        );
-        if (result.confirmationRequired) {
-          setConfirmationRequired(true);
-          setNotice(
-            requestSupervisor
-              ? `${t("login.confirmRequired")} ${t("login.supervisorPending")}`
-              : t("login.confirmRequired")
-          );
-        } else {
-          navigate("/workspace");
-        }
+          name: name.trim() || undefined,
+          requestSupervisor,
+        });
+        await signIn(email.trim(), password);
+        navigate("/workspace");
       }
     } catch (submitError) {
       const message = describeAuthError(submitError, t);
       if (message === t("login.emailNotConfirmed")) {
-        setConfirmationRequired(true);
         setNotice(message);
       } else {
         setError(message);
       }
     } finally {
       setPending(false);
-    }
-  };
-
-  const resendConfirmation = async () => {
-    const address = email.trim();
-    if (!address) {
-      setError(t("login.enterEmail"));
-      return;
-    }
-
-    setError(null);
-    setNotice(null);
-    setResending(true);
-    try {
-      await resendSignupConfirmation(address);
-      setConfirmationRequired(true);
-      setNotice(t("login.resendSent"));
-    } catch (resendError) {
-      setError(describeAuthError(resendError, t));
-    } finally {
-      setResending(false);
     }
   };
 
@@ -187,7 +164,7 @@ export default function Login() {
                 onChange={event => setName(event.target.value)}
                 placeholder={t("login.namePlaceholder")}
                 autoComplete="name"
-                maxLength={120}
+                maxLength={80}
               />
             </label>
           )}
@@ -260,21 +237,6 @@ export default function Login() {
                 ? t("login.signIn")
                 : t("login.signUp")}
           </Button>
-          {confirmationRequired && (
-            <Button
-              className="button-gold"
-              type="button"
-              onClick={resendConfirmation}
-              disabled={pending || resending || !email.trim()}
-            >
-              {resending ? (
-                <Loader2 className="animate-spin" size={17} />
-              ) : (
-                <Mail size={17} />
-              )}
-              {resending ? t("login.resending") : t("login.resend")}
-            </Button>
-          )}
         </form>
         <button
           type="button"

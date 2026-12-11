@@ -30,7 +30,8 @@ create table auth.users (
   id uuid primary key default gen_random_uuid(),
   email text,
   email_confirmed_at timestamptz,
-  raw_user_meta_data jsonb default '{}'::jsonb
+  raw_user_meta_data jsonb default '{}'::jsonb,
+  raw_app_meta_data jsonb default '{}'::jsonb
 );
 create function auth.uid() returns uuid
 language sql stable as $$
@@ -477,6 +478,71 @@ export async function startLocalSupabase({ root, users = {}, log = () => {}, dat
       if (url.pathname === "/auth/v1/settings" && request.method === "GET") {
         send(200, { external: { email: true }, disable_signup: false, mailer_autoconfirm: true });
         return;
+      }
+
+      // ---- GoTrue admin API (service role): the Worker's user management ----
+      const adminUser = /^\/auth\/v1\/admin\/users(?:\/([0-9a-f-]{36}))?$/i.exec(url.pathname);
+      if (adminUser) {
+        const shape = row => ({
+          id: row.id,
+          aud: "authenticated",
+          role: "authenticated",
+          email: row.email,
+          email_confirmed_at: row.email_confirmed_at ? new Date(row.email_confirmed_at).toISOString() : null,
+          user_metadata: row.raw_user_meta_data ?? {},
+          app_metadata: { provider: "email", providers: ["email"], ...(row.raw_app_meta_data ?? {}) },
+        });
+        const id = adminUser[1];
+        if (!id && request.method === "POST") {
+          const body = (await readBody(request)) ?? {};
+          const email = String(body.email ?? "").toLowerCase();
+          const taken = await db.query("select 1 from auth.users where lower(email) = $1", [email]);
+          if (taken.rows.length || users[email]) {
+            send(422, { code: 422, error_code: "email_exists", msg: "A user with this email address has already been registered" });
+            return;
+          }
+          const inserted = await db.query(
+            `insert into auth.users (email, email_confirmed_at, raw_user_meta_data, raw_app_meta_data)
+             values ($1, case when $2 then now() end, $3, $4) returning *`,
+            [email, body.email_confirm === true, JSON.stringify(body.user_metadata ?? {}), JSON.stringify(body.app_metadata ?? {})]
+          );
+          const row = inserted.rows[0];
+          users[email] = { password: body.password, id: row.id, displayName: body.user_metadata?.full_name };
+          tokens.set(`test-token-${row.id}`, { id: row.id, email });
+          lastCommitAt = Date.now();
+          send(200, shape(row));
+          return;
+        }
+        if (id && request.method === "GET") {
+          const found = await db.query("select * from auth.users where id = $1", [id]);
+          if (!found.rows.length) {
+            send(404, { code: 404, error_code: "user_not_found", msg: "User not found" });
+            return;
+          }
+          send(200, shape(found.rows[0]));
+          return;
+        }
+        if (id && request.method === "PUT") {
+          const body = (await readBody(request)) ?? {};
+          const found = await db.query(
+            "update auth.users set email_confirmed_at = case when $2 then coalesce(email_confirmed_at, now()) else email_confirmed_at end where id = $1 returning *",
+            [id, body.email_confirm === true]
+          );
+          if (!found.rows.length) {
+            send(404, { code: 404, error_code: "user_not_found", msg: "User not found" });
+            return;
+          }
+          const account = Object.values(users).find(entry => entry.id === id);
+          if (account && body.password) account.password = body.password;
+          send(200, shape(found.rows[0]));
+          return;
+        }
+        if (id && request.method === "DELETE") {
+          await db.query("delete from auth.users where id = $1", [id]);
+          for (const [email, entry] of Object.entries(users)) if (entry.id === id) delete users[email];
+          send(200, {});
+          return;
+        }
       }
 
       // ---- Test-only admin (loopback scripts only) -------------------------

@@ -74,7 +74,7 @@ export function RoleRequests({ formatDate }: { formatDate: (value: string | null
                   {tr("طلب في")} {formatDate(request.createdAt)} ·{" "}
                   {request.emailConfirmed === false ? (
                     <span className="admin-requests__unconfirmed">
-                      <MailWarning size={13} aria-hidden="true" /> {tr("لم يؤكد بريده بعد — الموافقة تفعّل حسابه")}
+                      <MailWarning size={13} aria-hidden="true" /> {tr("البريد غير موثَّق — تأكّد من هوية صاحبه قبل الموافقة")}
                     </span>
                   ) : request.emailConfirmed ? (
                     <span>

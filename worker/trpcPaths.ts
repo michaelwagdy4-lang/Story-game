@@ -12,6 +12,8 @@ const GUEST_ONLY_PROCEDURES = new Set([
   "game.submitAnswer",
   "rooms.getLobby",
   "rooms.mySeat",
+  // Sign-up happens before there is a session.
+  "auth.register",
 ]);
 
 /** False when every procedure in a (possibly batched) tRPC path is guest-only. */

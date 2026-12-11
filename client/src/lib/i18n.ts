@@ -63,20 +63,12 @@ const ar = {
   "login.signUp": "إنشاء حساب",
   "login.requestSupervisor": "أريد أن أصبح مشرفًا (قائد لعبة)",
   "login.requestSupervisorHint": "يصل طلبك إلى المسؤول ليوافق عليه ويحدد دورك، أو يرفضه.",
-  "login.supervisorPending":
-    "وصل طلبك لتصبح مشرفًا إلى المسؤول. إذا لم تصلك رسالة التأكيد، فستتمكن من الدخول بعد أن يوافق على طلبك.",
   "login.toSignUp": "ليس لديك حساب؟ أنشئ حسابًا",
   "login.toSignIn": "لديك حساب؟ سجّل الدخول",
   "login.signingIn": "جارٍ الدخول…",
   "login.creating": "جارٍ إنشاء الحساب…",
-  "login.resend": "إعادة إرسال رسالة التأكيد",
-  "login.resending": "جارٍ الإرسال…",
-  "login.confirmRequired":
-    "تم إنشاء الحساب. أكّد بريدك الإلكتروني من الرسالة، ثم سجّل الدخول.",
-  "login.resendSent":
-    "تم إرسال رسالة تأكيد جديدة. افحص صندوق الوارد والبريد غير الهام.",
   "login.emailNotConfirmed":
-    "بريدك الإلكتروني لم يُؤكَّد بعد. افتح رسالة التأكيد ثم أعد المحاولة.",
+    "حسابك لم يُفعَّل بعد. اطلب من المسؤول أن يعيّن لك كلمة مرور جديدة، فيُفعَّل حسابك فورًا.",
   "login.invalidCredentials": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
   "login.rateLimited": "محاولات كثيرة. انتظر قليلًا ثم أعد المحاولة.",
   "login.network": "تعذّر الاتصال بالخادم. تحقّق من الشبكة وأعد المحاولة.",
@@ -136,20 +128,12 @@ const en: Record<TranslationKey, string> = {
   "login.signUp": "Create account",
   "login.requestSupervisor": "I want to become a supervisor (game host)",
   "login.requestSupervisorHint": "Your request goes to the administrator, who approves it and sets your role, or declines it.",
-  "login.supervisorPending":
-    "Your request to become a supervisor has reached the administrator. If the confirmation mail does not arrive, you can sign in once they approve it.",
   "login.toSignUp": "No account yet? Create one",
   "login.toSignIn": "Already have an account? Sign in",
   "login.signingIn": "Signing in…",
   "login.creating": "Creating the account…",
-  "login.resend": "Resend confirmation email",
-  "login.resending": "Sending…",
-  "login.confirmRequired":
-    "Account created. Confirm your email address from the message, then sign in.",
-  "login.resendSent":
-    "A new confirmation email was sent. Check your inbox and spam folder.",
   "login.emailNotConfirmed":
-    "Your email is not confirmed yet. Open the confirmation message and try again.",
+    "Your account is not activated yet. Ask an administrator to set a new password for you; that activates it at once.",
   "login.invalidCredentials": "The email address or password is incorrect.",
   "login.rateLimited": "Too many attempts. Wait a moment and try again.",
   "login.network": "The server could not be reached. Check your network and retry.",
