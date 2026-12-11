@@ -2084,6 +2084,13 @@ export const appRouter = router({
             status: input.ready ? "online" : "waiting",
             last_seen_at: new Date().toISOString(),
           });
+          // The live lobby must hear it too: a socket that connected while
+          // this request was in flight would otherwise keep showing "not ready".
+          await notifyRoom(ctx.env, await roomCodeForPlayer(ctx.db, player.id), {
+            type: "game:update",
+            reason: "player:ready",
+            playerId: player.id,
+          });
           return { success: true } as const;
         } catch (error) {
           return fail(error);

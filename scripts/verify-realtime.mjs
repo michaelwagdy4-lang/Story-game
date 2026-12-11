@@ -442,6 +442,30 @@ async function main() {
     check(guestReady.presence.find(entry => entry.playerId === playerB)?.ready === true, "ready state is broadcast to the other player");
     check(guestReady.presence.find(entry => entry.playerId === playerA)?.ready === false, "one player cannot ready another player");
 
+    // A player who taps "ready" before their socket is up is saved over HTTP;
+    // the live lobby must still hear it (it used to keep the old state).
+    const after = (client, mark, match) => payload => {
+      const index = client.events.indexOf(payload);
+      return (index === -1 || index >= mark) && match(payload);
+    };
+    let mark = host.events.length;
+    const httpUnready = await trpc(workerPort, "rooms.ready", { playerId: playerB, guestSession: GUEST_SESSION, ready: false });
+    check(httpUnready.ok, "rooms.ready over HTTP succeeds", httpUnready.ok ? "" : httpUnready.message);
+    const hostSeesUnready = await host.waitFor(
+      after(host, mark, payload => payload.type === "presence" && payload.presence.some(entry => entry.playerId === playerB && !entry.ready)),
+      5_000,
+      "presence after an HTTP un-ready"
+    );
+    check(Boolean(hostSeesUnready), "a ready change made over HTTP reaches the other players' live lobby");
+    mark = host.events.length;
+    await trpc(workerPort, "rooms.ready", { playerId: playerB, guestSession: GUEST_SESSION, ready: true });
+    await host.waitFor(
+      after(host, mark, payload => payload.type === "presence" && payload.presence.some(entry => entry.playerId === playerB && entry.ready)),
+      5_000,
+      "presence after an HTTP ready"
+    );
+    check(true, "readying again over HTTP is broadcast as well");
+
     // ---- Authorisation -----------------------------------------------------
     guest.send({ v: 2, type: "start" });
     const forbidden = await guest.waitFor(ofType("error"), 5_000, "non-host start error");
