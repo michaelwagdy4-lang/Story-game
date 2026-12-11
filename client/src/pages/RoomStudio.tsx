@@ -36,7 +36,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { toast } from "sonner";
-import { listSeparator, tr } from "@/lib/uiText";
+import { listSeparator, teamLabel, tr } from "@/lib/uiText";
 import { playerErrorMessage } from "@/lib/playerErrors";
 import { useLanguage } from "@/contexts/LanguageContext";
 
@@ -206,7 +206,7 @@ export default function RoomStudio() {
           kind: "start",
           notReady: result.notReady,
           players: result.players,
-          emptyTeams: result.emptyTeams.map(team => team.name),
+          emptyTeams: result.emptyTeams.map(team => teamLabel(team.name)),
         });
         return;
       }
@@ -482,7 +482,7 @@ export default function RoomStudio() {
                             background: teamColors[team.color] ?? "#d6a64a",
                           }}
                         />
-                        <strong>{team.name}</strong>
+                        <strong>{teamLabel(team.name)}</strong>
                         <small>
                           {
                             lobby.data?.players.filter(
@@ -926,7 +926,7 @@ function TeamMoveSelect({
         .filter(team => team.id !== currentTeamId)
         .map(team => (
           <option key={team.id} value={team.id}>
-            {team.name}
+            {teamLabel(team.name)}
           </option>
         ))}
     </select>

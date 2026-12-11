@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/dialog";
 import { downloadCsv, type CsvCell } from "@/lib/csv";
 import { trpc } from "@/lib/trpc";
-import { tr } from "@/lib/uiText";
+import { teamLabel, tr } from "@/lib/uiText";
 import { Download, Loader2 } from "lucide-react";
 import type { inferRouterOutputs } from "@trpc/server";
 import type { AppRouter } from "../../../../worker/router";
@@ -48,7 +48,7 @@ export function reportCsvRows(report: RoomReport): CsvCell[][] {
     [tr("الترتيب"), tr("الفريق"), tr("النقاط"), tr("المراحل المكتملة"), tr("مدة الإنجاز"), tr("اللاعبون")],
     ...report.teams.map(team => [
       team.rank,
-      team.name,
+      teamLabel(team.name),
       team.score,
       `${team.completedStages}/${team.totalStages}`,
       formatDuration(team.completionSeconds),
@@ -58,7 +58,7 @@ export function reportCsvRows(report: RoomReport): CsvCell[][] {
     [tr("اللاعب"), tr("الفريق"), tr("ترتيب الفريق"), tr("النقاط"), tr("بطاقات صحيحة"), tr("بطاقات خاطئة"), tr("الحالة")],
     ...report.players.map(player => [
       player.displayName,
-      player.teamName ?? "",
+      teamLabel(player.teamName) ?? "",
       player.teamRank ?? "",
       player.score,
       player.correctCards,
@@ -131,7 +131,7 @@ export function RoomReportDialog({
                     {data.teams.map(team => (
                       <tr key={team.id}>
                         <td>{team.rank}</td>
-                        <td>{team.name}</td>
+                        <td>{teamLabel(team.name)}</td>
                         <td>{team.score}</td>
                         <td>
                           {team.completedStages}/{team.totalStages}
@@ -163,7 +163,7 @@ export function RoomReportDialog({
                             {player.displayName}
                             {player.removed && <small> · {tr("أُخرج من الغرفة")}</small>}
                           </td>
-                          <td>{player.teamName ?? "—"}</td>
+                          <td>{teamLabel(player.teamName) ?? "—"}</td>
                           <td>{player.score}</td>
                           <td>{player.correctCards}</td>
                           <td>{player.wrongCards}</td>

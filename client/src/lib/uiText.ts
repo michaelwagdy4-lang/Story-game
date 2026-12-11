@@ -48,3 +48,28 @@ export function tr(
 export function listSeparator(): string {
   return uiLanguage() === "en" ? ", " : "، ";
 }
+
+/**
+ * The names the Worker gives new teams (worker/router.ts TEAM_NAMES). They are
+ * stored as data, so they are translated where shown; a name a host typed is
+ * shown as written.
+ */
+const DEFAULT_TEAM_NAMES = new Set([
+  "الفريق الذهبي",
+  "الفريق الفيروزي",
+  "الفريق الأزرق",
+  "الفريق المرجاني",
+  "الفريق البنفسجي",
+  "الفريق الأخضر",
+  "الفريق البرتقالي",
+  "الفريق الوردي",
+  "الفريق النيلي",
+  "الفريق الليموني",
+  "الفريق السماوي",
+  "الفريق الوردي الداكن",
+]);
+
+/** A team's name in the interface language. */
+export function teamLabel<T extends string | null | undefined>(name: T): T {
+  return (name && DEFAULT_TEAM_NAMES.has(name) ? tr(name) : name) as T;
+}

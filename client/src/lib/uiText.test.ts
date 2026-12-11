@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { listSeparator, tr, uiLanguage, setUiLanguage } from "./uiText";
+import { listSeparator, teamLabel, tr, uiLanguage, setUiLanguage } from "./uiText";
 import { UI_TEXT_EN } from "./uiTextEn";
 
 const CLIENT_ROOT = path.resolve(import.meta.dirname, "..");
@@ -109,6 +109,40 @@ describe("listSeparator", () => {
     expect(["أ", "ب"].join(listSeparator())).toBe("أ، ب");
     setUiLanguage("en");
     expect(["A", "B"].join(listSeparator())).toBe("A, B");
+    setUiLanguage(before);
+  });
+});
+
+describe("teamLabel", () => {
+  // The names the Worker gives new teams, read from its source so the two lists
+  // cannot drift apart.
+  const workerNames = [
+    ...fs
+      .readFileSync(path.resolve(CLIENT_ROOT, "../../worker/router.ts"), "utf8")
+      .split("const TEAM_NAMES = [")[1]
+      .split("];")[0]
+      .matchAll(/"([^"]+)"/g),
+  ].map(match => match[1]);
+
+  it("translates every default team name in English and keeps it in Arabic", () => {
+    const before = uiLanguage();
+    expect(workerNames).toHaveLength(12);
+    setUiLanguage("en");
+    for (const name of workerNames) {
+      expect(teamLabel(name)).not.toMatch(ARABIC);
+    }
+    expect(new Set(workerNames.map(name => teamLabel(name))).size).toBe(workerNames.length);
+    setUiLanguage("ar");
+    for (const name of workerNames) expect(teamLabel(name)).toBe(name);
+    setUiLanguage(before);
+  });
+
+  it("shows a name the host typed as written, and passes empty values through", () => {
+    const before = uiLanguage();
+    setUiLanguage("en");
+    expect(teamLabel("فريق النسور")).toBe("فريق النسور");
+    expect(teamLabel(null)).toBeNull();
+    expect(teamLabel(undefined)).toBeUndefined();
     setUiLanguage(before);
   });
 });

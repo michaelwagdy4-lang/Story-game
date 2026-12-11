@@ -1,6 +1,6 @@
 import { PlayerAvatar } from "@/components/game/PlayerAvatar";
 import { teamSwatch } from "@/lib/teamColors";
-import { tr } from "@/lib/uiText";
+import { teamLabel, tr } from "@/lib/uiText";
 import { Crown, Medal, Users } from "lucide-react";
 
 type Stage = {
@@ -83,7 +83,7 @@ export function StageWinners({ teams, players }: { teams: Team[]; players: Playe
           <span className="studio-kicker"><Crown size={14} aria-hidden="true" /> {tr("المجموعة الفائزة")}</span>
           {winningTeams.map(team => (
             <strong key={team.id} style={{ color: teamSwatch(team.color) }} data-testid="winning-team">
-              {team.name}
+              {teamLabel(team.name)}
             </strong>
           ))}
           <em>{tr("{points} نقطة", { points: topTeamScore ?? 0 })}</em>
