@@ -2349,6 +2349,16 @@ export const appRouter = router({
           if (!ACTIVATABLE_ROOM_STATUSES.has(room.status)) {
             throw new TRPCError({ code: "BAD_REQUEST", message: `ROOM_NOT_STARTABLE: A ${room.status} room cannot be started` });
           }
+          // With realtime, rooms.start always moves the room to 'countdown'
+          // and the room object puts it back to 'lobby' if the countdown is
+          // cancelled (a player left). The host page's own timer must not
+          // start the game over that cancellation.
+          if (ctx.env?.ROOM_COORDINATOR && room.status !== "countdown") {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "COUNTDOWN_CANCELLED: The countdown was cancelled; start the room again",
+            });
+          }
           // The SQL function checks the room's host; a super admin starts any
           // room (authorised above), so it acts for the host.
           await rpc(ctx.db, "sq_activate_room", {
