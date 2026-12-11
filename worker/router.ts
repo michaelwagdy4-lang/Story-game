@@ -212,15 +212,23 @@ const t = initTRPC.context<Context>().create({
       error.cause instanceof ZodError
         ? [...new Set(error.cause.issues.map(issue => issue.path.map(String).join(".")).filter(Boolean))]
         : undefined;
+    // Never send the server's stack trace (file paths, line numbers) to a
+    // client, and keep an unexpected failure's text (which can carry database
+    // detail) in the server log only: fail() logs it before it gets here.
+    const { stack: _stack, ...data } = shape.data;
+    const internal = data.code === "INTERNAL_SERVER_ERROR";
     return {
       ...shape,
+      message: internal ? "Internal server error" : shape.message,
       data: {
-        ...shape.data,
+        ...data,
         appCode: invalidFields ? "INVALID_INPUT" : appCodeOf(error),
         ...(invalidFields ? { invalidFields } : {}),
       },
     };
   },
+  // Workers have no NODE_ENV, so tRPC would otherwise treat production as dev.
+  isDev: false,
 });
 
 /** The machine code of an error: the SQL RPC code, or a `CODE:` message prefix. */
