@@ -43,3 +43,8 @@ export function tr(
   }
   return text;
 }
+
+/** The separator between names in a list, in the interface language. */
+export function listSeparator(): string {
+  return uiLanguage() === "en" ? ", " : "، ";
+}

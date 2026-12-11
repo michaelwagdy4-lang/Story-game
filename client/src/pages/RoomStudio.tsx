@@ -36,7 +36,7 @@ import {
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { toast } from "sonner";
-import { tr } from "@/lib/uiText";
+import { listSeparator, tr } from "@/lib/uiText";
 import { playerErrorMessage } from "@/lib/playerErrors";
 import { useLanguage } from "@/contexts/LanguageContext";
 
@@ -692,7 +692,7 @@ export default function RoomStudio() {
                   <li>{tr("{count} من {total} لاعبين لم يضغطوا «جاهز» بعد.", { count: confirm.notReady, total: confirm.players })}</li>
                 )}
                 {confirm.emptyTeams.length > 0 && (
-                  <li>{tr("فرق بلا لاعبين ولن تشارك: {names}", { names: confirm.emptyTeams.join("، ") })}</li>
+                  <li>{tr("فرق بلا لاعبين ولن تشارك: {names}", { names: confirm.emptyTeams.join(listSeparator()) })}</li>
                 )}
                 <li>{tr("يمكنك الانتظار، أو البدء الآن باللاعبين الموجودين.")}</li>
               </ul>
