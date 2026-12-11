@@ -90,6 +90,7 @@ const BY_CODE: Record<string, string | ((ctx: ErrorContext) => string)> = {
   AVATAR_UNKNOWN: "هذه الشخصية غير متاحة.",
   JOIN_RETRY: "تغيّرت بيانات الغرفة، حاول الانضمام مرة أخرى.",
   COUNTDOWN_FAILED: "تعذّر بدء العد التنازلي. حاول مرة أخرى.",
+  COUNTDOWN_CANCELLED: "أُلغي العد التنازلي لأن لاعبًا خرج. ابدأ الغرفة من جديد.",
   UNAUTHORIZED: "سجّل الدخول أولًا.",
   FORBIDDEN: "ليست لديك صلاحية لهذا الإجراء.",
   LAST_SUPER_ADMIN: "يجب أن يبقى مشرف عام واحد على الأقل.",

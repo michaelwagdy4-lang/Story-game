@@ -1849,6 +1849,31 @@ describe("starting a room (rooms.activate)", () => {
     expect(fake.tables.audit_events?.at(-1)).toMatchObject({ actor_id: ADMIN, action: "room.activated" });
   });
 
+  describe("with realtime (the room object owns the countdown)", () => {
+    function withRealtime(fake: FakeSupabase) {
+      return appRouter.createCaller({
+        db: fake as never,
+        env: { ROOM_COORDINATOR: {} } as never,
+        user: { id: HOST_ID, name: "host", email: "host@example.test", role: "game_host", lastSignedIn: null },
+      });
+    }
+
+    it.each(["lobby", "open"])("does not start a room whose countdown was cancelled (back to %s)", async status => {
+      const { fake, calls } = withRoomStatus(status);
+      await expect(withRealtime(fake).rooms.activate({ roomId: 9 })).rejects.toMatchObject({
+        code: "CONFLICT",
+        message: expect.stringMatching(/^COUNTDOWN_CANCELLED:/),
+      });
+      expect(calls).toEqual([]);
+    });
+
+    it("starts a room still counting down", async () => {
+      const { fake, calls } = withRoomStatus("countdown");
+      await expect(withRealtime(fake).rooms.activate({ roomId: 9 })).resolves.toEqual({ success: true });
+      expect(calls).toEqual([{ p_room_id: 9, p_actor: HOST_ID }]);
+    });
+  });
+
   it("treats starting an already running room as done", async () => {
     const { fake, calls } = withRoomStatus("active");
     await expect(as(fake, HOST_ID, "game_host").rooms.activate({ roomId: 9 })).resolves.toEqual({ success: true });

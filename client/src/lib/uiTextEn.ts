@@ -953,6 +953,7 @@ export const UI_TEXT_EN: Record<string, string> = {
   "هذه الشخصية غير متاحة.": "This avatar isn't available.",
   "تغيّرت بيانات الغرفة، حاول الانضمام مرة أخرى.": "The room's details changed; try joining again.",
   "تعذّر بدء العد التنازلي. حاول مرة أخرى.": "Couldn't start the countdown. Try again.",
+  "أُلغي العد التنازلي لأن لاعبًا خرج. ابدأ الغرفة من جديد.": "The countdown was cancelled because a player left. Start the room again.",
   "سجّل الدخول أولًا.": "Please sign in first.",
   "ليست لديك صلاحية لهذا الإجراء.": "You don't have permission for this action.",
   "أضف عددًا مطلوبًا أكبر من صفر لفئة واحدة على الأقل.": "Set a required count above zero for at least one category.",

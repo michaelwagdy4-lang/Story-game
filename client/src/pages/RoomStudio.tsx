@@ -228,7 +228,11 @@ export default function RoomStudio() {
   const activateRoom = trpc.rooms.activate.useMutation({
     onSuccess: () =>
       void Promise.all([utils.rooms.list.invalidate(), lobby.refetch()]),
-    onError: error => toast.error(playerErrorMessage(error)),
+    onError: error => {
+      toast.error(playerErrorMessage(error));
+      // e.g. the countdown was cancelled: show the room as it really is.
+      void Promise.all([utils.rooms.list.invalidate(), lobby.refetch()]);
+    },
   });
   const selectedRoom = rooms.data?.find(room => room.code === selectedCode);
   const teamsEditable = lobby.data ? ["open", "lobby"].includes(lobby.data.room.status) : false;
