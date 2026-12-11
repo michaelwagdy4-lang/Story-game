@@ -51,13 +51,17 @@ jobs:
         run: pnpm db:verify
 
       # The SQL gameplay tests (scripts/sql-*.test.ts) run the real game
-      # functions on a throwaway PostgreSQL 16; STORYQUEST_REQUIRE_PG makes them
-      # fail instead of skipping if the server binaries are missing.
-      - name: Install PostgreSQL 16 server binaries
+      # functions on a throwaway local PostgreSQL server (the distribution's
+      # version; PG_BIN points the harness at it). STORYQUEST_REQUIRE_PG makes
+      # them fail instead of skipping if the server binaries are missing.
+      - name: Install PostgreSQL server binaries
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends postgresql-16
-          test -x /usr/lib/postgresql/16/bin/initdb
+          sudo apt-get install -y -qq --no-install-recommends postgresql
+          bin=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
+          test -x "$bin/initdb"
+          "$bin/postgres" --version
+          echo "PG_BIN=$bin" >> "$GITHUB_ENV"
 
       - name: Unit tests
         run: pnpm test
