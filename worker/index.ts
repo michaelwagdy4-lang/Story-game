@@ -170,7 +170,9 @@ export default {
         assertConfigured(env);
         return json(publicConfig(env));
       } catch (error) {
-        return json({ error: (error as Error).message }, 503);
+        // The message names the missing bindings: log it, don't publish it.
+        console.error("[config]", (error as Error).message);
+        return json({ error: "Service not configured" }, 503);
       }
     }
 
@@ -189,7 +191,9 @@ export default {
           }
         );
       } catch (error) {
-        return json({ error: (error as Error).message }, 503);
+        // The message names the missing bindings: log it, don't publish it.
+        console.error("[config]", (error as Error).message);
+        return json({ error: "Service not configured" }, 503);
       }
     }
 

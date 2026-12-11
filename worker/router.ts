@@ -222,7 +222,8 @@ const t = initTRPC.context<Context>().create({
       message: internal ? "Internal server error" : shape.message,
       data: {
         ...data,
-        appCode: invalidFields ? "INVALID_INPUT" : appCodeOf(error),
+        // An internal failure's code is a database detail (PGRST202, 42501, ...).
+        appCode: invalidFields ? "INVALID_INPUT" : internal ? null : appCodeOf(error),
         ...(invalidFields ? { invalidFields } : {}),
       },
     };
