@@ -71,7 +71,9 @@ select profile.id, 'game_host'
   join auth.users account on account.id = profile.id
  where profile.role = 'player'
    and account.email_confirmed_at is null
+   -- Any earlier request, decided or not: running this again never brings
+   -- back a request an admin already rejected.
    and not exists (
      select 1 from public.role_requests request
-      where request.user_id = profile.id and request.status = 'pending'
+      where request.user_id = profile.id
    );
