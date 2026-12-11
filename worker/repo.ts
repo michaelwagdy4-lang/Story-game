@@ -581,6 +581,29 @@ export async function listStories(db: Db) {
   return withCounts;
 }
 
+/**
+ * Published stories a host can start a room with: id, title and stage count.
+ * Two round trips whatever the number of stories (the admin list costs two
+ * per story), and nothing a host does not need.
+ */
+export async function listRoomStories(db: Db) {
+  const stories = await unwrap<{ id: number; title: string; updated_at: string }[]>(
+    db.from("stories").select("id, title, updated_at").eq("status", "published").order("updated_at", { ascending: false })
+  );
+  if (!stories.length) return [];
+  const stages = await unwrap<{ story_id: number }[]>(
+    db.from("story_stages").select("story_id").in("story_id", stories.map(story => story.id))
+  );
+  const counts = new Map<number, number>();
+  for (const stage of stages) counts.set(Number(stage.story_id), (counts.get(Number(stage.story_id)) ?? 0) + 1);
+  return stories.map(story => ({
+    id: Number(story.id),
+    title: story.title,
+    status: "published" as const,
+    stageCount: counts.get(Number(story.id)) ?? 0,
+  }));
+}
+
 export async function getStoryWorkspace(db: Db, storyId: number) {
   const story = await unwrap<StoryRow | null>(
     db.from("stories").select("*").eq("id", storyId).maybeSingle()
@@ -1801,4 +1824,104 @@ export async function setTeamLocked(db: Db, teamId: number, locked: boolean) {
 /** Seats every player still without a team; returns how many were seated. */
 export async function autoAssignPlayers(db: Db, roomId: number) {
   return Number(await unwrap<number>(db.rpc("sq_auto_assign_players", { p_room_id: roomId })));
+}
+
+// ---------------------------------------------------------------------------
+// Story duplication
+// ---------------------------------------------------------------------------
+
+type CopyRow = Record<string, unknown>;
+
+/** A row ready to insert again: no identity, no timestamps, the rest as is. */
+function copyColumns(row: CopyRow, overrides: CopyRow): CopyRow {
+  const { id: _id, created_at: _created, updated_at: _updated, ...rest } = row;
+  return { ...rest, ...overrides };
+}
+
+/**
+ * Copies a story with its stages, cards, puzzle settings, puzzle pieces and
+ * per-stage category limits into a new draft owned by `userId`. Every column
+ * is copied as stored (so columns added by later migrations come along), and
+ * images are shared by path: storage objects are never deleted.
+ *
+ * PostgREST has no multi-statement transaction, so a failure part way removes
+ * the new story again; the foreign keys cascade to everything copied under it.
+ * The original story is only read. Returns the new story id.
+ */
+export async function duplicateStory(db: Db, storyId: number, userId: string, title?: string): Promise<number> {
+  const source = await unwrap<CopyRow | null>(db.from("stories").select("*").eq("id", storyId).maybeSingle());
+  if (!source) throw new DbError("STORY_NOT_FOUND", "Story not found");
+  const suffix = source.story_language === "en" ? " (copy)" : " (نسخة)";
+  const copyTitle = title ?? `${String(source.title).slice(0, 220 - suffix.length)}${suffix}`;
+  const stages = await unwrap<CopyRow[]>(db.from("story_stages").select("*").eq("story_id", storyId).order("stage_number"));
+  const stageIds = stages.map(stage => Number(stage.id));
+  const [cards, configs, pieces, limits] = await Promise.all([
+    unwrap<CopyRow[]>(db.from("cards").select("*").eq("story_id", storyId).order("id")),
+    stageIds.length
+      ? unwrap<CopyRow[]>(db.from("stage_puzzle_configs").select("*").in("stage_id", stageIds))
+      : Promise.resolve([]),
+    // Retired pieces belong to an older layout; the copy starts from the current one.
+    stageIds.length
+      ? unwrap<CopyRow[]>(db.from("puzzle_pieces").select("*").in("stage_id", stageIds).is("retired_at", null).order("piece_index"))
+      : Promise.resolve([]),
+    stageIds.length
+      ? unwrap<CopyRow[]>(db.from("stage_category_limits").select("*").in("stage_id", stageIds))
+      : Promise.resolve([]),
+  ]);
+
+  const created = await unwrap<{ id: number }>(
+    db
+      .from("stories")
+      .insert(
+        copyColumns(source, {
+          title: copyTitle,
+          slug: `${String(source.slug ?? "story").slice(0, 100)}-copy-${Date.now().toString(36)}`,
+          status: "draft",
+          version: 1,
+          created_by: userId,
+        })
+      )
+      .select("id")
+      .single()
+  );
+  const newStoryId = Number(created.id);
+  try {
+    const stageMap = new Map<number, number>();
+    if (stages.length) {
+      const inserted = await unwrap<{ id: number; stage_number: number }[]>(
+        db
+          .from("story_stages")
+          .insert(stages.map(stage => copyColumns(stage, { story_id: newStoryId })))
+          .select("id, stage_number")
+      );
+      const byNumber = new Map(inserted.map(row => [Number(row.stage_number), Number(row.id)]));
+      for (const stage of stages) {
+        const copy = byNumber.get(Number(stage.stage_number));
+        if (copy === undefined) throw new DbError("DUPLICATE_FAILED", "A stage was not copied");
+        stageMap.set(Number(stage.id), copy);
+      }
+    }
+    const mapStage = (value: unknown) => (value === null || value === undefined ? null : (stageMap.get(Number(value)) ?? null));
+    const perStage = (rows: CopyRow[]) =>
+      rows.filter(row => stageMap.has(Number(row.stage_id))).map(row => copyColumns(row, { stage_id: mapStage(row.stage_id) }));
+
+    if (cards.length) {
+      await unwrap(
+        db
+          .from("cards")
+          .insert(cards.map(card => copyColumns(card, { story_id: newStoryId, stage_id: mapStage(card.stage_id) })))
+          .select("id")
+      );
+    }
+    const configRows = perStage(configs);
+    if (configRows.length) await unwrap(db.from("stage_puzzle_configs").insert(configRows).select("id"));
+    const pieceRows = perStage(pieces);
+    if (pieceRows.length) await unwrap(db.from("puzzle_pieces").insert(pieceRows).select("id"));
+    const limitRows = perStage(limits);
+    if (limitRows.length) await unwrap(db.from("stage_category_limits").insert(limitRows).select("id"));
+    return newStoryId;
+  } catch (error) {
+    await db.from("stories").delete().eq("id", newStoryId);
+    throw error;
+  }
 }

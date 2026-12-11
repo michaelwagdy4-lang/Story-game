@@ -718,6 +718,18 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
     (await sql("select role from public.profiles where id = $1", [guestProfile.id]))[0]?.role === "game_host",
     "the refused self-promotion left the role unchanged"
   );
+  // A game host creates rooms, so it must see the published stories even
+  // though the content studio's list is for content admins only.
+  const hostStories = await guestStaff.request
+    .get(url("/api/trpc/rooms.stories"), { headers: authorized })
+    .then(async response => ({ status: response.status(), body: await response.json().catch(() => null) }));
+  const publishedIds = (await sql("select id from public.stories where status = 'published' order by id")).map(row => Number(row.id));
+  const listedIds = (hostStories.body?.result?.data?.json ?? []).map(story => Number(story.id)).sort((a, b) => a - b);
+  check(
+    hostStories.status === 200 && JSON.stringify(listedIds) === JSON.stringify(publishedIds) && publishedIds.length > 0,
+    "a game host sees every published story for the room form",
+    JSON.stringify({ status: hostStories.status, listedIds, publishedIds })
+  );
   await guestStaff.close();
 
   // ---- Content: a real stage image through the stage editor ---------------
@@ -895,6 +907,42 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   );
   await shot(host, "18-card-player-preview.png");
   await host.getByRole("button", { name: "إلغاء", exact: true }).click();
+
+  // ---- Admin Studio: duplicate a whole story as a new draft -------------
+  log("content: duplicating the story");
+  const counts = async storyId =>
+    (
+      await sql(
+        `select (select count(*)::int from public.story_stages where story_id = $1) as stages,
+                (select count(*)::int from public.cards where story_id = $1) as cards,
+                (select count(*)::int from public.stage_puzzle_configs c join public.story_stages s on s.id = c.stage_id where s.story_id = $1) as configs,
+                (select count(*)::int from public.puzzle_pieces p join public.story_stages s on s.id = p.stage_id where s.story_id = $1 and p.retired_at is null) as pieces,
+                (select count(*)::int from public.stage_category_limits l join public.story_stages s on s.id = l.stage_id where s.story_id = $1) as limits`,
+        [storyId]
+      )
+    )[0];
+  const [originalStory] = await sql("select id, status, version from public.stories where title = $1", ["رحلة النور"]);
+  const originalCounts = await counts(originalStory.id);
+  host.once("dialog", dialog => dialog.accept());
+  await host.locator('[data-testid="duplicate-story"]').click();
+  const [storyCopy] = await waitFor(
+    async () => {
+      const rows = await sql("select id, status, version, cover_image_path from public.stories where title = $1", ["رحلة النور (نسخة)"]);
+      return rows.length ? rows : null;
+    },
+    { label: "the story copy to reach the database" }
+  );
+  const copyCounts = await counts(storyCopy.id);
+  check(
+    storyCopy.status === "draft" && storyCopy.version === 1 && JSON.stringify(copyCounts) === JSON.stringify(originalCounts) && originalCounts.stages > 0 && originalCounts.cards > 0,
+    "duplicating a story copies its stages, cards, puzzle and limits into a new draft",
+    `${JSON.stringify(originalCounts)} → ${JSON.stringify(copyCounts)}`
+  );
+  const [originalAfter] = await sql("select status, version from public.stories where id = $1", [originalStory.id]);
+  check(
+    originalAfter.status === originalStory.status && originalAfter.version === originalStory.version && JSON.stringify(await counts(originalStory.id)) === JSON.stringify(originalCounts),
+    "the original story is untouched by the copy"
+  );
 
   log("host: creating a two-team room");
   await host.goto(url("/workspace/rooms"), { waitUntil: "domcontentloaded" });

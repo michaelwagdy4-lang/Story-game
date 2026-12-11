@@ -23,6 +23,8 @@ import {
   createRoom,
   createStageRow,
   createStoryRow,
+  duplicateStory,
+  listRoomStories,
   deleteCardRow,
   deleteStageRow,
   foundationStats,
@@ -1344,6 +1346,29 @@ export const appRouter = router({
         }
       }),
 
+    /**
+     * Copies a story (stages, cards, puzzle settings and pieces, category
+     * limits) into a new draft, e.g. to adapt a published story without
+     * touching the one rooms are playing. The original is only read.
+     */
+    duplicateStory: adminProcedure
+      .input(z.object({ id: z.number().int().positive(), title: z.string().trim().min(1).max(220).optional() }))
+      .mutation(async ({ ctx, input }) => {
+        try {
+          const id = await duplicateStory(ctx.db, input.id, ctx.user.id, input.title);
+          await recordAuditEvent(ctx.db, {
+            actorId: ctx.user.id,
+            action: "story.duplicated",
+            entityType: "story",
+            entityId: String(id),
+            metadata: { from: input.id },
+          });
+          return { id };
+        } catch (error) {
+          return fail(error);
+        }
+      }),
+
     archiveStory: roleProcedure(...ROLE_CAPABILITIES.publishContent)
       .input(z.object({ id: z.number().int().positive() }))
       .mutation(async ({ ctx, input }) => {
@@ -1678,6 +1703,18 @@ export const appRouter = router({
   }),
 
   rooms: router({
+    /**
+     * Published stories for the room form. A game host cannot read the
+     * content studio's list (content.listStories needs manageContent), so
+     * this is the host's own, read-only view of what can be played.
+     */
+    stories: hostProcedure.query(async ({ ctx }) => {
+      try {
+        return await listRoomStories(ctx.db);
+      } catch (error) {
+        return fail(error);
+      }
+    }),
     list: hostProcedure.query(async ({ ctx }) => {
       try {
         return await listRooms(ctx.db, can(ctx.user, "manageAllRooms") ? undefined : ctx.user.id);

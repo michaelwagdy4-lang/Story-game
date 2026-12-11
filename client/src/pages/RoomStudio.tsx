@@ -123,7 +123,9 @@ export default function RoomStudio() {
     enabled: auth.isAuthenticated,
     refetchInterval: 5000,
   });
-  const stories = trpc.content.listStories.useQuery(undefined, {
+  // The host's own list of published stories: content.listStories is for
+  // content admins only, so a game host saw an empty story picker.
+  const stories = trpc.rooms.stories.useQuery(undefined, {
     enabled: auth.isAuthenticated,
   });
   const [form, setForm] = useState(initialForm);
