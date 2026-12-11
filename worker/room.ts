@@ -32,7 +32,7 @@ import {
   type CloseReason,
   type LifecycleState,
 } from "./roomLifecycle";
-import { adminClient } from "./supabase";
+import { adminClient, appErrorOf } from "./supabase";
 import type { Env } from "./env";
 import {
   PROTOCOL_VERSION,
@@ -396,10 +396,14 @@ export class RoomCoordinator {
 
     if (error) {
       await this.db.from("game_rooms").update({ status: "lobby" }).eq("id", pending.roomId);
+      // Every player gets this frame: pass on the game's own reason (e.g. no
+      // players yet), never the database's text, which stays in the log.
+      const appError = appErrorOf(error);
+      if (!appError) console.error("[room] activation failed", { room: pending.roomCode, code: error.code ?? null });
       await this.emit({
         type: "error",
-        code: error.code ?? "ACTIVATION_FAILED",
-        message: error.message ?? "Could not start the game",
+        code: appError?.code ?? "ACTIVATION_FAILED",
+        message: appError?.message ?? "Could not start the game",
       });
       await this.emit({
         type: "presence",

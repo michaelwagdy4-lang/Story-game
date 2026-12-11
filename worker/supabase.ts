@@ -53,6 +53,18 @@ export function toDbError(error: unknown, fallbackCode = "DB_ERROR"): DbError {
   return new DbError(candidate?.code ?? fallbackCode, message);
 }
 
+/**
+ * The code and text of an error the game itself raised (`CODE: message`, from
+ * sq_raise), which are safe to show a player. Anything else (a missing
+ * function, a permission or constraint error) is internal and returns null.
+ */
+export function appErrorOf(error: unknown): { code: string; message: string } | null {
+  const message = (error as { message?: unknown } | null)?.message;
+  if (typeof message !== "string") return null;
+  const match = /^([A-Z][A-Z0-9_]{2,40}):\s*(.*)$/.exec(message);
+  return match ? { code: match[1], message: match[2] } : null;
+}
+
 /** Unwraps `{ data, error }`, turning an error into a throwable DbError. */
 export async function unwrap<T>(promise: PromiseLike<{ data: T | null; error: unknown }>): Promise<T> {
   const { data, error } = await promise;
