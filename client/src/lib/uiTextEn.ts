@@ -1080,4 +1080,5 @@ export const UI_TEXT_EN: Record<string, string> = {
   "موافقة": "Approve",
   "يمكنك إرسال طلب جديد بعد 24 ساعة من الرفض.": "You can send a new request 24 hours after a decline.",
   "قائد اللعبة (مشرف غرف)": "Game host (runs rooms)",
+  "الدور الذي يُمنح لـ {name}": "Role to grant {name}",
 };
