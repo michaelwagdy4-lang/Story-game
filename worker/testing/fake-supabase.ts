@@ -32,7 +32,7 @@ class Builder {
   private rowLimit: number | null = null;
   private rowOffset = 0;
   private ltFilters: { column: string; value: unknown }[] = [];
-  private orIlike: { column: string; term: string }[] | null = null;
+  private orIlike: { column: string; term: string; exact: boolean }[] | null = null;
   private countMode: { head: boolean } | null = null;
   private deleteMode = false;
   private updatePatch: Row | null = null;
@@ -58,12 +58,14 @@ class Builder {
     return this;
   }
 
-  /** Supports the `col.ilike.*term*,col2.ilike.*term*` shape only. */
+  /** Supports `col.ilike.*term*` and `col.eq.value` alternatives only. */
   or(expression: string) {
     this.orIlike = expression.split(",").map(part => {
+      const equal = /^(\w+)\.eq\.(.*)$/.exec(part);
+      if (equal) return { column: equal[1], term: equal[2], exact: true };
       const match = /^(\w+)\.ilike\.\*(.*)\*$/.exec(part);
       if (!match) throw new Error(`fake-supabase: unsupported or() filter ${part}`);
-      return { column: match[1], term: match[2].toLowerCase() };
+      return { column: match[1], term: match[2].toLowerCase(), exact: false };
     });
     return this;
   }
@@ -193,8 +195,10 @@ class Builder {
         ) &&
         this.ltFilters.every(filter => (row[filter.column] as never) < (filter.value as never)) &&
         (!this.orIlike ||
-          this.orIlike.some(({ column, term }) =>
-            String(row[column] ?? "").toLowerCase().includes(term)
+          this.orIlike.some(({ column, term, exact }) =>
+            exact
+              ? String(row[column] ?? "") === term
+              : String(row[column] ?? "").toLowerCase().includes(term)
           ))
     );
   }

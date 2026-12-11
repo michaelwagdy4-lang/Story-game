@@ -1054,7 +1054,28 @@ export function totalsFromLedger(
  * the function's migration is applied, the ledger is read (its scoring
  * columns only) and added up here.
  */
+/**
+ * Until sq_session_score_totals is installed, every call would first fail the
+ * RPC and then read the ledger. Remember the miss for a minute per isolate so
+ * the fallback costs one read, and the function is picked up soon after the
+ * migration runs.
+ */
+const TOTALS_RETRY_MS = 60_000;
+let totalsMissingUntil = 0;
+
+export function resetScoreTotalsProbe() {
+  totalsMissingUntil = 0;
+}
+
+async function ledgerTotals(db: Db, sessionId: number) {
+  const rows = await unwrap<Pick<LedgerRow, "player_id" | "team_id" | "stage_id" | "event_type" | "points_delta">[]>(
+    db.from("score_ledger").select("player_id, team_id, stage_id, event_type, points_delta").eq("session_id", sessionId)
+  );
+  return totalsFromLedger(rows);
+}
+
 export async function listScoreTotals(db: Db, sessionId: number): Promise<ScoreTotal[]> {
+  if (Date.now() < totalsMissingUntil) return ledgerTotals(db, sessionId);
   const { data, error } = await db.rpc("sq_session_score_totals", { p_session_id: sessionId });
   if (!error) {
     const rows = (Array.isArray(data) ? data : []) as Record<string, unknown>[];
@@ -1068,10 +1089,8 @@ export async function listScoreTotals(db: Db, sessionId: number): Promise<ScoreT
     }));
   }
   if (!isMissingFunction(error)) throw toDbError(error);
-  const rows = await unwrap<Pick<LedgerRow, "player_id" | "team_id" | "stage_id" | "event_type" | "points_delta">[]>(
-    db.from("score_ledger").select("player_id, team_id, stage_id, event_type, points_delta").eq("session_id", sessionId)
-  );
-  return totalsFromLedger(rows);
+  totalsMissingUntil = Date.now() + TOTALS_RETRY_MS;
+  return ledgerTotals(db, sessionId);
 }
 
 /**
@@ -1083,14 +1102,15 @@ export type TeamLedgerRow = Omit<LedgerRow, "session_id" | "room_id">;
 
 export async function listTeamLedger(db: Db, sessionId: number, teamId: number): Promise<TeamLedgerRow[]> {
   const columns = "id, player_id, team_id, stage_id, event_type, points_delta, idempotency_key, created_at";
-  const [own, completions] = await Promise.all([
-    unwrap<TeamLedgerRow[]>(db.from("score_ledger").select(columns).eq("session_id", sessionId).eq("team_id", teamId)),
-    unwrap<TeamLedgerRow[]>(
-      db.from("score_ledger").select(columns).eq("session_id", sessionId).eq("event_type", "stage_completion")
-    ),
-  ]);
-  const seen = new Set(own.map(row => row.id));
-  return [...own, ...completions.filter(row => !seen.has(row.id))].sort((a, b) => Number(a.id) - Number(b.id));
+  // One read: the team's rows, or anyone's chapter completion.
+  const rows = await unwrap<TeamLedgerRow[]>(
+    db
+      .from("score_ledger")
+      .select(columns)
+      .eq("session_id", sessionId)
+      .or(`team_id.eq.${Number(teamId)},event_type.eq.stage_completion`)
+  );
+  return rows.sort((a, b) => Number(a.id) - Number(b.id));
 }
 
 /**

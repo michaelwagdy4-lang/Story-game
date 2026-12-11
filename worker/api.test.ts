@@ -4,11 +4,11 @@
 // the router or a repo join fails the test even if the DTOs are correct.
 
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { TRPCError } from "@trpc/server";
 import { appCodeOf, appRouter, parseKnownPieces } from "./router";
 import { verifyRoomPassword } from "./roomSecurity";
-import { closeRoomRecorded, listScoreTotals, savePuzzleConfig, totalsFromLedger } from "./repo";
+import { closeRoomRecorded, listScoreTotals, resetScoreTotalsProbe, savePuzzleConfig, totalsFromLedger } from "./repo";
 import { FakeSupabase, type Tables } from "./testing/fake-supabase";
 
 const GUEST_TOKEN = "guest-session-token-1234567890";
@@ -1933,6 +1933,8 @@ describe("creating a room: clear errors, no half-made rooms", () => {
 });
 
 describe("score totals: the database sums the ledger, game.state reads only what it needs", () => {
+  beforeEach(() => resetScoreTotalsProbe());
+
   function scoredFixtures(): Tables {
     const tables = fixtures();
     tables.room_teams.push({ ...tables.room_teams[0], id: 2, name: "Teal", color: "teal" });
@@ -1990,6 +1992,7 @@ describe("score totals: the database sums the ledger, game.state reads only what
   it("gives the same game.state whether the totals come from the database or the ledger", async () => {
     const input = { code: "ABC123", playerId: 5, guestSession: GUEST_TOKEN };
     const fromLedger = await callerFor(new FakeSupabase(scoredFixtures())).game.state(input);
+    resetScoreTotalsProbe();
     const database = withDatabaseTotals(new FakeSupabase(scoredFixtures()));
     const fromDatabase = await callerFor(database).game.state(input);
 
@@ -2014,6 +2017,7 @@ describe("score totals: the database sums the ledger, game.state reads only what
         user: { id: HOST_ID, name: "host", email: "host@example.test", role: "game_host", lastSignedIn: null },
       });
     const fromLedger = await host(new FakeSupabase(scoredFixtures())).rooms.report({ roomId: 9 });
+    resetScoreTotalsProbe();
     const fromDatabase = await host(withDatabaseTotals(new FakeSupabase(scoredFixtures()))).rooms.report({ roomId: 9 });
     // Everything but the moment each report was generated.
     expect({ ...fromDatabase, generatedAt: null }).toEqual({ ...fromLedger, generatedAt: null });
@@ -2024,11 +2028,35 @@ describe("score totals: the database sums the ledger, game.state reads only what
       { code: "PGRST202", message: "Could not find the function public.sq_session_score_totals(p_session_id)" },
       { code: "42883", message: "function public.sq_session_score_totals(p_session_id => unknown) does not exist" },
     ]) {
+      resetScoreTotalsProbe();
       const fake = new FakeSupabase(scoredFixtures());
       Object.assign(fake, { rpc: () => Promise.resolve({ data: null, error }) });
       const totals = await listScoreTotals(fake as never, 2);
       expect(totals.reduce((sum, total) => sum + total.events, 0)).toBe(6);
     }
+  });
+
+  it("stops asking for a missing function for a minute, then asks again", async () => {
+    const fake = new FakeSupabase(scoredFixtures());
+    let calls = 0;
+    Object.assign(fake, {
+      rpc: () => {
+        calls += 1;
+        return Promise.resolve({ data: null, error: { code: "PGRST202", message: "Could not find the function" } });
+      },
+    });
+    const first = await listScoreTotals(fake as never, 2);
+    const second = await listScoreTotals(fake as never, 2);
+    expect(calls).toBe(1);
+    expect(second).toEqual(first);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 61_000;
+    try {
+      await listScoreTotals(fake as never, 2);
+    } finally {
+      Date.now = realNow;
+    }
+    expect(calls).toBe(2);
   });
 
   it("surfaces a real database error instead of quietly reading the ledger", async () => {
