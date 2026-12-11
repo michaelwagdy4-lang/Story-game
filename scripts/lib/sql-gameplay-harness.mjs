@@ -14,6 +14,18 @@ import { SUPABASE_STUBS } from "./local-supabase.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const MIGRATIONS = path.join(ROOT, "supabase", "migrations");
 
+/**
+ * True when the SQL gameplay tests can run. Where STORYQUEST_REQUIRE_PG=1
+ * (CI), missing PostgreSQL 16 binaries are an error instead of a skip.
+ */
+export function gameplayDbAvailable() {
+  const available = postgresAvailable();
+  if (!available && process.env.STORYQUEST_REQUIRE_PG === "1") {
+    throw new Error("STORYQUEST_REQUIRE_PG=1 but the PostgreSQL 16 server binaries are not installed");
+  }
+  return available;
+}
+
 export { postgresAvailable };
 
 /** Starts PostgreSQL 16 and applies the Supabase stubs and every migration. */
