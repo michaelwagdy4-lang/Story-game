@@ -55,6 +55,10 @@ grant all on storage.objects, storage.buckets to anon, authenticated;
 
 grant usage on schema public to anon, authenticated;
 alter default privileges in schema public grant all on tables to anon, authenticated;
+-- A Supabase project also grants EXECUTE on every new function in public to
+-- the browser roles EXPLICITLY, so "revoke ... from public" alone leaves them
+-- callable through /rest/v1/rpc. Mirror that, or the check below proves nothing.
+alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
 `;
 
 const failures = [];
@@ -1981,6 +1985,37 @@ try {
     "service_role decides a request",
     (await count(db, `select count(*) from public.role_requests where user_id = '${wantsHost}' and status = 'approved'`)) === 1
   );
+
+  // ---- No game function is callable from the browser (20261214120000) ----
+  await resetRole(db);
+  const fnAcl = (
+    await db.query(
+      `select p.oid::regprocedure::text as fn,
+              has_function_privilege('anon', p.oid, 'execute') as anon,
+              has_function_privilege('authenticated', p.oid, 'execute') as authed,
+              has_function_privilege('service_role', p.oid, 'execute') as service
+         from pg_proc p
+        where p.pronamespace = 'public'::regnamespace and p.proname like 'sq\\_%'
+        order by 1`
+    )
+  ).rows;
+  check("the game functions exist to check", fnAcl.length >= 15, String(fnAcl.length));
+  const exposed = fnAcl.filter(row => row.anon || row.authed).map(row => row.fn);
+  check("no sq_* function is executable by anon or authenticated (no direct /rest/v1/rpc)", exposed.length === 0, exposed.join(", "));
+  const unreachable = fnAcl.filter(row => !row.service).map(row => row.fn);
+  check("the Worker's service_role can still execute every sq_* function", unreachable.length === 0, unreachable.join(", "));
+  await expectRejected(db, "the anon key cannot lock a team directly", "set role anon; select public.sq_set_team_locked(1, true)", "permission denied");
+  await resetRole(db);
+  // Row-level security helpers must stay callable, or signed-in reads break.
+  const helpers = (
+    await db.query(
+      `select bool_and(has_function_privilege('authenticated', p.oid, 'execute')) as ok
+         from pg_proc p
+        where p.pronamespace = 'public'::regnamespace
+          and p.proname in ('is_content_admin', 'is_super_admin', 'can_read_room')`
+    )
+  ).rows[0].ok;
+  check("the RLS helper functions stay executable by signed-in users", helpers === true);
 
   await resetRole(db);
 } finally {
