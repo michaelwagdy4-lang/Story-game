@@ -3,9 +3,9 @@
 // where the PostgreSQL 16 binaries are not installed.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs helper without type declarations
-import { postgresAvailable, startGameplayDb } from "./lib/sql-gameplay-harness.mjs";
+import { gameplayDbAvailable, startGameplayDb } from "./lib/sql-gameplay-harness.mjs";
 
-const available = postgresAvailable();
+const available = gameplayDbAvailable();
 if (!available) console.warn("[sql-room-status] PostgreSQL 16 not installed: SQL gameplay tests skipped");
 
 describe.skipIf(!available)("room status guards (SQL fix 2)", () => {
