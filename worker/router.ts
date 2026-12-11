@@ -50,7 +50,9 @@ import {
   listDiscoveries,
   listPuzzlePieces,
   listRooms,
-  listSessionClaims,
+  listGameStateClaims,
+  listScoreTotals,
+  listTeamLedger,
   listStories,
   recordAuditEvent,
   listAuditEvents,
@@ -74,7 +76,6 @@ import {
   updateStageRow,
   updateStoryRow,
   uploadArtwork,
-  listScoreLedger,
   findPlayerBySession,
   isMissingFunction,
 } from "./repo";
@@ -2106,26 +2107,29 @@ export const appRouter = router({
         if (!story) throw new TRPCError({ code: "NOT_FOUND", message: "Story not found" });
         const stageIds = story.stages.map(stage => stage.id);
         const sessionRead = Promise.resolve(session);
-        const ledgerRead = listScoreLedger(ctx.db, session.id);
-        ledgerRead.catch(() => undefined);
+        // A stage room: a group plays one stage, and the story ends for all
+        // when the last group finishes (the room is then completed).
+        const stageRoom = normalizePlayMode(room.play_mode) === "stages";
+        // The leaderboard needs only totals; the team's feed and achievements
+        // its own ledger rows. Neither reads the whole session's history,
+        // which would grow with every move of every team.
+        const totalsRead = listScoreTotals(ctx.db, session.id);
+        totalsRead.catch(() => undefined);
 
-        const [progress, completedStageIds, claims, leaderboard, lobby, categories, categoryLimits, acceptedCards, sessionLedger] =
+        const [progress, completedStageIds, claims, leaderboard, lobby, categories, categoryLimits, acceptedCards, teamLedger] =
           await Promise.all([
             player.team_id ? getTeamProgress(ctx.db, session.id, player.team_id) : Promise.resolve(null),
             player.team_id ? listCompletedStageIds(ctx.db, session.id, player.team_id) : Promise.resolve([] as number[]),
-            listSessionClaims(ctx.db, session.id),
-            buildLeaderboard(ctx.db, room.id, session.id, { lobby: lobbyRead, ledger: ledgerRead, session: sessionRead }),
+            listGameStateClaims(ctx.db, session.id, player.team_id, stageRoom),
+            buildLeaderboard(ctx.db, room.id, session.id, { lobby: lobbyRead, totals: totalsRead, session: sessionRead }),
             lobbyRead,
             categoriesRead,
             listStageCategoryLimits(ctx.db, stageIds),
             acceptedRead,
-            ledgerRead,
+            player.team_id ? listTeamLedger(ctx.db, session.id, player.team_id) : Promise.resolve([]),
           ]);
         // Discoveries and the ending are earned: only chapters this team
         // completed, and the ending once it completed every chapter.
-        // A stage room: a group plays one stage, and the story ends for all
-        // when the last group finishes (the room is then completed).
-        const stageRoom = normalizePlayMode(room.play_mode) === "stages";
         const finishedStory = stageRoom
           ? room.status === "completed"
           : story.stages.length > 0 && story.stages.every(stage => completedStageIds.includes(stage.id));
@@ -2146,7 +2150,7 @@ export const appRouter = router({
         ]);
         const currentPiecesKey = progress ? piecesKey(progress.stageId, pieces) : null;
         // Team activity and achievements only concern a player on a team.
-        const ledger = player.team_id ? sessionLedger : [];
+        const ledger = teamLedger;
 
         // One shared deck for the whole story (see sq_draw_card): a card held
         // by any team is out of reach, and a card this team placed is gone

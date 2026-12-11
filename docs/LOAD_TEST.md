@@ -7,28 +7,24 @@ LOAD_ROOM_SIZE=10 pnpm load:test      # the same players spread over rooms of 10
 LOAD_SECONDS=60 pnpm load:test        # longer play per level (default 30)
 LOAD_PROFILE=1 pnpm load:test -- 10   # also: one game.state's size and Worker CPU
 LOAD_LAZY=0 / LOAD_LAYOUTS=0          # measure without the two optimisations below
+LOAD_NO_TOTALS=1                      # without the score-totals function (the ledger fallback)
 ```
 
-## Targets
+## Where it runs: locally, and only locally
 
-**Local staging (default).** workerd runs the Worker and the `ROOM_COORDINATOR` Durable
-Object. A **real PostgreSQL 16 server** (`scripts/lib/local-postgres.mjs`) holds every
-migration and `sq_*` function, with normal durability and `pg_stat_statements`. The Supabase
-HTTP surface is emulated in its own process (`scripts/lib/local-staging-server.mjs`), so the
-simulated players and the backend do not share one JavaScript thread. `LOAD_DB=pglite` uses
-the old in-process database, which runs one query at a time.
+> **Every number in this document is a LOCAL measurement on one development machine.** It is not
+> a production capacity guarantee. The load test never targets a deployed Worker or a hosted
+> database, so it never puts artificial players on live data. `scripts/workflow-security.test.ts`
+> enforces this.
 
-**Hosted staging.** `.github/workflows/staging.yml` (manual, `main` only) does three things:
-- applies the migrations to a **separate** Supabase project;
-- deploys a **separate** Worker (`storyquest-staging`, `wrangler.worker.jsonc` → `env.staging`);
-- runs this script against it (`LOAD_TARGET_URL` and `LOAD_DATABASE_URL`).
+- workerd runs the Worker and the `ROOM_COORDINATOR` Durable Object.
+- A **real PostgreSQL 16 server** (`scripts/lib/local-postgres.mjs`) holds every migration and `sq_*` function, with normal durability and `pg_stat_statements`.
+- The Supabase HTTP surface is emulated in its own process (`scripts/lib/local-staging-server.mjs`), so the simulated players and the backend don't share one JavaScript thread.
+- `LOAD_DB=pglite` uses the old in-process database instead, which runs one query at a time.
 
-The script refuses the production hostname. `scripts/apply-migrations.mjs` refuses to run without
-`STAGING_CONFIRM=staging`. It needs these `MicEnv` secrets:
-- `STAGING_SUPABASE_URL`
-- `STAGING_SUPABASE_SERVICE_ROLE_KEY`
-- `STAGING_SUPABASE_ANON_KEY`
-- `STAGING_DATABASE_URL`: the **Session pooler** string, because GitHub runners have no IPv6.
+To understand real behaviour without stressing production, use what production already records:
+- Cloudflare Workers observability: request latency and errors per procedure.
+- The data of real games: moves per session and ledger and claim counts. Read it with read-only queries.
 
 ## What a simulated player does
 
@@ -54,7 +50,7 @@ A room's players share one IP address.
 - CPU: PostgreSQL, workerd, the Supabase stand-in and the simulated players.
 - Integrity: placed cards = score entries = revealed pieces.
 
-## Results — 2026-12-10, local staging, 4 cores, 30 s per level, 400-piece stage
+## Results — 2026-12-10, LOCAL measurement, 4 cores, 30 s per level, 400-piece stage
 
 ### Two bottlenecks found and fixed
 
@@ -100,12 +96,7 @@ After both fixes, with rooms of 10:
   capacity.
 - **The database figures transfer better.** About 2300 commits/s at 100 players in rooms of 10:
   roughly 15 short queries per `game.state`, each its own transaction, as with PostgREST.
-- **What remains unmeasured:**
-  - a real Supabase instance (compute size, PostgREST pool, network latency);
-  - a real Cloudflare edge.
-
-  Run `.github/workflows/staging.yml` for those. **No production capacity figure is claimed
-  until that run exists.**
+- **What a local run cannot show:** Supabase's network latency, its compute size and its PostgREST pool, and the Cloudflare edge. Those are observed in production monitoring, never load-tested. **No production capacity figure is claimed.**
 - A stage cut into 400 pieces is the maximum allowed, so this is the worst case for snapshot
   size.
 

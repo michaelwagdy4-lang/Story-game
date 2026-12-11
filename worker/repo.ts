@@ -13,6 +13,7 @@ import {
   puzzlePiece,
   stageDiscovery,
   toNumber,
+  toNullableNumber,
   type CardRow,
   type ClaimRow,
   type PuzzlePieceRow,
@@ -974,11 +975,27 @@ export async function listTeamProgress(db: Db, sessionId: number) {
   return rows.filter(row => row.story_stages).map(row => progressDto(row, row.story_stages!));
 }
 
-export async function listSessionClaims(db: Db, sessionId: number) {
-  const rows = await unwrap<ClaimRow[]>(
-    db.from("card_claims").select("*, cards(*)").eq("session_id", sessionId)
-  );
-  return rows.map(claimWithCard);
+/**
+ * The claims game.state needs, not the whole session's history: every claim
+ * of the player's team (its feed, achievements and held cards, with their
+ * cards), and of the other teams only what changes this team's deck: the
+ * cards they hold, and in a stage room the cards they placed.
+ */
+export async function listGameStateClaims(db: Db, sessionId: number, teamId: number | null, stageRoom: boolean) {
+  const columns = "id, session_id, card_id, team_id, player_id, status, claimed_at, resolved_at";
+  let others = db
+    .from("card_claims")
+    .select(columns)
+    .eq("session_id", sessionId)
+    .in("status", stageRoom ? ["claimed", "placed"] : ["claimed"]);
+  if (teamId !== null) others = others.neq("team_id", teamId);
+  const [own, rest] = await Promise.all([
+    teamId === null
+      ? Promise.resolve([] as ClaimRow[])
+      : unwrap<ClaimRow[]>(db.from("card_claims").select("*, cards(*)").eq("session_id", sessionId).eq("team_id", teamId)),
+    unwrap<ClaimRow[]>(others),
+  ]);
+  return [...own, ...rest].map(claimWithCard);
 }
 
 export async function listDiscoveries(db: Db, sessionId: number, teamId: number, stageId: number) {
@@ -993,10 +1010,81 @@ export async function listDiscoveries(db: Db, sessionId: number, teamId: number,
   );
 }
 
-export async function listScoreLedger(db: Db, sessionId: number) {
-  return unwrap<LedgerRow[]>(
-    db.from("score_ledger").select("*").eq("session_id", sessionId).order("id")
+/** Points and event counts of one (player, team, stage, event type). */
+export type ScoreTotal = {
+  player_id: number | null;
+  team_id: number | null;
+  stage_id: number | null;
+  event_type: string;
+  points: number;
+  events: number;
+};
+
+/** Adds ledger rows up the way sq_session_score_totals does. */
+export function totalsFromLedger(
+  rows: Pick<LedgerRow, "player_id" | "team_id" | "stage_id" | "event_type" | "points_delta">[]
+): ScoreTotal[] {
+  const totals = new Map<string, ScoreTotal>();
+  for (const row of rows) {
+    const key = `${row.player_id}|${row.team_id}|${row.stage_id}|${row.event_type}`;
+    const total = totals.get(key) ?? {
+      player_id: row.player_id,
+      team_id: row.team_id,
+      stage_id: row.stage_id,
+      event_type: row.event_type,
+      points: 0,
+      events: 0,
+    };
+    total.points += Number(row.points_delta);
+    total.events += 1;
+    totals.set(key, total);
+  }
+  return [...totals.values()];
+}
+
+/**
+ * The session's score totals, summed in the database: a few dozen rows
+ * however long the game runs, where the ledger has one row per move. Until
+ * the function's migration is applied, the ledger is read (its scoring
+ * columns only) and added up here.
+ */
+export async function listScoreTotals(db: Db, sessionId: number): Promise<ScoreTotal[]> {
+  const { data, error } = await db.rpc("sq_session_score_totals", { p_session_id: sessionId });
+  if (!error) {
+    const rows = (Array.isArray(data) ? data : []) as Record<string, unknown>[];
+    return rows.map(row => ({
+      player_id: toNullableNumber(row.player_id as number | null),
+      team_id: toNullableNumber(row.team_id as number | null),
+      stage_id: toNullableNumber(row.stage_id as number | null),
+      event_type: String(row.event_type),
+      points: Number(row.points),
+      events: Number(row.events),
+    }));
+  }
+  if (!isMissingFunction(error)) throw toDbError(error);
+  const rows = await unwrap<Pick<LedgerRow, "player_id" | "team_id" | "stage_id" | "event_type" | "points_delta">[]>(
+    db.from("score_ledger").select("player_id, team_id, stage_id, event_type, points_delta").eq("session_id", sessionId)
   );
+  return totalsFromLedger(rows);
+}
+
+/**
+ * The ledger rows game.state's team feed and achievements need: the team's
+ * own rows, and every team's chapter completions (who finished first). Not
+ * the other teams' moves, which only add up to the leaderboard's totals.
+ */
+export type TeamLedgerRow = Omit<LedgerRow, "session_id" | "room_id">;
+
+export async function listTeamLedger(db: Db, sessionId: number, teamId: number): Promise<TeamLedgerRow[]> {
+  const columns = "id, player_id, team_id, stage_id, event_type, points_delta, idempotency_key, created_at";
+  const [own, completions] = await Promise.all([
+    unwrap<TeamLedgerRow[]>(db.from("score_ledger").select(columns).eq("session_id", sessionId).eq("team_id", teamId)),
+    unwrap<TeamLedgerRow[]>(
+      db.from("score_ledger").select(columns).eq("session_id", sessionId).eq("event_type", "stage_completion")
+    ),
+  ]);
+  const seen = new Set(own.map(row => row.id));
+  return [...own, ...completions.filter(row => !seen.has(row.id))].sort((a, b) => Number(a.id) - Number(b.id));
 }
 
 /**
@@ -1011,14 +1099,14 @@ export async function buildLeaderboard(
   /** Reads the caller already started (game.state), so they are not repeated. */
   preloaded: {
     lobby?: Promise<Awaited<ReturnType<typeof getLobby>>>;
-    ledger?: Promise<LedgerRow[]>;
+    totals?: Promise<ScoreTotal[]>;
     session?: Promise<SessionRow | null>;
   } = {}
 ) {
-  const [lobby, sessionProgress, ledger, session] = await Promise.all([
+  const [lobby, sessionProgress, totals, session] = await Promise.all([
     preloaded.lobby ?? getLobby(db, roomId),
     listTeamProgress(db, sessionId),
-    preloaded.ledger ?? listScoreLedger(db, sessionId),
+    preloaded.totals ?? listScoreTotals(db, sessionId),
     preloaded.session ?? getSessionByRoom(db, roomId),
   ]);
   if (!lobby) return { teams: [], players: [], stages: [] };
@@ -1029,19 +1117,21 @@ export async function buildLeaderboard(
   for (const player of lobby.players) playerPoints.set(player.id, 0);
   for (const team of lobby.teams) teamPoints.set(team.id, 0);
 
-  for (const entry of ledger) {
-    if (entry.player_id) playerPoints.set(entry.player_id, (playerPoints.get(entry.player_id) ?? 0) + entry.points_delta);
-    if (entry.team_id) teamPoints.set(entry.team_id, (teamPoints.get(entry.team_id) ?? 0) + entry.points_delta);
-    if (entry.stage_id) {
-      const current = stageStats.get(entry.stage_id) ?? { correct: 0, wrong: 0, points: 0 };
-      if (entry.event_type === "correct_card") current.correct += 1;
-      if (entry.event_type === "wrong_card") current.wrong += 1;
-      current.points += entry.points_delta;
-      stageStats.set(entry.stage_id, current);
+  let eventCount = 0;
+  for (const total of totals) {
+    eventCount += total.events;
+    if (total.player_id) playerPoints.set(total.player_id, (playerPoints.get(total.player_id) ?? 0) + total.points);
+    if (total.team_id) teamPoints.set(total.team_id, (teamPoints.get(total.team_id) ?? 0) + total.points);
+    if (total.stage_id) {
+      const current = stageStats.get(total.stage_id) ?? { correct: 0, wrong: 0, points: 0 };
+      if (total.event_type === "correct_card") current.correct += total.events;
+      if (total.event_type === "wrong_card") current.wrong += total.events;
+      current.points += total.points;
+      stageStats.set(total.stage_id, current);
     }
   }
 
-  if (!ledger.length) {
+  if (!eventCount) {
     for (const player of lobby.players) playerPoints.set(player.id, player.individualScore);
     for (const team of lobby.teams) {
       teamPoints.set(
@@ -1111,7 +1201,7 @@ export async function buildLeaderboard(
       points: stageStats.get(progress.stageId)?.points ?? 0,
     }));
 
-  return { teams, players, stages, eventCount: ledger.length };
+  return { teams, players, stages, eventCount };
 }
 
 // ---------------------------------------------------------------------------
@@ -1286,18 +1376,19 @@ export async function buildRoomReport(db: Db, roomId: number) {
     unwrap<PlayerRow[]>(db.from("room_players").select("*").eq("room_id", roomId).order("joined_at")),
     getSessionByRoom(db, roomId),
   ]);
-  const [leaderboard, ledger] = session
-    ? await Promise.all([buildLeaderboard(db, roomId, session.id), listScoreLedger(db, session.id)])
-    : [null, [] as LedgerRow[]];
+  const totals = session ? await listScoreTotals(db, session.id) : [];
+  const leaderboard = session
+    ? await buildLeaderboard(db, roomId, session.id, { totals: Promise.resolve(totals), session: Promise.resolve(session) })
+    : null;
 
   const stats = new Map<number, { points: number; correct: number; wrong: number }>();
-  for (const entry of ledger) {
-    if (!entry.player_id) continue;
-    const current = stats.get(entry.player_id) ?? { points: 0, correct: 0, wrong: 0 };
-    current.points += entry.points_delta;
-    if (entry.event_type === "correct_card") current.correct += 1;
-    if (entry.event_type === "wrong_card") current.wrong += 1;
-    stats.set(entry.player_id, current);
+  for (const total of totals) {
+    if (!total.player_id) continue;
+    const current = stats.get(total.player_id) ?? { points: 0, correct: 0, wrong: 0 };
+    current.points += total.points;
+    if (total.event_type === "correct_card") current.correct += total.events;
+    if (total.event_type === "wrong_card") current.wrong += total.events;
+    stats.set(total.player_id, current);
   }
   const teamName = new Map(teams.map(team => [Number(team.id), team.name]));
   const teamRank = new Map((leaderboard?.teams ?? []).map(team => [team.id, team.rank]));
@@ -1339,7 +1430,7 @@ export async function buildRoomReport(db: Db, roomId: number) {
           teamRank: player.team_id === null ? null : teamRank.get(Number(player.team_id)) ?? null,
           status: player.status,
           removed: player.status === "removed",
-          score: ledger.length ? playerStats.points : player.individual_score,
+          score: totals.length ? playerStats.points : player.individual_score,
           correctCards: playerStats.correct,
           wrongCards: playerStats.wrong,
           joinedAt: player.joined_at,

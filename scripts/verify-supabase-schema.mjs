@@ -1860,6 +1860,41 @@ try {
       (await count(db, `select count(*) from auth.refresh_tokens where user_id = '${bystander}'`)) === 1
   );
 
+  // ---- Score totals summed in the database (20261213120000) ----
+  await resetRole(db);
+  const scored = (
+    await db.query("select session_id from public.score_ledger group by session_id order by count(*) desc limit 1")
+  ).rows[0]?.session_id;
+  check("a session with score entries exists to check the totals against", scored != null);
+  await expectRejected(db, "a signed-in user cannot read a session's score totals directly", `set role authenticated; select public.sq_session_score_totals(${Number(scored)})`, "permission denied");
+  await resetRole(db);
+  await expectRejected(db, "an anonymous caller cannot read a session's score totals directly", `set role anon; select public.sq_session_score_totals(${Number(scored)})`, "permission denied");
+  await resetRole(db);
+  await db.exec("set role service_role");
+  const totals = (await db.query("select public.sq_session_score_totals($1) as totals", [scored])).rows[0].totals;
+  await resetRole(db);
+  const ledgerSums = (
+    await db.query(
+      `select coalesce(sum(points_delta), 0)::bigint as points, count(*)::bigint as events,
+              count(distinct (player_id, team_id, stage_id, event_type))::bigint as groups
+         from public.score_ledger where session_id = $1`,
+      [scored]
+    )
+  ).rows[0];
+  const parsed = typeof totals === "string" ? JSON.parse(totals) : totals;
+  check(
+    "score totals add up to the ledger: same points, same events, one row per player, team, stage and event",
+    Array.isArray(parsed) &&
+      parsed.reduce((sum, row) => sum + Number(row.points), 0) === Number(ledgerSums.points) &&
+      parsed.reduce((sum, row) => sum + Number(row.events), 0) === Number(ledgerSums.events) &&
+      parsed.length === Number(ledgerSums.groups),
+    JSON.stringify({ parsed: parsed?.length, ledgerSums })
+  );
+  await db.exec("set role service_role");
+  const none = (await db.query("select public.sq_session_score_totals(-1) as totals")).rows[0].totals;
+  await resetRole(db);
+  check("a session without score entries has empty totals", JSON.stringify(typeof none === "string" ? JSON.parse(none) : none) === "[]");
+
   await resetRole(db);
 } finally {
   await db.close();

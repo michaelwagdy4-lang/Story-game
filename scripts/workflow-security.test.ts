@@ -21,20 +21,14 @@ describe("CI/CD secret boundary", () => {
     expect(workflow).not.toContain("if: github.event_name == 'workflow_dispatch' && inputs.build_release\n");
   });
 
-  it("keeps the staging capacity workflow away from production", () => {
-    const workflow = read(".github/workflows/staging.yml");
-    expect(workflow).toContain("workflow_dispatch:");
-    expect(workflow).not.toContain("push:");
-    expect(workflow).not.toContain("workflow_run:");
-    expect(workflow).toContain("if: github.ref == 'refs/heads/main'");
-    // Every deploy and secret write names the staging environment.
-    const wranglerLines = workflow.split("\n").filter(line => /wrangler (deploy|secret)/.test(line));
-    expect(wranglerLines.length).toBeGreaterThan(0);
-    for (const line of wranglerLines) expect(line).toContain("--env staging");
-    expect(workflow).not.toContain("worker:deploy");
-    expect(workflow).not.toContain("secrets.SUPABASE_SERVICE_ROLE_KEY");
-    expect(workflow).toContain("STAGING_CONFIRM: staging");
-    const config = read("wrangler.worker.jsonc");
-    expect(config).toContain('"name": "storyquest-staging"');
+  it("keeps load testing local: no workflow or script targets a deployed Worker", () => {
+    // Load tests must never put artificial players on production data.
+    const loadTest = read("scripts/load-test.mjs");
+    expect(loadTest).not.toMatch(/LOAD_TARGET_URL|LOAD_DATABASE_URL|workers\.dev/);
+    expect(loadTest).toContain("startLocalTarget()");
+    for (const name of ["ci.yml", "deploy-worker.yml", "mobile.yml", "deploy-cloudflare-pages.yml"]) {
+      expect(read(`.github/workflows/${name}`)).not.toContain("load:test");
+    }
+    expect(read("wrangler.worker.jsonc")).not.toContain('"env"');
   });
 });

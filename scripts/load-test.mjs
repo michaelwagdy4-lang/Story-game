@@ -5,22 +5,16 @@
 //   pnpm load:test -- 25 50             # chosen sizes
 //   LOAD_ROOM_SIZE=10 pnpm load:test    # the same players spread over rooms of 10
 //
-// Two targets:
-//
-// 1. Local staging (default). workerd runs the Worker and the ROOM_COORDINATOR
-//    Durable Object; the Supabase HTTP surface is emulated
-//    (scripts/lib/local-supabase.mjs) on a REAL PostgreSQL 16 server
-//    (scripts/lib/local-postgres.mjs) with every migration and `sq_*`
-//    function, pg_stat_statements and normal durability. LOAD_DB=pglite uses
-//    the old single-query in-process database instead.
-//    Everything shares one machine: the numbers describe this machine, not
-//    Supabase or Cloudflare.
-//
-// 2. Hosted staging. LOAD_TARGET_URL=https://<staging worker> and
-//    LOAD_DATABASE_URL=<staging Postgres connection string> run the same
-//    players against a deployed staging Worker and its Supabase database
-//    (seeding and integrity checks go straight to that database). The
-//    production Worker is refused.
+// Local only, by design: this never targets a deployed Worker or a hosted
+// database, so it can never put artificial traffic on production data.
+// workerd runs the Worker and the ROOM_COORDINATOR
+// Durable Object; the Supabase HTTP surface is emulated
+// (scripts/lib/local-supabase.mjs) on a REAL PostgreSQL 16 server
+// (scripts/lib/local-postgres.mjs) with every migration and `sq_*`
+// function, pg_stat_statements and normal durability. LOAD_DB=pglite uses
+// the old single-query in-process database instead.
+// Everything shares one machine: the numbers describe this machine, not
+// Supabase or Cloudflare.
 //
 // Every simulated player behaves like the app: it holds a WebSocket, draws a
 // card, reads it for 1.5–4 s, places it, and reloads `game.state` after each
@@ -45,12 +39,9 @@ import { startLocalSupabase } from "./lib/local-supabase.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const HOST_EMAIL = "load-host@storyquest.test";
-const PRODUCTION_HOSTS = ["storyquest.michaelwagdy4.workers.dev"];
 const PLAY_SECONDS = Number(process.env.LOAD_SECONDS ?? 30);
 const ROOM_SIZE = Number(process.env.LOAD_ROOM_SIZE ?? 0);
 const POOL_SIZE = Number(process.env.LOAD_POOL ?? 15);
-const TARGET_URL = process.env.LOAD_TARGET_URL?.replace(/\/$/, "") ?? null;
-const REMOTE_DATABASE_URL = process.env.LOAD_DATABASE_URL ?? null;
 const DB_KIND = process.env.LOAD_DB ?? (postgresAvailable() ? "postgres" : "pglite");
 const sizes = process.argv.slice(2).map(Number).filter(n => n > 0);
 const PLAYER_COUNTS = sizes.length ? sizes : [10, 25, 50, 100];
@@ -124,7 +115,7 @@ async function trpc(base, procedure, input, { kind = "mutation", device, ip } = 
   const headers = { "content-type": "application/json", "x-sq-device": device ?? "" };
   // As the app does (client/src/lib/puzzleLayouts.ts): name the layouts held.
   if (KNOWN_LAYOUTS.size && process.env.LOAD_LAYOUTS !== "0") headers["x-sq-known-pieces"] = [...KNOWN_LAYOUTS].join(",");
-  if (ip && !TARGET_URL) headers["cf-connecting-ip"] = ip;
+  if (ip) headers["cf-connecting-ip"] = ip;
   const response = await fetch(url, {
     method: kind === "query" ? "GET" : "POST",
     headers,
@@ -147,7 +138,7 @@ async function trpc(base, procedure, input, { kind = "mutation", device, ip } = 
   return { ok: true, data, ms, started };
 }
 
-// --- Seeding (straight SQL, local or staging database) ------------------------
+// --- Seeding (straight SQL, the local database) ------------------------
 async function seedRoom(db, hostProfileId, count, code) {
   const teamCount = Math.max(2, Math.ceil(count / 10));
   const perTeam = Math.ceil(count / teamCount);
@@ -206,12 +197,6 @@ async function seedRoom(db, hostProfileId, count, code) {
     players.push({ id: Number(inserted.rows[0].id), teamId: Number(teamId), session, device: `load-device-${code}-${index}` });
   }
   return { code, roomId, storyId, players, teamCount };
-}
-
-async function cleanupRoom(db, room) {
-  // Staging only: remove what the test created, newest dependants first.
-  await db.query("delete from public.game_rooms where id = $1", [room.roomId]);
-  await db.query("delete from public.stories where id = $1", [room.storyId]);
 }
 
 function percentile(values, p) {
@@ -384,7 +369,7 @@ async function runLevel({ db, hostProfileId, base, dbStats, backendPid }, count)
     api: backendPid && backendPid !== process.pid ? processCpuSeconds([], [backendPid]) : 0,
     players: processCpuSeconds([], [process.pid]),
   });
-  const cpuBefore = TARGET_URL ? null : cpuNow();
+  const cpuBefore = cpuNow();
   const peak = { connections: 0, active: 0, lock_waits: 0 };
   let sampling = Boolean(dbStats);
   const sampler = (async () => {
@@ -450,7 +435,6 @@ async function runLevel({ db, hostProfileId, base, dbStats, backendPid }, count)
        (select count(*) from public.card_claims c join public.game_sessions s on s.id = c.session_id join public.game_rooms r on r.id = s.room_id where r.code = any($1) and c.status = 'claimed')::int as still_held`,
     [codes]
   );
-  if (TARGET_URL) for (const room of rooms) await cleanupRoom(db, room).catch(() => undefined);
   const delta = key => (after && before ? Number(after[key]) - Number(before[key]) : null);
   const requests = stats.draw.length + stats.place.length + stats.state.length;
   return {
@@ -574,7 +558,7 @@ async function startLocalTarget() {
     dbStats: backend.dbStats,
     backendPid: backend.pid,
     hostProfileId: backend.users[HOST_EMAIL],
-    label: `local staging: workerd + ${DB_KIND === "postgres" ? `PostgreSQL 16 (pool ${POOL_SIZE})` : "PGlite"} on ${os.cpus().length} cores`,
+    label: `LOCAL measurement: workerd + ${DB_KIND === "postgres" ? `PostgreSQL 16 (pool ${POOL_SIZE})` : "PGlite"} on ${os.cpus().length} cores`,
     output,
     close: async () => {
       stopWrangler();
@@ -590,67 +574,6 @@ function stopGroup(pid) {
   } catch {
     // Already gone.
   }
-}
-
-async function startRemoteTarget() {
-  const host = new URL(TARGET_URL).host;
-  if (PRODUCTION_HOSTS.includes(host)) throw new Error(`refusing to load-test production (${host}); use the staging Worker`);
-  if (!REMOTE_DATABASE_URL) throw new Error("LOAD_DATABASE_URL (the staging database) is required with LOAD_TARGET_URL");
-  const pool = new pg.Pool({ connectionString: REMOTE_DATABASE_URL, max: 4, ssl: { rejectUnauthorized: false } });
-  await waitForWorker(TARGET_URL, Date.now() + 30_000);
-  // A host profile for the seeded rooms (the auth trigger creates the profile).
-  const existing = await pool.query("select id from auth.users where email = $1", [HOST_EMAIL]);
-  const hostProfileId =
-    existing.rows[0]?.id ??
-    (
-      await pool.query(
-        `insert into auth.users (id, email, aud, role, raw_user_meta_data)
-         values (gen_random_uuid(), $1, 'authenticated', 'authenticated', '{"full_name":"Load host"}') returning id`,
-        [HOST_EMAIL]
-      )
-    ).rows[0].id;
-  await pool.query("update public.profiles set role = 'game_host' where id = $1", [hostProfileId]);
-  const statements = await pool
-    .query("select 1 from pg_extension where extname = 'pg_stat_statements'")
-    .then(result => result.rowCount > 0)
-    .catch(() => false);
-  return {
-    base: TARGET_URL,
-    db: pool,
-    dbStats: {
-      stats: async () => {
-        const [database, activity] = await Promise.all([
-          pool.query(
-            `select xact_commit::bigint, xact_rollback::bigint, deadlocks::bigint, blks_hit::bigint, blks_read::bigint,
-                    tup_inserted::bigint, tup_updated::bigint, tup_deleted::bigint
-               from pg_stat_database where datname = current_database()`
-          ),
-          pool.query(
-            `select count(*)::int as connections, count(*) filter (where state = 'active')::int as active,
-                    count(*) filter (where wait_event_type = 'Lock')::int as lock_waits
-               from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid()`
-          ),
-        ]);
-        return { ...database.rows[0], ...activity.rows[0] };
-      },
-      topStatements: statements
-        ? async (limit = 6) =>
-            (
-              await pool.query(
-                `select calls::bigint, round(total_exec_time)::bigint as total_ms, round(mean_exec_time::numeric, 2)::float8 as mean_ms,
-                        round(max_exec_time::numeric, 1)::float8 as max_ms, left(regexp_replace(query, '\\s+', ' ', 'g'), 110) as query
-                   from pg_stat_statements where query not ilike '%pg_stat%' order by total_exec_time desc limit $1`,
-                [limit]
-              )
-            ).rows
-        : null,
-      resetStatements: null, // never reset a shared database's statistics
-    },
-    hostProfileId,
-    label: `hosted staging: ${host}`,
-    output: [],
-    close: () => pool.end(),
-  };
 }
 
 function printReport(label, results) {
@@ -691,7 +614,13 @@ function printReport(label, results) {
 }
 
 async function main() {
-  const target = TARGET_URL ? await startRemoteTarget() : await startLocalTarget();
+  const target = await startLocalTarget();
+  // LOAD_NO_TOTALS=1: measure the Worker as production runs it before the
+  // score-totals migration is applied (it falls back to reading the ledger).
+  if (process.env.LOAD_NO_TOTALS === "1") {
+    await target.db.query("drop function if exists public.sq_session_score_totals(bigint)");
+    log("score totals function removed: measuring the ledger fallback");
+  }
   log(`target: ${target.label}`);
   const results = [];
   try {
