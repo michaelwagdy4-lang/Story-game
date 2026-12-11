@@ -117,8 +117,28 @@ The report splits `game.state` latency into the first and the last quarter of pl
 
 **Tried and dropped:** reading the claims without the `cards(*)` join, attaching each card from the cached story instead. Measured at 25 players, the last quarter was still 28 / 78 / 225 ms, so the change was reverted.
 
-**Next step (needs a migration):**
-- Aggregate scores in SQL instead of shipping the whole ledger.
-- Read only the team's recent activity, which is a bounded number of rows.
+**Done: `sq_session_score_totals` (migration `20261213120000`).**
+- One call returns the session's score totals (summed in SQL) and the caller's team feed: its own rows plus every chapter completion, without metadata.
+- `game.state` now makes the same number of database calls as before: one for scores, one for claims.
+- Until the function exists, the Worker reads the ledger once, as before. A missing function is remembered for 60 s per isolate.
+
+A/B on one machine, the same day, one after the other. LOCAL measurement: workerd + PostgreSQL 16 on 4 cores, rooms of 10, 25 players, 180 s, about 1,180 moves. `game.state` in ms:
+
+| Build | All p50 / p95 / p99 | First quarter p50 / p95 | Last quarter p50 / p95 / p99 |
+|---|---|---|---|
+| main (reads the whole ledger) | 47 / 130 / 176 | 33 / 75 | 70 / 154 / 188 |
+| this change, function installed | 45 / 108 / 157 | 40 / 100 | 51 / 115 / 206 |
+| this change, before the migration (`LOAD_NO_TOTALS=1`) | 46 / 128 / 195 | 38 / 92 | 56 / 161 / 227 |
+
+- With the function, the slowdown over a session mostly goes away:
+  - from early to late, p50 grows by 11 ms here, against 37 ms on main;
+  - late-game p50 drops by about a quarter, and so does p95.
+- The cost:
+  - inside Postgres the function takes about 1.7 ms per call, against about 0.3 ms for main's plain ledger read;
+  - so early in a game, while the ledger is still small, it is a few ms slower.
+- Before the migration, this change performs like main.
+- At 50 players this 4-core machine is saturated. The same build measured 503 and 626 ms p50 in two back-to-back runs, so 50-player differences of that size are noise, not a result.
+
+These are local numbers, not a production capacity guarantee.
 
 This matters for long games with many moves. A typical classroom session ends well before a room reaches a thousand moves.

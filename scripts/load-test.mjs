@@ -618,7 +618,7 @@ async function main() {
   // LOAD_NO_TOTALS=1: measure the Worker as production runs it before the
   // score-totals migration is applied (it falls back to reading the ledger).
   if (process.env.LOAD_NO_TOTALS === "1") {
-    await target.db.query("drop function if exists public.sq_session_score_totals(bigint)");
+    await target.db.query("drop function if exists public.sq_session_score_totals(bigint, bigint)");
     log("score totals function removed: measuring the ledger fallback");
   }
   log(`target: ${target.label}`);
