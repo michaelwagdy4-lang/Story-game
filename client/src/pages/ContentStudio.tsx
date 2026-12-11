@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   CircleAlert,
   CirclePlus,
+  Copy,
   FileText,
   Layers3,
   ListChecks,
@@ -1187,10 +1188,19 @@ export default function ContentStudio() {
     { id: selectedId!, target: "published" },
     { enabled: canManageContent && Boolean(selectedId), staleTime: 10_000 }
   );
+  // Switching story (from the list, or to a fresh copy) drops the stage and
+  // card being edited: they belong to the previous story.
+  useEffect(() => {
+    setEditingStageId(null);
+    setEditingCardId(null);
+  }, [selectedId]);
+  const editingStageInStory = Boolean(
+    editingStageId && storyQuery.data?.stages.some(stage => stage.id === editingStageId)
+  );
   const puzzleQuery = trpc.content.getPuzzleConfig.useQuery(
     { storyId: selectedId!, stageId: editingStageId! },
     {
-      enabled: canManageContent && Boolean(selectedId) && Boolean(editingStageId),
+      enabled: canManageContent && Boolean(selectedId) && editingStageInStory,
     }
   );
   const selected = storyQuery.data;
@@ -1224,6 +1234,16 @@ export default function ContentStudio() {
     onSuccess: async ({ id }) => {
       toast.success(tr("تم إنشاء القصة"));
       setModal(null);
+      setSelectedId(id);
+      await refresh();
+    },
+    onError: error => toast.error(playerErrorMessage(error)),
+  });
+  const duplicateStoryMutation = trpc.content.duplicateStory.useMutation({
+    onSuccess: async ({ id }) => {
+      toast.success(tr("تم نسخ القصة كمسودة جديدة"));
+      setModal(null);
+      setTab("overview");
       setSelectedId(id);
       await refresh();
     },
@@ -1717,6 +1737,23 @@ export default function ContentStudio() {
                         }}
                       >
                         <Pencil size={14} /> {tr("تعديل القصة")}</Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        data-testid="duplicate-story"
+                        disabled={duplicateStoryMutation.isPending}
+                        onClick={() => {
+                          if (window.confirm(tr("نسخ القصة بكل مراحلها وكروتها كمسودة جديدة؟")))
+                            duplicateStoryMutation.mutate({ id: story.id });
+                        }}
+                      >
+                        {duplicateStoryMutation.isPending ? (
+                          <Loader2 className="animate-spin" size={14} />
+                        ) : (
+                          <Copy size={14} />
+                        )}{" "}
+                        {tr("نسخ القصة")}
+                      </Button>
                       {story.status !== "published" &&
                         story.status !== "archived" &&
                         story.status !== "approved" && (

@@ -70,6 +70,7 @@ const ACTION_LABELS: Record<string, string> = {
   "story.created": "أنشأ قصة",
   "story.updated": "عدّل قصة",
   "story.archived": "أرشف قصة",
+  "story.duplicated": "نسخ قصة",
   "story.status.draft": "أعاد قصة إلى المسودة",
   "story.status.under_review": "أرسل قصة للمراجعة",
   "story.status.approved": "اعتمد قصة",
