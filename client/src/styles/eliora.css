@@ -377,6 +377,8 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 .studio-side-item, .studio-story-item__body strong, .room-list-item__body strong, .studio-stage-body strong, .studio-card-row__body strong { font-size: 0.9rem; }
 .studio-story-item__body small, .room-list-item__body small, .studio-stage-body p, .studio-card-row__body p, .studio-stage-body div, .studio-card-row__body small, .room-detail-head p, .room-intro p, .studio-page-heading p, .studio-field, .studio-field > small, .room-modal label, .room-detail-stats span, .studio-overview-grid span, .studio-empty span, .room-empty span { font-size: 0.8rem; }
 .studio-input, .room-modal input, .room-modal select, .room-modal textarea { font-size: 0.95rem; }
+/* iOS zooms the page into any field under 16px; keep phones at 16px. */
+@media (pointer: coarse) { .studio-input, .room-modal input, .room-modal select, .room-modal textarea { font-size: 16px; } }
 .studio-tab { font-size: 0.9rem; }
 .room-team__title strong, .room-team__players span, .room-team__players small { font-size: 0.82rem; }
 
@@ -684,7 +686,7 @@ html:not(.dark) .workspace-join .join-code-form input { color: var(--navy); back
 .join-form__avatar legend { margin-bottom: 8px; font-size: 0.9rem; font-weight: 700; }
 .join-lobby__avatar { display: grid; justify-items: center; gap: 10px; }
 .join-lobby__avatar-edit { min-height: 40px; }
-.avatar-dialog { max-height: min(92vh, 760px); overflow-y: auto; border-color: var(--border) !important; color: var(--foreground); background: var(--eliora-night-2) !important; }
+.avatar-dialog { max-height: min(92%, 92dvh, 760px); overflow-y: auto; border-color: var(--border) !important; color: var(--foreground); background: var(--eliora-night-2) !important; }
 .avatar-dialog [data-slot="dialog-description"] { color: var(--muted-foreground); }
 @media (prefers-reduced-motion: reduce) { .avatar-picker__option { transition: none; } .avatar-picker__option:hover { transform: none; } }
 /* Room controls: host actions, removed players, paused game, results report */

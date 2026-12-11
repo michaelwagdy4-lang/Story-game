@@ -1179,6 +1179,45 @@ async function runScenario({ baseUrl, browser, screenshots, testSqlToken }) {
   const extraDigit = joinedAvatar.endsWith("2") ? "3" : "2";
   await guestOne.getByRole("radio", { name: `إضافات — خيار ${Number(extraDigit) + 1}` }).click();
   await shot(guestOne, "22-avatar-dialog.png");
+  {
+    // On a small phone the dialog stays on screen and scrolls, so Save is
+    // reachable, and its close button is a full touch target at the end side.
+    const viewport = guestOne.viewportSize();
+    await guestOne.setViewportSize({ width: 320, height: 568 });
+    const dialog = guestOne.getByRole("dialog");
+    const save = guestOne.getByRole("button", { name: /حفظ الشخصية/ });
+    // Dynamic viewport units (dvh) follow a resize a frame or two later:
+    // measure once the layout has settled, as auditResponsive does.
+    const measure = () => dialog.evaluate(async (node, saveText) => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const box = node.getBoundingClientRect();
+      const saveButton = [...node.querySelectorAll("button")].find(button => button.textContent?.includes(saveText));
+      const saveBox = saveButton?.getBoundingClientRect();
+      const close = node.querySelector("[data-slot=dialog-close]")?.getBoundingClientRect();
+      return {
+        inside: box.top >= -1 && box.bottom <= innerHeight + 1 && box.left >= -1 && box.right <= innerWidth + 1,
+        saveVisible: Boolean(saveBox && saveBox.top >= box.top - 1 && saveBox.bottom <= Math.min(box.bottom, innerHeight) + 1),
+        closeSize: close ? [Math.round(close.width), Math.round(close.height)] : null,
+        // RTL: the end side is the left.
+        closeAtEnd: close ? close.left < box.left + box.width / 2 : false,
+        detail: `${Math.round(box.top)}..${Math.round(box.bottom)} in ${innerHeight}`,
+      };
+    }, "حفظ الشخصية");
+    let fit = await measure();
+    for (let attempt = 0; attempt < 20 && !fit.inside; attempt += 1) {
+      await guestOne.waitForTimeout(100);
+      fit = await measure();
+    }
+    await save.scrollIntoViewIfNeeded();
+    fit = await measure();
+    check(fit.inside && fit.saveVisible, "the avatar dialog fits a 320x568 phone and Save scrolls into view", JSON.stringify(fit));
+    check(
+      Boolean(fit.closeSize && fit.closeSize[0] >= 40 && fit.closeSize[1] >= 40 && fit.closeAtEnd),
+      "the dialog close button is a 40px target on the inline-end (RTL left) side",
+      JSON.stringify(fit.closeSize)
+    );
+    if (viewport) await guestOne.setViewportSize(viewport);
+  }
   await guestOne.getByRole("button", { name: /حفظ الشخصية/ }).click();
   const changedAvatar = await waitFor(
     async () => {

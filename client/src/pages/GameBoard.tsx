@@ -29,7 +29,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import { layoutFor, rememberLayout } from "@/lib/puzzleLayouts";
 import { Link, useLocation, useRoute } from "wouter";
 import { toast } from "sonner";
-import { tr } from "@/lib/uiText";
+import { listSeparator, tr } from "@/lib/uiText";
 import { teamSwatch } from "@/lib/teamColors";
 import { ElioraLogo } from "@/components/brand/ElioraLogo";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -578,7 +578,7 @@ export default function GameBoard() {
               </div>
             </div>
           ) : <div className="empty-claim"><RotateCcw size={23} /><strong>{tr("لا يوجد كارت محجوز")}</strong><span>{tr("اسحب كارتًا ليظهر لك وحدك.")}</span></div>}
-          {teammatesHolding.length > 0 && (<p className="teammates-holding" data-testid="teammates-holding"><Hand size={15} aria-hidden="true" />{teammatesHolding.length === 1 ? tr("{name} يحمل كارتًا الآن", { name: teammatesHolding[0] }) : tr("{count} من زملائك يحملون كروتًا الآن: {names}", { count: teammatesHolding.length, names: teammatesHolding.join("، ") })}</p>)}
+          {teammatesHolding.length > 0 && (<p className="teammates-holding" data-testid="teammates-holding"><Hand size={15} aria-hidden="true" />{teammatesHolding.length === 1 ? tr("{name} يحمل كارتًا الآن", { name: teammatesHolding[0] }) : tr("{count} من زملائك يحملون كروتًا الآن: {names}", { count: teammatesHolding.length, names: teammatesHolding.join(listSeparator()) })}</p>)}
           {categoryLimits.length > 0 && (
             <div className="category-panel" aria-label={tr("تقدم الفئات")}>
               <div className="category-panel__head">

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { tr, uiLanguage, setUiLanguage } from "./uiText";
+import { listSeparator, tr, uiLanguage, setUiLanguage } from "./uiText";
 import { UI_TEXT_EN } from "./uiTextEn";
 
 const CLIENT_ROOT = path.resolve(import.meta.dirname, "..");
@@ -99,5 +99,16 @@ describe("UI copy catalog", () => {
     expect(tr("المرحلة {n}", { n: 2 })).toBe("Stage 2");
     expect(tr("أحسنتم يا {name}!", { name: "Sara" })).toBe("Well done, Sara!");
     setUiLanguage("ar");
+  });
+});
+
+describe("listSeparator", () => {
+  it("uses the Arabic comma in Arabic and a Latin comma in English", () => {
+    const before = uiLanguage();
+    setUiLanguage("ar");
+    expect(["أ", "ب"].join(listSeparator())).toBe("أ، ب");
+    setUiLanguage("en");
+    expect(["A", "B"].join(listSeparator())).toBe("A, B");
+    setUiLanguage(before);
   });
 });

@@ -36,6 +36,11 @@ import { LanguageToggle } from "@/components/LanguageToggle";
 import { RoomClosedNotice } from "@/components/rooms/RoomClosedNotice";
 import { rememberSeat } from "@/lib/seat";
 
+/** A touch screen, where focusing a field opens the on-screen keyboard. */
+function coarsePointer() {
+  return typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
+}
+
 const guestKey = "storyquest-guest-session";
 const getGuestSession = () => {
   const existing = window.localStorage.getItem(guestKey);
@@ -321,7 +326,8 @@ export default function JoinRoom() {
           <form onSubmit={submit} className="join-form">
             <label>
               {tr("اسمك في الجلسة")}<input
-                autoFocus
+                // On a phone the keyboard would cover the room and avatar first.
+                autoFocus={!coarsePointer()}
                 value={name}
                 onChange={event => setName(event.target.value)}
                 required
