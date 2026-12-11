@@ -519,7 +519,8 @@ export async function getLatestRoleRequest(db: Db, userId: string) {
     .order("created_at", { ascending: false })
     .limit(1);
   if (error) {
-    if (isMissingTable(error)) return null;
+    // undefined: requests are not installed yet (the migration has not run).
+    if (isMissingTable(error)) return undefined;
     throw toDbError(error);
   }
   return ((data ?? []) as RoleRequestRow[])[0] ?? null;

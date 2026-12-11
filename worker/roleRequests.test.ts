@@ -112,6 +112,31 @@ describe("supervisor requests", () => {
     await expect(as(fake, APPLICANT, "player").foundation.requestSupervisor()).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
   });
 
+  it("offers players the request only once requests are installed", async () => {
+    const installed = fakeWithAccounts();
+    installed.tables.role_requests = [];
+    expect((await as(installed, APPLICANT, "player").foundation.bootstrap()).supervisorRequests).toBe(true);
+    expect((await as(installed, EDITOR, "content_admin").foundation.bootstrap()).supervisorRequests).toBe(false);
+
+    // Before the migration: PostgREST answers PGRST205 for the table.
+    const before = fakeWithAccounts();
+    const from = before.from.bind(before);
+    Object.assign(before, {
+      from: (table: string) => {
+        if (table !== "role_requests") return from(table);
+        const missing: Record<string, unknown> = {
+          then: (resolve: (value: unknown) => unknown) =>
+            resolve({ data: null, error: { code: "PGRST205", message: "Could not find the table 'public.role_requests'" } }),
+        };
+        for (const method of ["select", "eq", "order", "limit", "insert", "update", "in"]) missing[method] = () => missing;
+        return missing;
+      },
+    });
+    const bootstrap = await as(before, APPLICANT, "player").foundation.bootstrap();
+    expect(bootstrap.supervisorRequests).toBe(false);
+    expect(bootstrap.roleRequest).toBeNull();
+  });
+
   it("recognises the table as missing before the migration is applied", () => {
     expect(isMissingTable({ code: "PGRST205", message: "Could not find the table 'public.role_requests' in the schema cache" })).toBe(true);
     expect(isMissingTable({ code: "42P01", message: 'relation "public.role_requests" does not exist' })).toBe(true);

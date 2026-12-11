@@ -597,6 +597,8 @@ export const appRouter = router({
           roleRequest: latestRequest
             ? { status: latestRequest.status, createdAt: latestRequest.created_at, decidedAt: latestRequest.decided_at }
             : null,
+          // A player may ask to supervise only once requests are installed.
+          supervisorRequests: ctx.user.role === "player" && latestRequest !== undefined,
           user: ctx.user,
           permissions: { canManageContent, canManageRooms, canManageUsers, canViewAuditLog, canPlay: true },
           stats,

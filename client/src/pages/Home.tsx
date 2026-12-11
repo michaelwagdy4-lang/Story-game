@@ -498,10 +498,12 @@ function Workspace({ onLogout }: { onLogout: () => Promise<void> }) {
           />
         ) : (
           <>
-        <SupervisorRequestNotice
-          request={bootstrap.data.roleRequest ?? null}
-          onChanged={() => bootstrap.refetch()}
-        />
+        {bootstrap.data.supervisorRequests ? (
+          <SupervisorRequestNotice
+            request={bootstrap.data.roleRequest ?? null}
+            onChanged={() => bootstrap.refetch()}
+          />
+        ) : null}
         <section className="workspace-intro">
           <div>
             <span className="eyebrow eyebrow--dark">
