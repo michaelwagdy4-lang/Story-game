@@ -12,6 +12,7 @@ import {
 import { useAuth } from "@/_core/hooks/useAuth";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { CreateUserDialog, ResetPasswordDialog } from "@/components/admin/UserAccountDialogs";
+import { RoleRequests } from "@/components/admin/RoleRequests";
 import { trpc } from "@/lib/trpc";
 import { tr } from "@/lib/uiText";
 import {
@@ -259,6 +260,7 @@ function UsersPanel({ currentUserId }: { currentUserId: string }) {
 
   return (
     <div className="admin-users">
+      <RoleRequests formatDate={formatDate} />
       <div className="admin-users__actions">
         <Button type="button" onClick={() => setCreating(true)}>
           <UserPlus size={16} /> {tr("إضافة مستخدم")}

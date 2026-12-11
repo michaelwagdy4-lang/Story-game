@@ -266,7 +266,7 @@ export class FakeSupabase {
   }
 
   /** Accounts made through `auth.admin`, keyed by id (password kept for assertions). */
-  readonly authUsers: { id: string; email: string; password: string }[] = [];
+  readonly authUsers: { id: string; email: string; password: string; emailConfirmedAt?: string | null }[] = [];
 
   auth = {
     getUser: async (_token: string) => ({ data: { user: null }, error: { message: "not used" } }),
@@ -284,11 +284,20 @@ export class FakeSupabase {
         if (index >= 0) this.authUsers.splice(index, 1);
         return { data: {}, error: null };
       },
-      updateUserById: async (id: string, patch: { password?: string }) => {
-        const user = this.authUsers.find(entry => entry.id === id);
-        if (user && patch.password) user.password = patch.password;
-        else if (!user) this.authUsers.push({ id, email: "", password: patch.password ?? "" });
+      updateUserById: async (id: string, patch: { password?: string; email_confirm?: boolean }) => {
+        let user = this.authUsers.find(entry => entry.id === id);
+        if (!user) {
+          user = { id, email: "", password: patch.password ?? "" };
+          this.authUsers.push(user);
+        }
+        if (patch.password) user.password = patch.password;
+        if (patch.email_confirm) user.emailConfirmedAt = user.emailConfirmedAt ?? new Date().toISOString();
         return { data: { user: { id } }, error: null };
+      },
+      getUserById: async (id: string) => {
+        const user = this.authUsers.find(entry => entry.id === id);
+        if (!user) return { data: { user: null }, error: { message: "User not found", status: 404 } };
+        return { data: { user: { id, email: user.email, email_confirmed_at: user.emailConfirmedAt ?? null } }, error: null };
       },
     },
   };

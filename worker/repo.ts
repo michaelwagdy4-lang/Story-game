@@ -444,6 +444,115 @@ export async function updateProfileRole(db: Db, userId: string, expected: Role, 
 }
 
 // ---------------------------------------------------------------------------
+// Supervisor requests (role_requests, 20261213130000)
+// ---------------------------------------------------------------------------
+
+export type RoleRequestRow = {
+  id: number;
+  user_id: string;
+  requested_role: Role;
+  status: "pending" | "approved" | "rejected";
+  granted_role: Role | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  created_at: string;
+};
+
+/** Until the migration is applied the table does not exist yet. */
+export function isMissingTable(error: { code?: string; message?: string }): boolean {
+  return (
+    error.code === "PGRST205" ||
+    error.code === "42P01" ||
+    /could not find the table|relation .* does not exist/i.test(error.message ?? "")
+  );
+}
+
+const REQUEST_COLUMNS = "id, user_id, requested_role, status, granted_role, decided_by, decided_at, created_at";
+
+/** Pending requests, oldest first, with each person's name and e-mail; null before the migration. */
+export async function listPendingRoleRequests(db: Db) {
+  const { data, error } = await db
+    .from("role_requests")
+    .select(REQUEST_COLUMNS)
+    .eq("status", "pending")
+    .order("created_at", { ascending: true })
+    .limit(100);
+  if (error) {
+    if (isMissingTable(error)) return null;
+    throw toDbError(error);
+  }
+  const requests = (data ?? []) as RoleRequestRow[];
+  if (!requests.length) return [];
+  const profiles = await unwrap<{ id: string; display_name: string | null; email: string | null; role: Role }[]>(
+    db.from("profiles").select("id, display_name, email, role").in("id", requests.map(request => request.user_id))
+  );
+  const byId = new Map(profiles.map(profile => [profile.id, profile]));
+  return requests.flatMap(request => {
+    const profile = byId.get(request.user_id);
+    return profile ? [{ ...request, profile }] : [];
+  });
+}
+
+export async function getRoleRequest(db: Db, requestId: number) {
+  const { data, error } = await db.from("role_requests").select(REQUEST_COLUMNS).eq("id", requestId).maybeSingle();
+  if (error) {
+    if (isMissingTable(error)) return null;
+    throw toDbError(error);
+  }
+  return (data as RoleRequestRow | null) ?? null;
+}
+
+/** The user's latest request, or null (also before the migration). */
+export async function getLatestRoleRequest(db: Db, userId: string) {
+  const { data, error } = await db
+    .from("role_requests")
+    .select(REQUEST_COLUMNS)
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (error) {
+    if (isMissingTable(error)) return null;
+    throw toDbError(error);
+  }
+  return ((data ?? []) as RoleRequestRow[])[0] ?? null;
+}
+
+/** Records a pending request; false when one is already pending (or before the migration). */
+export async function createRoleRequest(db: Db, userId: string) {
+  const { error } = await db
+    .from("role_requests")
+    .insert({ user_id: userId, requested_role: "game_host", status: "pending", created_at: new Date().toISOString() });
+  if (!error) return true;
+  if (isMissingTable(error) || error.code === "23505") return false;
+  throw toDbError(error);
+}
+
+/**
+ * Decides a request only while it is still pending, so two administrators
+ * cannot both decide it. Returns false when someone else decided first.
+ */
+export async function decideRoleRequest(
+  db: Db,
+  requestId: number,
+  decision: { status: "approved" | "rejected"; grantedRole: Role | null; decidedBy: string }
+) {
+  const rows = await unwrap<{ id: number }[]>(
+    db
+      .from("role_requests")
+      .update({
+        status: decision.status,
+        granted_role: decision.grantedRole,
+        decided_by: decision.decidedBy,
+        decided_at: new Date().toISOString(),
+      })
+      .eq("id", requestId)
+      .eq("status", "pending")
+      .select("id")
+  );
+  return rows.length > 0;
+}
+
+// ---------------------------------------------------------------------------
 // Content
 // ---------------------------------------------------------------------------
 
