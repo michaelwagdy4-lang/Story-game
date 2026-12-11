@@ -192,6 +192,52 @@ export function AdminDashboard(props: { canManageContent: boolean; canManageRoom
   const data = dashboard.data;
   const kpis = data.kpis;
   const featured = data.featuredStory;
+  // A host who has never created a room sees a starting point instead of a
+  // wall of zeros. Never for a super admin, whose dashboard counts all rooms.
+  const firstRoom = props.canManageRooms && data.scope === "own" && kpis.rooms === 0;
+
+  if (firstRoom) {
+    return (
+      <div className="dash" data-testid="admin-dashboard">
+        <section className="dash-hero">
+          <article
+            className="dash-banner dash-banner--story"
+            style={featured?.coverUrl ? { backgroundImage: `url(${JSON.stringify(featured.coverUrl)})` } : undefined}
+            data-testid="dash-featured-story"
+          >
+            <div className="dash-banner__shade" />
+            <div className="dash-banner__body">
+              <span className="dash-chip"><Sparkles size={13} /> {featured ? tr("القصة المميزة") : tr("ابدأ الرحلة")}</span>
+              <h2>{featured ? featured.title : tr("لا توجد قصة منشورة بعد")}</h2>
+              <p>{featured?.subtitle || tr("حوّل القصة إلى مراحل وكروت وصورة تنكشف مع كل إجابة صحيحة.")}</p>
+            </div>
+          </article>
+          <article className="dash-banner dash-banner--live dash-first-room" data-testid="dash-first-room">
+            <div className="dash-banner__orbs" aria-hidden="true">
+              <span /><span /><span />
+            </div>
+            <div className="dash-banner__body">
+              <span className="dash-chip"><DoorOpen size={13} /> {tr("ابدأ من هنا")}</span>
+              <h2>{tr("لسه ما أنشأتش أي غرفة!")}</h2>
+              <p>{tr("أنشئ أول غرفة وابدأ رحلتك مع اللاعبين.")}</p>
+              <Link href="/workspace/rooms?new=1" className="dash-btn dash-btn--glow" data-testid="dash-create-first-room">
+                <Plus size={16} /> {tr("إنشاء أول غرفة")}
+              </Link>
+            </div>
+          </article>
+        </section>
+        <section className="dash-kpis dash-kpis--single">
+          <Kpi
+            icon={Layers3}
+            tone="gold"
+            label={tr("القصص المنشورة")}
+            value={kpis.publishedStories}
+            detail={tr("{stages} مرحلة · {cards} كارت", { stages: kpis.stages, cards: kpis.cards })}
+          />
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="dash" data-testid="admin-dashboard">
